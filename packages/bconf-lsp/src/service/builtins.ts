@@ -1,29 +1,10 @@
-/**
- * @import {
- *   FunctionContext,
- *   ModifierFn,
- *   Value as PlainValue
- * } from "bconfjs"
- * @import {
- *   Primitive,
- *   Result,
- *   StatementRef,
- *   StoredValue
- * } from "./internal.d.ts"
- * @import {
- *   Kind,
- *   Parameter,
- *   Segment,
- *   Signature
- * } from "./types.d.ts"
- * @import {Budget} from "./values.js"
- */
-
 // The built-in modifiers. `bconfjs` runs the ones that only take primitives. The others can give a
 // result when only a part of a block or array is known, so they are written for that here.
 
-import { BlockValue } from "bconfjs";
+import { BlockValue, type FunctionContext, type ModifierFn } from "bconfjs";
 import * as core from "bconfjs/core";
+import type { Primitive, Result, StatementRef, StoredValue } from "./internal.ts";
+import type { Kind, Parameter, Segment, Signature } from "./types.ts";
 import {
     Container,
     KINDS,
@@ -38,25 +19,22 @@ import {
     kindsOf,
     lookup,
     namesIn,
-} from "./values.js";
+    type Budget,
+} from "./values.ts";
 
-/** @type {readonly Kind[]} */
-const NUMBER = ["int", "float"];
-/** @type {readonly Kind[]} */
-const PRIMITIVE = ["string", "int", "float", "boolean", "null"];
+const NUMBER: readonly Kind[] = ["int", "float"];
+const PRIMITIVE: readonly Kind[] = ["string", "int", "float", "boolean", "null"];
 
-/**
- * @param {string} name
- * @param {readonly Kind[]} kinds
- * @param {Omit<Parameter, "name" | "kinds">} [opts]
- * @returns {Parameter}
- */
-function parameter(name, kinds, opts) {
+function parameter(
+    name: string,
+    kinds: readonly Kind[],
+    opts?: Omit<Parameter, "name" | "kinds">,
+): Parameter {
     return { name, kinds, ...opts };
 }
 
-/** @type {ReadonlyMap<string, Signature>} */
-export const BUILTIN_MODIFIERS = new Map(
+/** The parameters and results of the built-in modifiers, by name. */
+export const BUILTIN_MODIFIERS: ReadonlyMap<string, Signature> = new Map(
     Object.entries({
         ref: { parameters: [parameter("key", ["string"])], returns: KINDS },
         defined: { parameters: [parameter("key", ["string"])], returns: ["boolean"] },
@@ -127,12 +105,8 @@ export const BUILTIN_MODIFIERS = new Map(
     }),
 );
 
-/**
- * The modifiers that `bconfjs` runs.
- *
- * @type {ReadonlyMap<string, ModifierFn>}
- */
-const FUNCTIONS = new Map([
+/** The modifiers that `bconfjs` runs. */
+const FUNCTIONS: ReadonlyMap<string, ModifierFn> = new Map([
     ["env", core.env],
     // These only check their arguments here, because nothing can be looked up.
     ["ref", core.ref],
@@ -162,19 +136,16 @@ const FUNCTIONS = new Map([
     ["clamp", core.clamp],
 ]);
 
-/**
- * Calls a built-in modifier, other than `ref()` and `defined()`, which read the document.
- *
- * @param {string} name
- * @param {{ results: readonly Result[]; isComplete: boolean }} args
- * @param {FunctionContext} ctx
- * @param {StatementRef} statement
- * @param {number} time
- * @param {Budget} budget
- * @returns {Promise<Result>}
- */
-export async function callModifier(name, args, ctx, statement, time, budget) {
-    const signature = /** @type {Signature} */ (BUILTIN_MODIFIERS.get(name));
+/** Calls a built-in modifier, other than `ref()` and `defined()`, which read the document. */
+export async function callModifier(
+    name: string,
+    args: { results: readonly Result[]; isComplete: boolean },
+    ctx: FunctionContext,
+    statement: StatementRef,
+    time: number,
+    budget: Budget,
+): Promise<Result> {
+    const signature = BUILTIN_MODIFIERS.get(name) as Signature;
     const values = args.results.map(({ value }) =>
         value instanceof Container ? new View(value, time) : value,
     );
@@ -206,14 +177,13 @@ export async function callModifier(name, args, ctx, statement, time, budget) {
 /**
  * Calls a modifier of `bconfjs` that takes primitives. For anything else it only has to fail, so it
  * gets an empty block or array.
- *
- * @param {string} name
- * @param {readonly StoredValue[]} values
- * @param {FunctionContext} ctx
- * @returns {Promise<Primitive>}
  */
-async function run(name, values, ctx) {
-    const modifier = /** @type {ModifierFn} */ (FUNCTIONS.get(name));
+async function run(
+    name: string,
+    values: readonly StoredValue[],
+    ctx: FunctionContext,
+): Promise<Primitive> {
+    const modifier = FUNCTIONS.get(name) as ModifierFn;
     const args = values.map((value) =>
         isPrimitive(value)
             ? value
@@ -221,20 +191,21 @@ async function run(name, values, ctx) {
               ? []
               : new BlockValue(),
     );
-    return /** @type {Primitive} */ (await modifier(args, ctx));
+    return (await modifier(args, ctx)) as Primitive;
 }
 
 /**
  * Checks arguments that are not all known, in the same way as `bconfjs`.
  *
- * @param {string} name
- * @param {Signature} signature
- * @param {readonly StoredValue[]} values
- * @param {boolean} hasAll Whether there are no other arguments
- * @param {FunctionContext} ctx
- * @returns {void}
+ * @param hasAll Whether there are no other arguments
  */
-function checkArguments(name, { parameters }, values, hasAll, ctx) {
+function checkArguments(
+    name: string,
+    { parameters }: Signature,
+    values: readonly StoredValue[],
+    hasAll: boolean,
+    ctx: FunctionContext,
+): void {
     const min = parameters.filter(({ isOptional = false }) => !isOptional).length;
     const max = parameters.at(-1)?.isVariadic ? Infinity : parameters.length;
     if (values.length > max || (hasAll && values.length < min)) {
@@ -244,7 +215,7 @@ function checkArguments(name, { parameters }, values, hasAll, ctx) {
         });
     }
     for (const [index, value] of values.entries()) {
-        const { kinds } = /** @type {Parameter} */ (parameters[index] ?? parameters.at(-1));
+        const { kinds } = (parameters[index] ?? parameters.at(-1)) as Parameter;
         if (!canBe(value, kinds)) {
             ctx.fail(
                 `${name}() argument ${index + 1} must be ${describeKinds(kinds)} but found ${describe(value)}`,
@@ -257,26 +228,26 @@ function checkArguments(name, { parameters }, values, hasAll, ctx) {
 /**
  * Calls a modifier that does not need to know all of its arguments.
  *
- * @param {string} name
- * @param {readonly Result[]} results
- * @param {readonly StoredValue[]} values The values of `results`
- * @param {FunctionContext} ctx
- * @param {StatementRef} statement
- * @param {number} time
- * @param {Budget} budget
- * @returns {Promise<Result | undefined>} `undefined` if it is not one of those modifiers, or the
- *   arguments are wrong
+ * @param values The values of `results`
+ * @returns `undefined` if it is not one of those modifiers, or the arguments are wrong
  */
-async function callPartly(name, results, values, ctx, statement, time, budget) {
+async function callPartly(
+    name: string,
+    results: readonly Result[],
+    values: readonly StoredValue[],
+    ctx: FunctionContext,
+    statement: StatementRef,
+    time: number,
+    budget: Budget,
+): Promise<Result | undefined> {
     const [first, second] = values;
     const block = values.length === 1 && first instanceof View && first.kind === "block" && first;
     const array = first instanceof View && first.kind === "array" && first;
 
     switch (name) {
         case "coalesce": {
-            const { returns } = /** @type {Signature} */ (BUILTIN_MODIFIERS.get(name));
-            /** @type {Result[]} */
-            const candidates = [];
+            const { returns } = BUILTIN_MODIFIERS.get(name) as Signature;
+            const candidates: Result[] = [];
             for (const result of results) {
                 const { value } = result;
                 if (canBe(value, returns)) {
@@ -344,12 +315,10 @@ async function callPartly(name, results, values, ctx, statement, time, budget) {
                 return { value: new Unknown(["array"]) };
             }
             const names = new BlockValue(keys.map((key) => [key, null]));
-            const sorted = /** @type {string[]} */ (await core.keys([names], NO_CONTEXT));
+            const sorted = (await core.keys([names], NO_CONTEXT)) as string[];
             const items = sorted.map((key) => {
-                /** @type {Segment} */
-                const segment = { type: "key", name: key };
-                /** @type {Result} */
-                const value = {
+                const segment: Segment = { type: "key", name: key };
+                const value: Result = {
                     value: lookup(block, segment).value,
                     place: extendPlace(place, segment),
                 };
@@ -366,12 +335,7 @@ async function callPartly(name, results, values, ctx, statement, time, budget) {
     }
 }
 
-/**
- * @param {View} array
- * @param {StoredValue} item
- * @returns {boolean | Unknown}
- */
-function contains(array, item) {
+function contains(array: View, item: StoredValue): boolean | Unknown {
     if (!canBe(item, PRIMITIVE)) {
         return false;
     }
@@ -390,10 +354,9 @@ function contains(array, item) {
 }
 
 /** For modifiers that only use their context to fail. */
-const NO_CONTEXT = /** @type {FunctionContext} */ (/** @type {unknown} */ ({}));
+const NO_CONTEXT = {} as FunctionContext;
 
-/** @type {Record<Kind, string>} */
-const KIND_NAMES = {
+const KIND_NAMES: Record<Kind, string> = {
     string: "a string",
     int: "an int",
     float: "a float",
@@ -403,11 +366,7 @@ const KIND_NAMES = {
     block: "a block",
 };
 
-/**
- * @param {readonly Kind[]} kinds
- * @returns {string}
- */
-export function describeKinds(kinds) {
+export function describeKinds(kinds: readonly Kind[]): string {
     if (kinds.length === KINDS.length) {
         return "a value";
     }
@@ -419,13 +378,8 @@ export function describeKinds(kinds) {
     return names.length === 0 ? last : `${names.join(", ")} or ${last}`;
 }
 
-/**
- * Describes a value for a message, in the same way as `bconfjs`.
- *
- * @param {StoredValue} value
- * @returns {string}
- */
-export function describe(value) {
+/** Describes a value for a message, in the same way as `bconfjs`. */
+export function describe(value: StoredValue): string {
     if (!isPrimitive(value) || value === null || typeof value === "string") {
         return describeKinds(kindsOf(value));
     }

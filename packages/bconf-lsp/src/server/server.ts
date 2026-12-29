@@ -1,27 +1,18 @@
-/**
- * @import {
- *   Connection,
- *   Diagnostic,
- *   InitializeParams,
- *   InitializeResult,
- *   Range
- * } from "vscode-languageserver/node"
- * @import {
- *   Problem,
- *   Range as ServiceRange
- * } from "../service/index.js"
- */
-
+import { TextDocument } from "vscode-languageserver-textdocument";
 import {
     DiagnosticSeverity,
     DiagnosticTag,
     DidChangeWatchedFilesNotification,
     TextDocumentSyncKind,
     TextDocuments,
+    type Connection,
+    type Diagnostic,
+    type InitializeParams,
+    type InitializeResult,
+    type Range,
 } from "vscode-languageserver/node";
-import { TextDocument } from "vscode-languageserver-textdocument";
-import { Workspace } from "../service/index.js";
-import { DISK, toFile } from "./files.js";
+import { Workspace, type Problem, type Range as ServiceRange } from "../service/index.ts";
+import { DISK, toFile } from "./files.ts";
 
 const SEVERITIES = {
     error: DiagnosticSeverity.Error,
@@ -33,36 +24,25 @@ const SEVERITIES = {
 /**
  * Answers an editor with what the service finds. Everything about bconf itself belongs in the
  * service, so that other tools have it too.
- *
- * @param {Connection} connection
- * @param {{ version: string }} opts
- * @returns {void}
  */
-export function startServer(connection, { version }) {
+export function startServer(connection: Connection, { version }: { version: string }): void {
     const documents = new TextDocuments(TextDocument);
     const workspace = new Workspace(DISK);
     let canWatchFiles = false;
 
-    connection.onInitialize(
-        /**
-         * @param {InitializeParams} params
-         * @returns {InitializeResult}
-         */
-        ({ capabilities }) => {
-            canWatchFiles =
-                capabilities.workspace?.didChangeWatchedFiles?.dynamicRegistration ?? false;
-            return {
-                capabilities: {
-                    textDocumentSync: {
-                        openClose: true,
-                        change: TextDocumentSyncKind.Incremental,
-                        save: true,
-                    },
+    connection.onInitialize(({ capabilities }: InitializeParams): InitializeResult => {
+        canWatchFiles = capabilities.workspace?.didChangeWatchedFiles?.dynamicRegistration ?? false;
+        return {
+            capabilities: {
+                textDocumentSync: {
+                    openClose: true,
+                    change: TextDocumentSyncKind.Incremental,
+                    save: true,
                 },
-                serverInfo: { name: "bconf-lsp", version },
-            };
-        },
-    );
+            },
+            serverInfo: { name: "bconf-lsp", version },
+        };
+    });
 
     connection.onInitialized(async () => {
         if (canWatchFiles) {
@@ -72,13 +52,8 @@ export function startServer(connection, { version }) {
         }
     });
 
-    /**
-     * Sends the problems of a document, unless it changes before they are found.
-     *
-     * @param {TextDocument} document
-     * @returns {Promise<void>}
-     */
-    async function check(document) {
+    /** Sends the problems of a document, unless it changes before they are found. */
+    async function check(document: TextDocument): Promise<void> {
         try {
             const analysis = await workspace.analyze(toFile(document.uri));
             if (
@@ -98,11 +73,7 @@ export function startServer(connection, { version }) {
         }
     }
 
-    /**
-     * @param {readonly string[]} files
-     * @returns {Promise<void>}
-     */
-    async function checkOpen(files) {
+    async function checkOpen(files: readonly string[]): Promise<void> {
         const affected = new Set(files);
         await Promise.all(
             documents
@@ -134,20 +105,14 @@ export function startServer(connection, { version }) {
     connection.listen();
 }
 
-/**
- * @param {unknown} error
- * @returns {string}
- */
-function describe(error) {
+function describe(error: unknown): string {
     return error instanceof Error ? (error.stack ?? error.message) : String(error);
 }
 
-/**
- * @param {Problem} problem
- * @param {TextDocument} document
- * @returns {Diagnostic}
- */
-function toDiagnostic({ severity, code, reason, range, related }, document) {
+function toDiagnostic(
+    { severity, code, reason, range, related }: Problem,
+    document: TextDocument,
+): Diagnostic {
     return {
         severity: SEVERITIES[severity],
         source: "bconf",
@@ -162,11 +127,6 @@ function toDiagnostic({ severity, code, reason, range, related }, document) {
     };
 }
 
-/**
- * @param {ServiceRange} range
- * @param {TextDocument} document
- * @returns {Range}
- */
-function toRange({ from, to }, document) {
+function toRange({ from, to }: ServiceRange, document: TextDocument): Range {
     return { start: document.positionAt(from), end: document.positionAt(to) };
 }

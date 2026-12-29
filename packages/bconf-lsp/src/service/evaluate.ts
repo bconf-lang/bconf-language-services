@@ -1,53 +1,44 @@
 /* oxlint-disable no-await-in-loop -- a document is evaluated in order */
-/**
- * @import {FunctionContext} from "bconfjs"
- * @import {
- *   ArrayLiteralNode,
- *   BlockLiteralNode,
- *   DirectiveNode,
- *   Expression,
- *   KeyComponent,
- *   KeyValueNode,
- *   ModifierNode,
- *   Node,
- *   ResolverNode,
- *   SpreadNode,
- *   Statement,
- *   StringLiteralNode,
- *   WordNode
- * } from "bconfjs/tooling"
- * @import {
- *   Frame,
- *   ImportLoader,
- *   Module,
- *   PathPart,
- *   PathResult,
- *   Result,
- *   Scope,
- *   StatementRef,
- *   StoredValue,
- *   VariableRecord,
- *   Write
- * } from "./internal.d.ts"
- * @import {Syntax} from "./syntax.js"
- * @import {
- *   Existence,
- *   Kind,
- *   Segment
- * } from "./types.d.ts"
- */
-
 // Goes through a file in the order in which it is evaluated, and keeps what it finds. It does what
 // the evaluator of `bconfjs` does, but goes on after errors and with values that it does not know.
 
-import { FloatValue } from "bconfjs";
-import { BUILTIN_MODIFIERS, callModifier, describe } from "./builtins.js";
-import { DIRECTIVES } from "./directives.js";
-import { attempt, createContext } from "./functions.js";
-import { findProblems } from "./problems.js";
-import { Reporter } from "./report.js";
-import { State } from "./state.js";
-import { formatPath, parseKeyPath, quote, rangeOf } from "./syntax.js";
+import { FloatValue, type FunctionContext } from "bconfjs";
+import type {
+    ArrayLiteralNode,
+    BlockLiteralNode,
+    DirectiveNode,
+    Expression,
+    KeyComponent,
+    KeyValueNode,
+    ModifierNode,
+    Node,
+    ResolverNode,
+    SpreadNode,
+    Statement,
+    StringLiteralNode,
+    WordNode,
+} from "bconfjs/tooling";
+import { BUILTIN_MODIFIERS, callModifier, describe } from "./builtins.ts";
+import { DIRECTIVES } from "./directives.ts";
+import { attempt, createContext } from "./functions.ts";
+import type {
+    Frame,
+    ImportLoader,
+    Module,
+    PathPart,
+    PathResult,
+    Result,
+    Scope,
+    StatementRef,
+    StoredValue,
+    VariableRecord,
+    Write,
+} from "./internal.ts";
+import { findProblems } from "./problems.ts";
+import { Reporter } from "./report.ts";
+import { State } from "./state.ts";
+import { formatPath, parseKeyPath, quote, rangeOf, type Syntax } from "./syntax.ts";
+import type { Existence, Kind, Segment } from "./types.ts";
 import {
     ANYTHING,
     Budget,
@@ -66,27 +57,22 @@ import {
     knownSegments,
     lookup,
     namesIn,
-} from "./values.js";
+} from "./values.ts";
 
 /** A longer string is unknown. */
 const MAX_TEXT_LENGTH = 1_000_000;
 
 const UNKNOWN_STRING = new Unknown(["string"]);
 
-/** @type {readonly Kind[]} */
-const PRIMITIVES = ["string", "int", "float", "boolean", "null"];
+const PRIMITIVES: readonly Kind[] = ["string", "int", "float", "boolean", "null"];
 
-/**
- * Finds out what a file means.
- *
- * @param {string} file
- * @param {Syntax} syntax
- * @param {ImportLoader} loader
- * @returns {Promise<Module>}
- */
-export async function evaluateFile(file, syntax, loader) {
-    /** @type {Module} */
-    const module = {
+/** Finds out what a file means. */
+export async function evaluateFile(
+    file: string,
+    syntax: Syntax,
+    loader: ImportLoader,
+): Promise<Module> {
+    const module: Module = {
         file,
         syntax,
         root: new Container("block"),
@@ -110,29 +96,23 @@ export async function evaluateFile(file, syntax, loader) {
 
 /** Evaluates the statements and expressions of one file. */
 export class Evaluation {
-    /** @type {Module} */ module;
-    /** @type {ImportLoader} */ loader;
-    /** @type {Reporter} */ reporter;
-    /** @type {State} */ state;
+    module: Module;
+    loader: ImportLoader;
+    reporter: Reporter;
+    state: State;
     budget = new Budget();
 
-    /**
-     * @param {Module} module
-     * @param {ImportLoader} loader
-     */
-    constructor(module, loader) {
+    constructor(module: Module, loader: ImportLoader) {
         this.module = module;
         this.loader = loader;
         this.reporter = new Reporter(module);
         this.state = new State(module, this.reporter);
     }
 
-    /** @returns {Promise<void>} */
-    async run() {
+    async run(): Promise<void> {
         const { syntax, root } = this.module;
         const { document } = syntax;
-        /** @type {Scope} */
-        const scope = {
+        const scope: Scope = {
             node: document,
             container: root,
             parent: undefined,
@@ -154,12 +134,7 @@ export class Evaluation {
 
     // --- Statements
 
-    /**
-     * @param {Statement} statement
-     * @param {Frame} frame
-     * @returns {Promise<void>}
-     */
-    async runStatement(statement, frame) {
+    async runStatement(statement: Statement, frame: Frame): Promise<void> {
         switch (statement.type) {
             case "keyValue":
                 await this.#assign(statement, frame);
@@ -175,12 +150,11 @@ export class Evaluation {
         }
     }
 
-    /**
-     * @param {readonly Statement[]} statements
-     * @param {Omit<Frame, "statement">} frame Has the scope of the statements
-     * @returns {Promise<void>}
-     */
-    async #runStatements(statements, frame) {
+    /** @param frame Has the scope of the statements */
+    async #runStatements(
+        statements: readonly Statement[],
+        frame: Omit<Frame, "statement">,
+    ): Promise<void> {
         const { times } = frame.scope;
         for (const statement of statements) {
             times.push(this.state.time);
@@ -189,12 +163,7 @@ export class Evaluation {
         times.push(this.state.time);
     }
 
-    /**
-     * @param {KeyValueNode} statement
-     * @param {Frame} frame
-     * @returns {Promise<void>}
-     */
-    async #assign(statement, frame) {
+    async #assign(statement: KeyValueNode, frame: Frame): Promise<void> {
         const { op, value: node } = statement;
         const { container, path: scopePath } = frame.scope;
         const parts = await this.readParts(statement.path.segments, frame);
@@ -207,8 +176,7 @@ export class Evaluation {
             existing === "yes" ? "no" : existing === "no" ? "yes" : "maybe",
         );
         const ownerPath = [...frame.owner.path, ...segments];
-        /** @type {Result} */
-        let result = { value: true };
+        let result: Result = { value: true };
         if (node !== null) {
             result = await this.evaluate(node, {
                 ...frame,
@@ -225,12 +193,7 @@ export class Evaluation {
         this.state.write(parts, result, WRITE_STATUS[existing], frame);
     }
 
-    /**
-     * @param {SpreadNode} node
-     * @param {Frame} frame
-     * @returns {Promise<void>}
-     */
-    async #spreadIntoBlock(node, frame) {
+    async #spreadIntoBlock(node: SpreadNode, frame: Frame): Promise<void> {
         const { container } = frame.scope;
         const { value, place } = await this.evaluate(node.source, { ...frame, path: undefined });
         this.state.time += 1;
@@ -250,8 +213,7 @@ export class Evaluation {
             this.state.writeUnclear(container, frame.statement);
         }
         for (const name of names) {
-            /** @type {Segment} */
-            const segment = { type: "key", name };
+            const segment: Segment = { type: "key", name };
             const found = lookup(view, segment);
             this.state.writeSlot(container, segment, frame.statement, {
                 status: found.exists === "yes" ? "used" : "possible",
@@ -267,14 +229,8 @@ export class Evaluation {
 
     // --- Expressions
 
-    /**
-     * @param {Expression | WordNode} node
-     * @param {Frame} frame
-     * @returns {Promise<Result>}
-     */
-    async evaluate(node, frame) {
-        /** @type {Result} */
-        let result;
+    async evaluate(node: Expression | WordNode, frame: Frame): Promise<Result> {
+        let result: Result;
         switch (node.type) {
             case "null":
                 return { value: null };
@@ -317,24 +273,14 @@ export class Evaluation {
         return result;
     }
 
-    /**
-     * @param {BlockLiteralNode} node
-     * @param {Frame} frame
-     * @returns {Promise<Result>}
-     */
-    async #evaluateBlock(node, frame) {
+    async #evaluateBlock(node: BlockLiteralNode, frame: Frame): Promise<Result> {
         const container = new Container("block");
         const scope = this.createScope(node, container, frame);
         await this.#runStatements(node.body, { ...frame, scope });
         return { value: container };
     }
 
-    /**
-     * @param {ArrayLiteralNode} node
-     * @param {Frame} frame
-     * @returns {Promise<Result>}
-     */
-    async #evaluateArray(node, frame) {
+    async #evaluateArray(node: ArrayLiteralNode, frame: Frame): Promise<Result> {
         const { results, isComplete: hasAll } = await this.#evaluateList(node.values, frame);
         const array = createArray(results, frame.statement, this.state.time);
         if (!hasAll) {
@@ -347,19 +293,17 @@ export class Evaluation {
     /**
      * Evaluates the items of an array or the arguments of a modifier.
      *
-     * @param {readonly (Expression | SpreadNode)[]} nodes
-     * @param {Frame} frame
-     * @returns {Promise<{ results: Result[]; isComplete: boolean }>} Only the ones whose position
-     *   is known
+     * @returns Only the ones whose position is known
      */
-    async #evaluateList(nodes, frame) {
-        /** @type {Result[]} */
-        const results = [];
+    async #evaluateList(
+        nodes: readonly (Expression | SpreadNode)[],
+        frame: Frame,
+    ): Promise<{ results: Result[]; isComplete: boolean }> {
+        const results: Result[] = [];
         let isKnown = true;
         for (const node of nodes) {
             if (node.type !== "spread") {
-                /** @type {Segment} */
-                const segment = { type: "index", index: results.length };
+                const segment: Segment = { type: "index", index: results.length };
                 const path = isKnown ? frame.path && [...frame.path, segment] : undefined;
                 const result = await this.evaluate(node, { ...frame, path });
                 isKnown &&= node.type !== "badExpression";
@@ -384,9 +328,8 @@ export class Evaluation {
                 continue;
             }
             for (let index = 0; index < (count ?? 0); index += 1) {
-                /** @type {Segment} */
-                const segment = { type: "index", index };
-                const array = /** @type {View} */ (view);
+                const segment: Segment = { type: "index", index };
+                const array = view as View;
                 results.push({
                     value: asCopy(lookup(array, segment).value),
                     place: extendPlace(place ?? { view: array, path: [] }, segment),
@@ -396,17 +339,10 @@ export class Evaluation {
         return { results, isComplete: isKnown };
     }
 
-    /**
-     * @param {StringLiteralNode} node
-     * @param {Frame} frame
-     * @returns {Promise<Result>}
-     */
-    async #evaluateString(node, frame) {
-        /** @type {string | undefined} */
-        let text = "";
+    async #evaluateString(node: StringLiteralNode, frame: Frame): Promise<Result> {
+        let text: string | undefined = "";
         for (const chunk of node.chunks) {
-            /** @type {string | undefined} */
-            let part;
+            let part: string | undefined;
             switch (chunk.type) {
                 case "textChunk":
                     part = chunk.text;
@@ -440,21 +376,13 @@ export class Evaluation {
         return { value: text ?? UNKNOWN_STRING };
     }
 
-    /**
-     * @param {ResolverNode} node
-     * @param {Frame} frame
-     * @returns {Promise<Result>}
-     */
-    async #evaluateResolver(node, frame) {
-        /** @type {Result[]} */
-        const candidates = [];
+    async #evaluateResolver(node: ResolverNode, frame: Frame): Promise<Result> {
+        const candidates: Result[] = [];
         // Whether the next branch is reached, if the resolver is.
-        /** @type {Existence} */
-        let isNext = "yes";
+        let isNext: Existence = "yes";
         let canFail = false;
         for (const { condition, value: node_ } of node.branches) {
-            /** @type {Existence} */
-            let isMet = "yes";
+            let isMet: Existence = "yes";
             if (condition !== undefined) {
                 const inner = {
                     ...frame,
@@ -499,19 +427,11 @@ export class Evaluation {
 
     // --- Paths
 
-    /**
-     * Reads the names in a path, which can have embedded values.
-     *
-     * @param {readonly KeyComponent[]} nodes
-     * @param {Frame} frame
-     * @returns {Promise<PathPart[]>}
-     */
-    async readParts(nodes, frame) {
-        /** @type {PathPart[]} */
-        const parts = [];
+    /** Reads the names in a path, which can have embedded values. */
+    async readParts(nodes: readonly KeyComponent[], frame: Frame): Promise<PathPart[]> {
+        const parts: PathPart[] = [];
         for (const node of nodes) {
-            /** @type {Segment | undefined} */
-            let segment;
+            let segment: Segment | undefined;
             switch (node.type) {
                 case "identifier":
                     segment = { type: "key", name: node.name };
@@ -543,18 +463,18 @@ export class Evaluation {
     /**
      * Reads the value of a variable path, which starts in the nearest scope that has the variable.
      *
-     * @param {readonly PathPart[]} parts
-     * @param {Frame} frame
-     * @param {"read" | "export" | undefined} role `undefined` to not keep where it is used
-     * @returns {PathResult}
+     * @param role `undefined` to not keep where it is used
      */
-    evaluatePath(parts, frame, role) {
+    evaluatePath(
+        parts: readonly PathPart[],
+        frame: Frame,
+        role: "read" | "export" | undefined,
+    ): PathResult {
         const first = parts[0]?.segment;
         if (first?.type !== "variable") {
             return { value: ANYTHING };
         }
-        /** @type {Scope | undefined} */
-        let scope = frame.scope;
+        let scope: Scope | undefined = frame.scope;
         while (
             scope !== undefined &&
             lookup(this.state.view(scope.container), first).exists === "no"
@@ -564,22 +484,17 @@ export class Evaluation {
         return this.#readPath(parts, (scope ?? frame.scope).container, frame, role);
     }
 
-    /**
-     * Reads a path from a block.
-     *
-     * @param {readonly PathPart[]} parts
-     * @param {Container} container
-     * @param {Frame} frame
-     * @param {"read" | "export" | undefined} role
-     * @returns {PathResult}
-     */
-    #readPath(parts, container, frame, role) {
+    /** Reads a path from a block. */
+    #readPath(
+        parts: readonly PathPart[],
+        container: Container,
+        frame: Frame,
+        role: "read" | "export" | undefined,
+    ): PathResult {
         const start = this.state.view(container);
         const segments = knownSegments(parts);
-        /** @type {StoredValue} */
-        let current = start;
-        /** @type {VariableRecord | undefined} */
-        let variable;
+        let current: StoredValue = start;
+        let variable: VariableRecord | undefined;
         let isValid = true;
         for (const [index, part] of parts.entries()) {
             const { segment, node } = part;
@@ -621,12 +536,7 @@ export class Evaluation {
 
     // --- Modifiers
 
-    /**
-     * @param {ModifierNode} node
-     * @param {Frame} frame
-     * @returns {Promise<Result>}
-     */
-    async #callModifier(node, frame) {
+    async #callModifier(node: ModifierNode, frame: Frame): Promise<Result> {
         const { name } = node;
         const isBuiltin = BUILTIN_MODIFIERS.has(name);
         this.module.calls.push({
@@ -662,16 +572,13 @@ export class Evaluation {
         return result ?? { value: ANYTHING };
     }
 
-    /**
-     * Evaluates `ref()` or `defined()`.
-     *
-     * @param {ModifierNode} node
-     * @param {string} text
-     * @param {Frame} frame
-     * @param {FunctionContext} ctx
-     * @returns {Promise<Result>}
-     */
-    async #readReference(node, text, frame, ctx) {
+    /** Evaluates `ref()` or `defined()`. */
+    async #readReference(
+        node: ModifierNode,
+        text: string,
+        frame: Frame,
+        ctx: FunctionContext,
+    ): Promise<Result> {
         // The names have a place in the document if the path is written there without escapes.
         const [arg] = node.args;
         const [chunk] = arg?.type === "string" ? arg.chunks : [];
@@ -685,7 +592,7 @@ export class Evaluation {
 
         const { occurrences } = this.module;
         const { length } = occurrences;
-        const root = /** @type {Scope} */ (this.module.scopes.get(this.module.syntax.document));
+        const root = this.module.scopes.get(this.module.syntax.document) as Scope;
         // Everything that can be wrong is reported at the call instead.
         const inner = { ...frame, scope: root, isReached: both(frame.isReached, "maybe") };
         const parts = await this.readParts(nodes, inner);
@@ -710,13 +617,7 @@ export class Evaluation {
 
     // --- Directives
 
-    /**
-     * @param {DirectiveNode} node
-     * @param {Frame} frame
-     * @param {boolean} [isStatement]
-     * @returns {Promise<Result>}
-     */
-    async #callDirective(node, frame, isStatement = false) {
+    async #callDirective(node: DirectiveNode, frame: Frame, isStatement = false): Promise<Result> {
         const directive = DIRECTIVES.get(node.name.slice(1));
         this.module.calls.push({
             node,
@@ -744,25 +645,16 @@ export class Evaluation {
         return result ?? { value: null };
     }
 
-    /**
-     * Custom functions can also export variables.
-     *
-     * @param {Frame} frame
-     * @returns {void}
-     */
-    #allowExports({ isReached }) {
+    /** Custom functions can also export variables. */
+    #allowExports({ isReached }: Frame): void {
         if (isReached !== "no") {
             this.module.exports.isOpen = true;
         }
     }
 
-    /**
-     * @param {DirectiveNode} node
-     * @param {Frame} frame
-     * @returns {Promise<Map<Node, Result>>} The value of each argument
-     */
-    async evaluateArguments(node, frame) {
-        const results = new Map();
+    /** @returns The value of each argument */
+    async evaluateArguments(node: DirectiveNode, frame: Frame): Promise<Map<Node, Result>> {
+        const results = new Map<Node, Result>();
         for (const arg of node.args) {
             results.set(arg, await this.evaluate(arg, frame));
         }
@@ -771,33 +663,25 @@ export class Evaluation {
 
     // --- Other
 
-    /**
-     * @param {Statement} node
-     * @returns {StatementRef}
-     */
-    refer(node) {
+    refer(node: Statement): StatementRef {
         return { module: this.module, node };
     }
 
-    /**
-     * Creates the scope of a block in the place of a value.
-     *
-     * @param {Scope["node"]} node
-     * @param {Container} container
-     * @param {Frame} frame
-     * @returns {Scope}
-     */
-    createScope(node, container, { scope: parent, path, isExposed }) {
-        /** @type {Scope} */
-        const scope = { node, container, parent, path, isExposed, times: [] };
+    /** Creates the scope of a block in the place of a value. */
+    createScope(
+        node: Scope["node"],
+        container: Container,
+        { scope: parent, path, isExposed }: Frame,
+    ): Scope {
+        const scope: Scope = { node, container, parent, path, isExposed, times: [] };
         this.module.scopes.set(node, scope);
         return scope;
     }
 }
 
-/**
- * What a statement does to a value that may already exist, which only `?=` checks.
- *
- * @type {Record<Existence, Write["status"]>}
- */
-const WRITE_STATUS = { no: "used", maybe: "possible", yes: "skipped" };
+/** What a statement does to a value that may already exist, which only `?=` checks. */
+const WRITE_STATUS: Record<Existence, Write["status"]> = {
+    no: "used",
+    maybe: "possible",
+    yes: "skipped",
+};

@@ -1,47 +1,28 @@
-/**
- * @import {
- *   KeyComponent,
- *   Severity
- * } from "bconfjs/tooling"
- * @import {
- *   Frame,
- *   Module,
- *   PathPart,
- *   StoredValue
- * } from "./internal.d.ts"
- * @import {
- *   ProblemCode,
- *   Range,
- *   Segment
- * } from "./types.d.ts"
- * @import {View} from "./values.js"
- */
-
-import { describe } from "./builtins.js";
-import { quote, rangeOf } from "./syntax.js";
-import { knownSegments } from "./values.js";
+import type { KeyComponent, Severity } from "bconfjs/tooling";
+import { describe } from "./builtins.ts";
+import type { Frame, Module, PathPart, StoredValue } from "./internal.ts";
+import { quote, rangeOf } from "./syntax.ts";
+import type { ProblemCode, Range, Segment } from "./types.ts";
+import { knownSegments, type View } from "./values.ts";
 
 /** The problems that mean the same in a type as they do elsewhere. */
 const NAME_PROBLEMS = new Set(["eval.undefined-variable", "eval.undefined-key"]);
 
 /** Collects the problems of a file, with the same messages as `bconfjs`. */
 export class Reporter {
-    /** @type {Module} */ #module;
+    #module: Module;
 
-    /** @param {Module} module */
-    constructor(module) {
+    constructor(module: Module) {
         this.#module = module;
     }
 
-    /**
-     * @param {Frame} frame
-     * @param {ProblemCode} code
-     * @param {string} reason
-     * @param {{ start: number }} node
-     * @param {Severity} [severity]
-     * @returns {void}
-     */
-    report(frame, code, reason, node, severity = "error") {
+    report(
+        frame: Frame,
+        code: ProblemCode,
+        reason: string,
+        node: { start: number },
+        severity: Severity = "error",
+    ): void {
         // It is only a problem if the document always gets there.
         if (frame.isReached !== "yes" || (frame.isType && !NAME_PROBLEMS.has(code))) {
             return;
@@ -55,15 +36,10 @@ export class Reporter {
         });
     }
 
-    /**
-     * The part of a node to mark, because one that has many lines hides everything else in it.
-     *
-     * @param {{ start: number; end?: number }} node
-     * @returns {Range}
-     */
-    #shorten(node) {
+    /** The part of a node to mark, because one that has many lines hides everything else in it. */
+    #shorten(node: { start: number; end?: number }): Range {
         const { from, to } = rangeOf(node);
-        const { type, name = "" } = /** @type {{ type?: string; name?: string }} */ (node);
+        const { type, name = "" } = node as { type?: string; name?: string };
         if (type === "modifier" || type === "directive") {
             return { from, to: from + name.length };
         }
@@ -74,14 +50,15 @@ export class Reporter {
     /**
      * Reports a name that does not exist, unless a later check finds that it can.
      *
-     * @param {Frame} frame
-     * @param {"eval.undefined-variable" | "eval.undefined-key"} code
-     * @param {string} name
-     * @param {{ start: number }} node
-     * @param {readonly PathPart[]} parts The path that it is in, or only the name itself
-     * @returns {void}
+     * @param parts The path that it is in, or only the name itself
      */
-    undefinedName(frame, code, name, node, parts) {
+    undefinedName(
+        frame: Frame,
+        code: "eval.undefined-variable" | "eval.undefined-key",
+        name: string,
+        node: { start: number },
+        parts: readonly PathPart[],
+    ): void {
         const count = this.#module.problems.length;
         const kind = code === "eval.undefined-variable" ? "variable" : "key";
         this.report(frame, code, `Undefined ${kind} ${quote(name)}`, node);
@@ -94,16 +71,8 @@ export class Reporter {
         }
     }
 
-    /**
-     * Reports that a container does not have something.
-     *
-     * @param {View} view
-     * @param {Segment} segment
-     * @param {KeyComponent} node
-     * @param {Frame} frame
-     * @returns {void}
-     */
-    missing(view, segment, node, frame) {
+    /** Reports that a container does not have something. */
+    missing(view: View, segment: Segment, node: KeyComponent, frame: Frame): void {
         if (segment.type === "index") {
             const reason = `Array index ${segment.index} is out of bounds for an array of length ${view.container.length}`;
             this.report(frame, "eval.undefined-key", reason, node);
@@ -113,15 +82,8 @@ export class Reporter {
         this.undefinedName(frame, code, segment.name, node, [{ segment, node }]);
     }
 
-    /**
-     * Reports that something cannot be read from a value.
-     *
-     * @param {StoredValue} value
-     * @param {PathPart} part
-     * @param {Frame} frame
-     * @returns {void}
-     */
-    mismatch(value, { segment, node }, frame) {
+    /** Reports that something cannot be read from a value. */
+    mismatch(value: StoredValue, { segment, node }: PathPart, frame: Frame): void {
         if (segment === undefined) {
             this.wrongType(node, "Value accessed with a key", "a block", value, frame);
         } else if (segment.type === "index") {
@@ -133,15 +95,13 @@ export class Reporter {
         }
     }
 
-    /**
-     * @param {{ start: number }} node
-     * @param {string} subject
-     * @param {string} expected
-     * @param {StoredValue} actual
-     * @param {Frame} frame
-     * @returns {void}
-     */
-    wrongType(node, subject, expected, actual, frame) {
+    wrongType(
+        node: { start: number },
+        subject: string,
+        expected: string,
+        actual: StoredValue,
+        frame: Frame,
+    ): void {
         const reason = `${subject} must be ${expected} but found ${describe(actual)}`;
         this.report(frame, "eval.type-mismatch", reason, node);
     }

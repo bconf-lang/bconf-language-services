@@ -7,8 +7,8 @@ import type {
     Node,
     Statement,
 } from "bconfjs/tooling";
-import type { Evaluation } from "./evaluate.js";
-import type { Syntax } from "./syntax.js";
+import type { Evaluation } from "./evaluate.ts";
+import type { Syntax } from "./syntax.ts";
 import type {
     Call,
     Existence,
@@ -19,8 +19,8 @@ import type {
     Segment,
     TraceStep,
     Variable,
-} from "./types.d.ts";
-import type { Container, Slot, Unknown, View } from "./values.js";
+} from "./types.ts";
+import type { Container, Slot, Unknown, View } from "./values.ts";
 
 export type { Existence };
 

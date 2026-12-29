@@ -1,58 +1,41 @@
-/**
- * @import {
- *   DocumentNode,
- *   Node,
- *   Token
- * } from "bconfjs/tooling"
- * @import {
- *   Found,
- *   Module,
- *   OccurrenceRecord,
- *   Place,
- *   Scope,
- *   StoredValue
- * } from "./internal.d.ts"
- * @import {
- *   Analysis,
- *   ArrayInfo,
- *   BlockInfo,
- *   Call,
- *   Entry,
- *   Existence,
- *   FunctionDeclaration,
- *   Import,
- *   Location,
- *   Occurrence,
- *   Problem,
- *   Range,
- *   Segment,
- *   SyntaxNode,
- *   Trace,
- *   Value,
- *   Variable,
- *   VisibleVariable
- * } from "./types.d.ts"
- */
-
 // What other code can ask about a file, once it was evaluated.
 
 import { FloatValue } from "bconfjs";
-import { collectImports } from "./problems.js";
-import { Tracer } from "./trace.js";
-import { ANYTHING, Container, Unknown, View, isComplete, lookup, namesIn } from "./values.js";
+import type { DocumentNode, Node, Token } from "bconfjs/tooling";
+import type { Found, Module, OccurrenceRecord, Place, Scope, StoredValue } from "./internal.ts";
+import { collectImports } from "./problems.ts";
+import { Tracer } from "./trace.ts";
+import type {
+    Analysis,
+    ArrayInfo,
+    BlockInfo,
+    Call,
+    Entry,
+    Existence,
+    FunctionDeclaration,
+    Import,
+    Location,
+    Occurrence,
+    Problem,
+    Range,
+    Segment,
+    SyntaxNode,
+    Trace,
+    Value,
+    Variable,
+    VisibleVariable,
+} from "./types.ts";
+import { ANYTHING, Container, Unknown, View, isComplete, lookup, namesIn } from "./values.ts";
 
-/** @type {Found} */
-const MISSING = { exists: "no", value: ANYTHING, slot: undefined };
+const MISSING: Found = { exists: "no", value: ANYTHING, slot: undefined };
 
-/** @implements {Analysis} */
-export class FileAnalysis {
-    /** @type {Module} */ module;
-    /** @type {readonly Occurrence[]} */ occurrences;
-    /** @type {WeakMap<Occurrence, Place>} */ #places = new WeakMap();
+export class FileAnalysis implements Analysis {
+    module: Module;
+    occurrences: readonly Occurrence[];
+    #places = new WeakMap<Occurrence, Place>();
     #tracer = new Tracer();
 
-    /** @param {Module} module */
-    constructor(module) {
+    constructor(module: Module) {
         this.module = module;
         this.occurrences = module.occurrences
             .toSorted((left, right) => left.range.from - right.range.from)
@@ -63,85 +46,64 @@ export class FileAnalysis {
             });
     }
 
-    /** @returns {string} */
-    get file() {
+    get file(): string {
         return this.module.file;
     }
 
-    /** @returns {string} */
-    get source() {
+    get source(): string {
         return this.module.syntax.source;
     }
 
-    /** @returns {DocumentNode} */
-    get document() {
+    get document(): DocumentNode {
         return this.module.syntax.document;
     }
 
-    /** @returns {readonly Token[]} */
-    get tokens() {
+    get tokens(): readonly Token[] {
         return this.module.syntax.tokens;
     }
 
-    /** @returns {readonly Problem[]} */
-    get problems() {
+    get problems(): readonly Problem[] {
         return this.module.problems;
     }
 
-    /** @returns {readonly Variable[]} */
-    get variables() {
+    get variables(): readonly Variable[] {
         return this.module.variables;
     }
 
-    /** @returns {readonly Import[]} */
-    get imports() {
+    get imports(): readonly Import[] {
         return this.module.imports;
     }
 
-    /** @returns {readonly Call[]} */
-    get calls() {
+    get calls(): readonly Call[] {
         return this.module.calls;
     }
 
-    /** @returns {readonly FunctionDeclaration[]} */
-    get declarations() {
+    get declarations(): readonly FunctionDeclaration[] {
         const { modules } = collectImports(this.module);
         return [...modules.add(this.module)].flatMap(({ declarations }) => declarations);
     }
 
-    /** @returns {boolean} */
-    get hasUnknownReads() {
+    get hasUnknownReads(): boolean {
         return this.module.hasUnknownReads;
     }
 
-    /** @returns {ReadonlyMap<string, VisibleVariable>} */
-    get exports() {
+    get exports(): ReadonlyMap<string, VisibleVariable> {
         return listVariables(new View(this.module.exports, this.module.end));
     }
 
-    /** @returns {BlockInfo} */
-    get root() {
+    get root(): BlockInfo {
         return new ViewInfo(this.#rootView);
     }
 
-    /** @returns {View} */
-    get #rootView() {
+    get #rootView(): View {
         return new View(this.module.root, this.module.end);
     }
 
-    /**
-     * @param {number} offset
-     * @returns {Occurrence | undefined}
-     */
-    occurrenceAt(offset) {
+    occurrenceAt(offset: number): Occurrence | undefined {
         return this.occurrences.findLast(({ range }) => contains(range, offset));
     }
 
-    /**
-     * @param {Variable | Location} target
-     * @returns {Occurrence[]}
-     */
-    occurrencesOf({ file, range }) {
+    occurrencesOf({ file, range }: Variable | Location): Occurrence[] {
         return this.occurrences.filter(
             ({ definition }) =>
                 definition?.file === file &&
@@ -150,16 +112,10 @@ export class FileAnalysis {
         );
     }
 
-    /**
-     * @param {number} offset
-     * @returns {Map<string, VisibleVariable>}
-     */
-    variablesAt(offset) {
+    variablesAt(offset: number): Map<string, VisibleVariable> {
         const found = this.#scopeAt(offset);
-        /** @type {Map<string, VisibleVariable>} */
-        const variables = new Map();
-        /** @type {Scope | undefined} */
-        let scope = found.scope;
+        const variables = new Map<string, VisibleVariable>();
+        let scope: Scope | undefined = found.scope;
         while (scope !== undefined) {
             for (const [name, visible] of listVariables(new View(scope.container, found.time))) {
                 // The ones in the blocks around it are shadowed.
@@ -172,23 +128,13 @@ export class FileAnalysis {
         return variables;
     }
 
-    /**
-     * @param {number} offset
-     * @returns {BlockInfo}
-     */
-    rootAt(offset) {
+    rootAt(offset: number): BlockInfo {
         return new ViewInfo(new View(this.module.root, this.#scopeAt(offset).time));
     }
 
-    /**
-     * @param {number} offset
-     * @returns {SyntaxNode[]}
-     */
-    nodesAt(offset) {
-        /** @type {SyntaxNode[]} */
-        const nodes = [];
-        /** @type {SyntaxNode | undefined} */
-        let current = this.document;
+    nodesAt(offset: number): SyntaxNode[] {
+        const nodes: SyntaxNode[] = [];
+        let current: SyntaxNode | undefined = this.document;
         while (current !== undefined) {
             nodes.push(current);
             current = childrenOf(current).findLast(({ start, end = start }) =>
@@ -198,11 +144,7 @@ export class FileAnalysis {
         return nodes;
     }
 
-    /**
-     * @param {Node} node
-     * @returns {Value | undefined}
-     */
-    valueOf(node) {
+    valueOf(node: Node): Value | undefined {
         switch (node.type) {
             case "int":
             case "boolean":
@@ -220,19 +162,11 @@ export class FileAnalysis {
         }
     }
 
-    /**
-     * @param {readonly Segment[]} path
-     * @returns {Entry}
-     */
-    get(path) {
+    get(path: readonly Segment[]): Entry {
         return find({ view: this.#rootView, path });
     }
 
-    /**
-     * @param {readonly Segment[] | Occurrence} target
-     * @returns {Trace}
-     */
-    trace(target) {
+    trace(target: readonly Segment[] | Occurrence): Trace {
         const place = isPath(target)
             ? { view: this.#rootView, path: target }
             : this.#places.get(target);
@@ -241,132 +175,98 @@ export class FileAnalysis {
             : this.#tracer.trace(place);
     }
 
-    /**
-     * @param {number} offset
-     * @returns {{ scope: Scope; time: number }} The innermost block around an offset, and the time
-     *   before the statement there
-     */
-    #scopeAt(offset) {
+    /** @returns The innermost block around an offset, and the time before the statement there */
+    #scopeAt(offset: number): { scope: Scope; time: number } {
         const { scopes, syntax } = this.module;
         // The document is always around it.
-        const found = /** @type {Scope} */ (
-            this.nodesAt(offset)
-                .flatMap((node) => scopes.get(/** @type {Node | DocumentNode} */ (node)) ?? [])
-                .findLast((scope) => isInside(scope, offset, syntax.source))
-        );
+        const found = this.nodesAt(offset)
+            .flatMap((node) => scopes.get(node as Node | DocumentNode) ?? [])
+            .findLast((scope) => isInside(scope, offset, syntax.source)) as Scope;
         const { times, node } = found;
         const index = node.body.findIndex(({ start, end = start }) => end >= offset);
         return { scope: found, time: times[index === -1 ? times.length - 1 : index] ?? 0 };
     }
 }
 
-/** @implements {Occurrence} */
-class FileOccurrence {
-    /** @type {OccurrenceRecord} */ #record;
+class FileOccurrence implements Occurrence {
+    #record: OccurrenceRecord;
 
-    /** @param {OccurrenceRecord} record */
-    constructor(record) {
+    constructor(record: OccurrenceRecord) {
         this.#record = record;
     }
 
-    /** @returns {Occurrence["role"]} */
-    get role() {
+    get role(): Occurrence["role"] {
         return this.#record.role;
     }
 
-    /** @returns {Range} */
-    get range() {
+    get range(): Range {
         return this.#record.range;
     }
 
-    /** @returns {Segment} */
-    get segment() {
+    get segment(): Segment {
         return this.#record.segment;
     }
 
-    /** @returns {Variable | undefined} */
-    get variable() {
+    get variable(): Variable | undefined {
         return this.#record.variable;
     }
 
-    /** @returns {Location | undefined} */
-    get definition() {
+    get definition(): Location | undefined {
         const { place, variable } = this.#record;
         return variable === undefined
             ? resolvePlace(place).slot?.definition
             : { file: variable.file, range: variable.range };
     }
 
-    /** @returns {Entry} */
-    get entry() {
+    get entry(): Entry {
         return find(this.#record.place);
     }
 }
 
-/** @implements {BlockInfo} */
-class ViewInfo {
-    /** @type {"block"} */ kind = "block";
-    /** @type {View} */ #view;
+class ViewInfo implements BlockInfo {
+    readonly kind = "block";
+    #view: View;
 
-    /** @param {View} view */
-    constructor(view) {
+    constructor(view: View) {
         this.#view = view;
     }
 
-    /** @returns {boolean} */
-    get isComplete() {
+    get isComplete(): boolean {
         return isComplete(this.#view);
     }
 
-    /** @returns {string[]} */
-    keys() {
+    keys(): string[] {
         return namesIn(this.#view, "key");
     }
 
-    /** @returns {string[]} */
-    variables() {
+    variables(): string[] {
         return namesIn(this.#view, "variable");
     }
 
-    /**
-     * @param {Segment} segment
-     * @returns {Entry}
-     */
-    get(segment) {
+    get(segment: Segment): Entry {
         return find({ view: this.#view, path: [segment] });
     }
 }
 
-/** @implements {ArrayInfo} */
-class ArrayViewInfo {
-    /** @type {"array"} */ kind = "array";
-    /** @type {View} */ #view;
+class ArrayViewInfo implements ArrayInfo {
+    readonly kind = "array";
+    #view: View;
 
-    /** @param {View} view */
-    constructor(view) {
+    constructor(view: View) {
         this.#view = view;
     }
 
-    /** @returns {number | undefined} */
-    get length() {
+    get length(): number | undefined {
         return this.#view.container.length;
     }
 
-    /**
-     * @param {number} index
-     * @returns {Entry}
-     */
-    get(index) {
+    get(index: number): Entry {
         return find({ view: this.#view, path: [{ type: "index", index }] });
     }
 }
 
-/**
- * @param {StoredValue} value
- * @param {number} [time] When to read a block or array that is not a view yet
- * @returns {Value}
- */
-function present(value, time = Infinity) {
+/** @param time When to read a block or array that is not a view yet */
+function present(value: StoredValue, time: number = Infinity): Value {
     if (value instanceof Unknown) {
         return { kind: "unknown", kinds: value.kinds };
     }
@@ -392,28 +292,17 @@ function present(value, time = Infinity) {
     }
 }
 
-/**
- * @param {Place} place
- * @returns {Entry}
- */
-function find(place) {
+function find(place: Place): Entry {
     const { exists, value } = resolvePlace(place);
     return { exists, value: present(value) };
 }
 
-/**
- * @param {Place} place
- * @returns {Found}
- */
-function resolvePlace({ view, path }) {
-    /** @type {Existence} */
-    let exists = "yes";
-    /** @type {Found} */
-    let last = { exists: "yes", value: view, slot: undefined };
+function resolvePlace({ view, path }: Place): Found {
+    let exists: Existence = "yes";
+    let last: Found = { exists: "yes", value: view, slot: undefined };
     for (const segment of path) {
         const { value: current } = last;
-        /** @type {Found} */
-        let found = MISSING;
+        let found: Found = MISSING;
         if (current instanceof Unknown) {
             found = { ...MISSING, exists: "maybe" };
         } else if (
@@ -431,13 +320,8 @@ function resolvePlace({ view, path }) {
     return { ...last, exists };
 }
 
-/**
- * @param {View} view
- * @returns {Map<string, VisibleVariable>}
- */
-function listVariables(view) {
-    /** @type {Map<string, VisibleVariable>} */
-    const variables = new Map();
+function listVariables(view: View): Map<string, VisibleVariable> {
+    const variables = new Map<string, VisibleVariable>();
     for (const name of namesIn(view, "variable")) {
         const { exists, value, slot } = lookup(view, { type: "variable", name });
         if (slot?.variable !== undefined) {
@@ -447,38 +331,24 @@ function listVariables(view) {
     return variables;
 }
 
-/**
- * @param {readonly Segment[] | Occurrence} target
- * @returns {target is readonly Segment[]}
- */
-function isPath(target) {
+function isPath(target: readonly Segment[] | Occurrence): target is readonly Segment[] {
     return Array.isArray(target);
 }
 
-/**
- * @param {Range} range
- * @param {number} offset
- * @returns {boolean}
- */
-function contains({ from, to }, offset) {
+function contains({ from, to }: Range, offset: number): boolean {
     return from <= offset && offset <= to;
 }
 
-/**
- * @param {Scope} scope
- * @param {number} offset
- * @param {string} source
- * @returns {boolean} Whether an offset is between the braces of a block
- */
-function isInside({ node: { type, start, end = start } }, offset, source) {
+/** @returns Whether an offset is between the braces of a block */
+function isInside(
+    { node: { type, start, end = start } }: Scope,
+    offset: number,
+    source: string,
+): boolean {
     return type === "doc" || (offset > start && (offset < end || source[end - 1] !== "}"));
 }
 
-/**
- * @param {SyntaxNode} node
- * @returns {readonly SyntaxNode[]}
- */
-function childrenOf(node) {
+function childrenOf(node: SyntaxNode): readonly SyntaxNode[] {
     switch (node.type) {
         case "doc":
         case "block":

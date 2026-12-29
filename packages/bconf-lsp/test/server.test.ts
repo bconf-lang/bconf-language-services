@@ -28,7 +28,7 @@ import {
 } from "vscode-languageserver/node";
 
 // These run the real command, so that they also cover how an editor starts it.
-const MAIN = fileURLToPath(new URL("../src/server/main.js", import.meta.url));
+const MAIN = fileURLToPath(new URL("../src/server/main.ts", import.meta.url));
 const uri = "file:///app.bconf";
 
 let server: ChildProcess;

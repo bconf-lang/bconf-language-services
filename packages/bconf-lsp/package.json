@@ -19,7 +19,7 @@
         "directory": "packages/bconf-lsp"
     },
     "bin": {
-        "bconf-lsp": "./src/server/main.js"
+        "bconf-lsp": "./src/server/main.ts"
     },
     "files": [
         "src",
@@ -28,10 +28,7 @@
     "type": "module",
     "sideEffects": false,
     "exports": {
-        "./service": {
-            "types": "./src/service/index.d.ts",
-            "default": "./src/service/index.js"
-        }
+        "./service": "./src/service/index.ts"
     },
     "dependencies": {
         "bconfjs": "^0.4.0",

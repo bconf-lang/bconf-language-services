@@ -14,7 +14,8 @@ pnpm format
 ## Conventions
 
 - `packages/` has what is published to npm, and `editors/` has the editor extensions.
-- Packages are JavaScript with JSDoc types and no build step, like `bconfjs`. Tests are TypeScript.
+- Packages are TypeScript. Node.js runs it as it is, so nothing has to be built in this repository. This
+  only works for syntax that can be removed, so there are no enums or parameter properties.
 - Code in `packages/bconf-lsp/src/service` can only import `bconfjs`, because it also runs in browsers.
   The linter checks this.
 - Keep runtime dependencies to a minimum.

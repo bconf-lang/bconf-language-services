@@ -35,14 +35,14 @@ Each file goes through these steps once, and the result is kept until the file o
 imports changes. Then only that file and the ones that import it are evaluated again.
 
 ```
-source ─ syntax.js ─ evaluate.js ─ problems.js ─ analysis.js
-                          │                          └─ trace.js
-                          ├─ state.js      what was written, and when
-                          ├─ directives.js @import, @export, ...
-                          └─ builtins.js   ref(), len(), ...
+source ─ syntax.ts ─ evaluate.ts ─ problems.ts ─ analysis.ts
+                          │                          └─ trace.ts
+                          ├─ state.ts      what was written, and when
+                          ├─ directives.ts @import, @export, ...
+                          └─ builtins.ts   ref(), len(), ...
 ```
 
-`evaluate.js` goes through the statements in the order in which `bconfjs` evaluates them. It does not
+`evaluate.ts` goes through the statements in the order in which `bconfjs` evaluates them. It does not
 change values. Every key, variable and item is a **slot** with a list of its **writes**, each of which
 has a time and the statement that made it. This one list answers several questions:
 
@@ -72,8 +72,8 @@ behind, so that one mistake is one problem.
 - A statement with a syntax error, and the values that depend on it. While one is being written, a name
   that is mentioned in it is not reported as undefined or unused.
 - Items counted from the end of an array whose length is not known.
-- What goes beyond a limit, because a few lines can build values of any size. `Budget` in `values.js`
-  limits the work for the values of one file, and `trace.js` has limits for one trace.
+- What goes beyond a limit, because a few lines can build values of any size. `Budget` in `values.ts`
+  limits the work for the values of one file, and `trace.ts` has limits for one trace.
 
 ### Adding to it
 
@@ -82,8 +82,8 @@ behind, so that one mistake is one problem.
   definition and the value of each one. A key has the same definition in every copy, spread and import
   of its block, so this is how to find it in other files. `Workspace.importersOf()` has the files to
   look in.
-- Directives are in the `DIRECTIVES` map in `directives.js`. A directive gets its unevaluated
-  arguments, and returns its result. `createContext()` in `functions.js` makes a context for the
+- Directives are in the `DIRECTIVES` map in `directives.ts`. A directive gets its unevaluated
+  arguments, and returns its result. `createContext()` in `functions.ts` makes a context for the
   directives of `bconfjs`, so that they check their own arguments.
 - Something that copies or compares whole blocks and arrays has to ask the `Budget` first.
 - A problem goes through `Reporter`, which knows whether the statement is evaluated at all.

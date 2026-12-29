@@ -28,7 +28,7 @@ It needs Node.js 22.18 or newer.
 ## Use it in your own tool
 
 `bconf-lsp/service` is what the server is built on. It has no dependency on the protocol, and also
-works in browsers.
+works in browsers that have [`URL.parse()`](https://developer.mozilla.org/en-US/docs/Web/API/URL/parse_static).
 
 A workspace holds the files that are open, and asks its host for the ones that they import. Files are
 named by their URL.
@@ -76,5 +76,5 @@ analysis.variablesAt(41); // Everything that can be used there
 const { steps } = analysis.trace(occurrence);
 ```
 
-[`types.d.ts`](src/service/types.d.ts) describes all of it. `findSyntaxProblems(source)` only looks for
+[`types.ts`](src/service/types.ts) describes all of it. `findSyntaxProblems(source)` only looks for
 syntax errors, and needs no workspace.

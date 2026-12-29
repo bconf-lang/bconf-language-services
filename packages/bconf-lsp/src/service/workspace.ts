@@ -1,26 +1,12 @@
 /* oxlint-disable no-await-in-loop -- files are analyzed one at a time */
-/**
- * @import {
- *   LoadedImport,
- *   Module
- * } from "./internal.d.ts"
- * @import {
- *   Analysis,
- *   Existence,
- *   FileHost,
- *   FileResult
- * } from "./types.d.ts"
- */
+import { FileAnalysis } from "./analysis.ts";
+import { evaluateFile } from "./evaluate.ts";
+import type { LoadedImport, Module } from "./internal.ts";
+import { Syntax } from "./syntax.ts";
+import type { Analysis, Existence, FileHost, FileResult } from "./types.ts";
 
-import { FileAnalysis } from "./analysis.js";
-import { evaluateFile } from "./evaluate.js";
-import { Syntax } from "./syntax.js";
-
-/**
- * An answer of the host. `done` is set until there is one.
- *
- * @typedef {{ result: FileResult; done: Promise<void> | undefined }} Reading
- */
+/** An answer of the host. `done` is set until there is one. */
+type Reading = { result: FileResult; done: Promise<void> | undefined };
 
 /** How deeply imports can be nested. Links between folders could make them go on forever. */
 const MAX_DEPTH = 100;
@@ -31,32 +17,24 @@ const MAX_DEPTH = 100;
  * not used for anything else.
  */
 class Run {
-    /** @type {Set<string>} Files that are evaluated, each because the one before it imports it */
-    active = new Set();
-    /** @type {Map<string, FileAnalysis>} */ provisional = new Map();
-    /** @type {Map<string, Map<string, boolean>>} What files import, and whether they certainly do */
-    imports = new Map();
-    /** @type {Set<Promise<void>>} What has to be read first */ pending = new Set();
+    /** Files that are evaluated, each because the one before it imports it. */
+    active = new Set<string>();
+    provisional = new Map<string, FileAnalysis>();
+    /** What files import, and whether they certainly do. */
+    imports = new Map<string, Map<string, boolean>>();
+    /** What has to be read first. */
+    pending = new Set<Promise<void>>();
 
-    /**
-     * @param {string} from
-     * @param {string} to
-     * @returns {Existence} Whether a file imports another one, directly or not
-     */
-    leadsTo(from, to) {
+    /** @returns Whether a file imports another one, directly or not */
+    leadsTo(from: string, to: string): Existence {
         if (from === to || this.#findPath(from, to, true)) {
             return "yes";
         }
         return this.#findPath(from, to, false) ? "maybe" : "no";
     }
 
-    /**
-     * @param {string} from
-     * @param {string} to
-     * @param {boolean} isCertain Whether to only follow imports that are certainly evaluated
-     * @returns {boolean}
-     */
-    #findPath(from, to, isCertain) {
+    /** @param isCertain Whether to only follow imports that are certainly evaluated */
+    #findPath(from: string, to: string, isCertain: boolean): boolean {
         const found = new Set([from]);
         for (const file of found) {
             for (const [target, isReached] of this.imports.get(file) ?? []) {
@@ -69,36 +47,34 @@ class Run {
     }
 }
 
-/** Holds files, and keeps what is known about each one until it changes. */
+/**
+ * The files that belong together. It holds the ones that are open, and reads what they import from
+ * its host. An analysis is kept until something that it depends on changes.
+ *
+ * The methods that change something return the files that have to be analyzed again, which are the
+ * file itself and everything that imports it.
+ */
 export class Workspace {
-    /** @type {FileHost} */ #host;
-    /** @type {Map<string, string>} The text of the files that are held here */ #open = new Map();
-    /** @type {Map<string, Reading>} What the host said about the others */
-    #read = new Map();
-    /** @type {Map<string, string>} Where the host found a file, if that was somewhere else */
-    #redirects = new Map();
-    /** @type {Map<string, { analysis: FileAnalysis; isProvisional: boolean }>} */
-    #analyses = new Map();
-    /**
-     * @type {Map<string, { source: string; files: Set<string> }>} What each version of a file
-     *   imports
-     */
-    #imports = new Map();
-    /** @type {Promise<unknown>} */ #queue = Promise.resolve();
+    #host: FileHost;
+    /** The text of the files that are held here. */
+    #open = new Map<string, string>();
+    /** What the host said about the others. */
+    #read = new Map<string, Reading>();
+    /** Where the host found a file, if that was somewhere else. */
+    #redirects = new Map<string, string>();
+    #analyses = new Map<string, { analysis: FileAnalysis; isProvisional: boolean }>();
+    /** What each version of a file imports. */
+    #imports = new Map<string, { source: string; files: Set<string> }>();
+    #queue: Promise<unknown> = Promise.resolve();
     /** How often something changed. */
     #version = 0;
 
-    /** @param {FileHost} host */
-    constructor(host) {
+    constructor(host: FileHost) {
         this.#host = host;
     }
 
-    /**
-     * @param {string} file
-     * @param {string} source
-     * @returns {string[]}
-     */
-    open(file, source) {
+    /** Holds the text of a file, which is used instead of what the host has. */
+    open(file: string, source: string): string[] {
         if (this.#open.get(file) === source) {
             return [];
         }
@@ -106,19 +82,13 @@ export class Workspace {
         return this.#invalidate([file]);
     }
 
-    /**
-     * @param {string} file
-     * @returns {string[]}
-     */
-    close(file) {
+    /** Stops holding a file, so that the host has it again. */
+    close(file: string): string[] {
         return this.#open.delete(file) ? this.refresh(file) : [];
     }
 
-    /**
-     * @param {string} [file]
-     * @returns {string[]}
-     */
-    refresh(file) {
+    /** Has to be called when what the host has for a file changed, or for all files without one. */
+    refresh(file?: string): string[] {
         if (file === undefined) {
             this.#read.clear();
             this.#redirects.clear();
@@ -140,21 +110,15 @@ export class Workspace {
         return changed.length === 0 ? [] : this.#invalidate(changed);
     }
 
-    /**
-     * @param {string} file
-     * @returns {string[]}
-     */
-    importersOf(file) {
+    /** Every file that imports it, directly or not. Only knows files that were analyzed. */
+    importersOf(file: string): string[] {
         const files = this.#findImporters([file]);
         files.delete(file);
         return [...files];
     }
 
-    /**
-     * @param {string} file
-     * @returns {Promise<Analysis | undefined>}
-     */
-    async analyze(file) {
+    /** Resolves to `undefined` if the file cannot be loaded. */
+    async analyze(file: string): Promise<Analysis | undefined> {
         while (true) {
             // One at a time, so that files which several others import are only evaluated once.
             const next = this.#queue.then(() => this.#run(file));
@@ -168,15 +132,11 @@ export class Workspace {
         }
     }
 
-    /**
-     * @param {string} file
-     * @returns {Promise<{
-     *     isDone: boolean;
-     *     analysis?: FileAnalysis | undefined;
-     *     pending: Iterable<Promise<void>>;
-     * }>}
-     */
-    async #run(file) {
+    async #run(file: string): Promise<{
+        isDone: boolean;
+        analysis?: FileAnalysis | undefined;
+        pending: Iterable<Promise<void>>;
+    }> {
         const version = this.#version;
         const run = new Run();
         const { analysis } = await this.#load(file, run);
@@ -184,12 +144,10 @@ export class Workspace {
         return { isDone, analysis, pending: run.pending };
     }
 
-    /**
-     * @param {string} file
-     * @param {Run} run
-     * @returns {Promise<LoadedImport & { analysis?: FileAnalysis; isProvisional?: boolean }>}
-     */
-    async #load(file, run) {
+    async #load(
+        file: string,
+        run: Run,
+    ): Promise<LoadedImport & { analysis?: FileAnalysis; isProvisional?: boolean }> {
         const { active } = run;
         const version = this.#version;
         const result = this.#readFile(file);
@@ -226,12 +184,10 @@ export class Workspace {
 
         let isProvisional = false;
         const files = this.#importsOf(id, source);
-        /** @type {Map<string, boolean>} */
-        const imports = new Map();
+        const imports = new Map<string, boolean>();
         run.imports.set(id, imports);
         active.add(id);
-        /** @type {Module} */
-        let module;
+        let module: Module;
         try {
             module = await evaluateFile(id, new Syntax(source), {
                 load: async (target, isReached) => {
@@ -260,12 +216,8 @@ export class Workspace {
         return { status: "loaded", file: id, module, analysis, isProvisional };
     }
 
-    /**
-     * @param {string} file
-     * @param {string} source
-     * @returns {Set<string>} The files that this version imports, also if they don't exist
-     */
-    #importsOf(file, source) {
+    /** @returns The files that this version imports, also if they don't exist */
+    #importsOf(file: string, source: string): Set<string> {
         let known = this.#imports.get(file);
         if (known?.source !== source) {
             known = { source, files: new Set() };
@@ -274,11 +226,8 @@ export class Workspace {
         return known.files;
     }
 
-    /**
-     * @param {string} file
-     * @returns {FileResult | Promise<void>} A promise if it has to be read first
-     */
-    #readFile(file) {
+    /** @returns A promise if it has to be read first */
+    #readFile(file: string): FileResult | Promise<void> {
         const source = this.#open.get(file);
         if (source !== undefined) {
             return { status: "loaded", source };
@@ -296,13 +245,8 @@ export class Workspace {
         return held === undefined ? result : { status: "loaded", source: held, file: target };
     }
 
-    /**
-     * @param {string} file
-     * @returns {Reading}
-     */
-    #startReading(file) {
-        /** @type {Reading} */
-        const reading = { result: { status: "not-found" }, done: undefined };
+    #startReading(file: string): Reading {
+        const reading: Reading = { result: { status: "not-found" }, done: undefined };
         this.#read.set(file, reading);
         try {
             const found = this.#host.read(file);
@@ -315,13 +259,8 @@ export class Workspace {
         return reading;
     }
 
-    /**
-     * Forgets what was found out about files and everything that depends on them.
-     *
-     * @param {readonly string[]} files
-     * @returns {string[]}
-     */
-    #invalidate(files) {
+    /** Forgets what was found out about files and everything that depends on them. */
+    #invalidate(files: readonly string[]): string[] {
         this.#version += 1;
         const affected = this.#findImporters(files);
         for (const file of affected) {
@@ -330,13 +269,9 @@ export class Workspace {
         return [...affected];
     }
 
-    /**
-     * @param {readonly string[]} files
-     * @returns {Set<string>} The files and every file that imports one of them, directly or not
-     */
-    #findImporters(files) {
-        /** @type {Map<string, string[]>} */
-        const importers = new Map();
+    /** @returns The files and every file that imports one of them, directly or not */
+    #findImporters(files: readonly string[]): Set<string> {
+        const importers = new Map<string, string[]>();
         for (const [importer, { files: targets }] of this.#imports) {
             for (const target of targets) {
                 const others = importers.get(target);
@@ -359,12 +294,7 @@ export class Workspace {
     }
 }
 
-/**
- * @param {Reading} reading
- * @param {Promise<FileResult>} found
- * @returns {Promise<void>}
- */
-async function finishReading(reading, found) {
+async function finishReading(reading: Reading, found: Promise<FileResult>): Promise<void> {
     try {
         reading.result = await found;
     } catch {}

@@ -2,11 +2,11 @@
 
 import { readFileSync } from "node:fs";
 import { ProposedFeatures, createConnection } from "vscode-languageserver/node";
-import { startServer } from "./server.js";
+import { startServer } from "./server.ts";
 
-const { version } = /** @type {{ version: string }} */ (
-    JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"))
-);
+const { version } = JSON.parse(
+    readFileSync(new URL("../../package.json", import.meta.url), "utf8"),
+) as { version: string };
 
 const TRANSPORT = /^--(?:stdio|node-ipc|socket|pipe)(?:=|$)/;
 

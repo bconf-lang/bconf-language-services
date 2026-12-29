@@ -5,7 +5,6 @@
         "lib": ["ES2023", "DOM", "DOM.Iterable"],
         "types": []
     },
-    "files": ["packages/bconf-lsp/src/service/index.js"],
-    "include": ["packages/bconf-lsp/src/service/**/*.js", "packages/bconf-lsp/src/service/**/*.ts"],
+    "include": ["packages/bconf-lsp/src/service/**/*.ts"],
     "exclude": ["**/*.test.ts"]
 }

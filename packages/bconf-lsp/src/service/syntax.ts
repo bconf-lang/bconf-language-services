@@ -1,34 +1,27 @@
-/**
- * @import {
- *   Diagnostic,
- *   DocumentNode,
- *   KeyComponent,
- *   Token
- * } from "bconfjs/tooling"
- * @import {
- *   Problem,
- *   Range,
- *   Segment
- * } from "./types.d.ts"
- */
-
-import { Lexer, parseTokens } from "bconfjs/tooling";
+import {
+    Lexer,
+    parseTokens,
+    type Diagnostic,
+    type DocumentNode,
+    type KeyComponent,
+    type Token,
+} from "bconfjs/tooling";
+import type { Problem, Range, Segment } from "./types.ts";
 
 /** A name of a key or variable, wherever it is. */
 const NAME = /\$?[^\s"#$'(),./:;<=>?@[\\\]`{|}]+/g;
 
 /** The syntax of one version of a file. */
 export class Syntax {
-    /** @type {string} */ source;
-    /** @type {readonly Token[]} */ tokens;
-    /** @type {DocumentNode} */ document;
-    /** @type {readonly Problem[]} */ problems;
-    /** @type {Set<number>} Offsets just after text that something unexpected follows */
-    #interruptions = new Set();
-    /** @type {Map<string, number> | undefined} */ #mentions;
+    source: string;
+    tokens: readonly Token[];
+    document: DocumentNode;
+    problems: readonly Problem[];
+    /** Offsets just after text that something unexpected follows. */
+    #interruptions = new Set<number>();
+    #mentions: Map<string, number> | undefined;
 
-    /** @param {string} source */
-    constructor(source) {
+    constructor(source: string) {
         const { tokens, diagnostics } = new Lexer(source, { recover: true }).tokenize();
         const parsed = parseTokens(tokens, source, { recover: true, endPositions: true });
         this.source = source;
@@ -48,28 +41,23 @@ export class Syntax {
         }
     }
 
-    /** @returns {boolean} */
-    get hasErrors() {
+    get hasErrors(): boolean {
         return this.problems.length > 0;
     }
 
     /**
      * Whether something that could not be parsed follows directly. The parser leaves it out, so
      * what comes before it may not mean what it seems to.
-     *
-     * @param {{ end?: number }} node
-     * @returns {boolean}
      */
-    isInterrupted({ end = 0 }) {
+    isInterrupted({ end = 0 }: { end?: number }): boolean {
         return this.#interruptions.has(end);
     }
 
     /**
-     * @param {string} name
-     * @returns {number} How often a name is written in the file, also in text that is not valid,
-     *   such as a string that is never closed
+     * @returns How often a name is written in the file, also in text that is not valid, such as a
+     *   string that is never closed
      */
-    countMentions(name) {
+    countMentions(name: string): number {
         if (this.#mentions === undefined) {
             this.#mentions = new Map();
             for (const [mention] of this.source.matchAll(NAME)) {
@@ -80,32 +68,19 @@ export class Syntax {
     }
 }
 
-/**
- * @param {string} source
- * @returns {Problem[]}
- */
-export function findSyntaxProblems(source) {
+/** Finds every syntax error in a document, in source order. */
+export function findSyntaxProblems(source: string): Problem[] {
     return [...new Syntax(source).problems];
 }
 
-/**
- * @param {readonly Diagnostic[]} diagnostics
- * @param {readonly Token[]} tokens
- * @returns {Problem[]}
- */
-function toProblems(diagnostics, tokens) {
+function toProblems(diagnostics: readonly Diagnostic[], tokens: readonly Token[]): Problem[] {
     if (diagnostics.length === 0) {
         return [];
     }
     const byOffset = new Map(tokens.map((token) => [token.offset, token]));
 
-    /**
-     * Bconfjs only says where a problem starts, so this ends it with the token there.
-     *
-     * @param {number} from
-     * @returns {Range}
-     */
-    const rangeAt = (from) => {
+    /** The parser only says where a problem starts, so this ends it with the token there. */
+    const rangeAt = (from: number): Range => {
         const token = byOffset.get(from);
         // A range over a line break would also mark the next line.
         const length = token === undefined || token.type === "Newline" ? 0 : token.literal.length;
@@ -129,11 +104,10 @@ function toProblems(diagnostics, tokens) {
 /**
  * Parses a key path in a string, such as the argument of `ref()`.
  *
- * @param {string} text
- * @param {number} offset Where the path starts in the document
- * @returns {KeyComponent[] | undefined} `undefined` if it is not a valid key path
+ * @param offset Where the path starts in the document
+ * @returns `undefined` if it is not a valid key path
  */
-export function parseKeyPath(text, offset) {
+export function parseKeyPath(text: string, offset: number): KeyComponent[] | undefined {
     // The parser only reads whole documents, so this makes it a key, and checks that all of it is.
     const { document, problems } = new Syntax(`${text}=0`);
     const [statement] = document.body;
@@ -153,16 +127,9 @@ export function parseKeyPath(text, offset) {
     return segments;
 }
 
-/**
- * Moves a node and everything in it.
- *
- * @param {object} node
- * @param {number} offset
- * @returns {void}
- */
-function move(node, offset) {
-    /** @type {[string, unknown][]} */
-    const entries = Object.entries(node);
+/** Moves a node and everything in it. */
+function move(node: object, offset: number): void {
+    const entries: [string, unknown][] = Object.entries(node);
     for (const [name, value] of entries) {
         if (typeof value === "object" && value !== null) {
             move(value, offset);
@@ -172,21 +139,12 @@ function move(node, offset) {
     }
 }
 
-/**
- * @param {{ start: number; end?: number }} node
- * @returns {Range}
- */
-export function rangeOf({ start, end = start }) {
+export function rangeOf({ start, end = start }: { start: number; end?: number }): Range {
     return { from: start, to: end };
 }
 
-/**
- * Writes a path the way it is written in a document.
- *
- * @param {readonly Segment[]} path
- * @returns {string}
- */
-export function formatPath(path) {
+/** Writes a path the way it is written in a document, such as `servers[0].$port`. */
+export function formatPath(path: readonly Segment[]): string {
     return path
         .map((segment, position) => {
             if (segment.type === "index") {
@@ -201,16 +159,16 @@ export function formatPath(path) {
         .join("");
 }
 
-/** @type {Record<string, string>} */
-const ESCAPES = { "\\": "\\\\", "`": "\\`", "\n": "\\n", "\r": "\\r", "\t": "\\t" };
+const ESCAPES: Record<string, string> = {
+    "\\": "\\\\",
+    "`": "\\`",
+    "\n": "\\n",
+    "\r": "\\r",
+    "\t": "\\t",
+};
 
-/**
- * Quotes text for a message, in the same way as `bconfjs`.
- *
- * @param {unknown} text
- * @returns {string}
- */
-export function quote(text) {
+/** Quotes text for a message, in the same way as `bconfjs`. */
+export function quote(text: unknown): string {
     const escaped = String(text).replaceAll(
         // oxlint-disable-next-line no-control-regex -- these are what it escapes
         /[\\`\u0000-\u001f\u007f-\u009f]/g,

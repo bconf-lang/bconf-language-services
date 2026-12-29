@@ -1,27 +1,18 @@
-/**
- * @import {
- *   ImportLoader,
- *   ImportRecord,
- *   Module,
- *   Scope,
- *   UndefinedName,
- *   VariableRecord
- * } from "./internal.d.ts"
- * @import {Syntax} from "./syntax.js"
- * @import {Problem} from "./types.d.ts"
- */
-
 // Finds the problems that are only clear once a whole file was evaluated.
 
-import { quote, rangeOf } from "./syntax.js";
-import { both } from "./values.js";
+import type {
+    ImportLoader,
+    ImportRecord,
+    Module,
+    Scope,
+    UndefinedName,
+    VariableRecord,
+} from "./internal.ts";
+import { quote, rangeOf, type Syntax } from "./syntax.ts";
+import type { Problem } from "./types.ts";
+import { both } from "./values.ts";
 
-/**
- * @param {Module} module
- * @param {ImportLoader} loader
- * @returns {void}
- */
-export function findProblems(module, loader) {
+export function findProblems(module: Module, loader: ImportLoader): void {
     const { syntax, undefinedNames, problems, imports } = module;
     const imported = collectImports(module);
     const broken = [...imported.modules].filter((other) => other.syntax.hasErrors);
@@ -50,14 +41,9 @@ export function findProblems(module, loader) {
     ].toSorted((left, right) => left.range.from - right.range.from);
 }
 
-/**
- * @param {Module} module
- * @returns {{ modules: Set<Module>; isComplete: boolean }} Every file that it imports, directly or
- *   not, and whether nothing is missing from them
- */
-export function collectImports(module) {
-    /** @type {Set<Module>} */
-    const modules = new Set();
+/** @returns Every file that it imports, directly or not, and whether nothing is missing from them */
+export function collectImports(module: Module): { modules: Set<Module>; isComplete: boolean } {
+    const modules = new Set<Module>();
     let isComplete = true;
     const queue = [module];
     for (let current = queue.pop(); current !== undefined; current = queue.pop()) {
@@ -79,28 +65,27 @@ export function collectImports(module) {
  * Whether text that is not valid could be why a name does not exist. The parser leaves such text
  * out, and a bracket that is not closed can move a declaration to another block.
  *
- * @param {string} name
- * @param {Syntax} syntax
- * @param {ReadonlyMap<string, number>} reads How often each name is read in the valid parts
- * @param {readonly Module[]} broken The imported files that are not valid
- * @returns {boolean}
+ * @param reads How often each name is read in the valid parts
+ * @param broken The imported files that are not valid
  */
-function mayExist(name, syntax, reads, broken) {
+function mayExist(
+    name: string,
+    syntax: Syntax,
+    reads: ReadonlyMap<string, number>,
+    broken: readonly Module[],
+): boolean {
     return (
         broken.some((other) => other.syntax.countMentions(name) > 0) ||
         (syntax.hasErrors && syntax.countMentions(name) > (reads.get(name) ?? 0))
     );
 }
 
-/**
- * @param {Module} module
- * @param {readonly string[]} roles
- * @returns {Map<string, number>} How often each name is written in the parts of the file that are
- *   valid
- */
-function countNames({ occurrences, syntax: { source } }, roles) {
-    /** @type {Map<string, number>} */
-    const counts = new Map();
+/** @returns How often each name is written in the parts of the file that are valid */
+function countNames(
+    { occurrences, syntax: { source } }: Module,
+    roles: readonly string[],
+): Map<string, number> {
+    const counts = new Map<string, number>();
     for (const { role, range } of occurrences) {
         if (roles.includes(role)) {
             const name = source.slice(range.from, range.to);
@@ -110,18 +95,12 @@ function countNames({ occurrences, syntax: { source } }, roles) {
     return counts;
 }
 
-/**
- * Adds where a variable is declared, if it is only too late.
- *
- * @param {UndefinedName} undefinedName
- * @returns {void}
- */
-function explain({ problem, names: [name = ""], scope }) {
+/** Adds where a variable is declared, if it is only too late. */
+function explain({ problem, names: [name = ""], scope }: UndefinedName): void {
     if (problem.code !== "eval.undefined-variable") {
         return;
     }
-    /** @type {Scope | undefined} */
-    let current = scope;
+    let current: Scope | undefined = scope;
     while (current !== undefined) {
         const variable = current.container.variables.get(name)?.variable;
         if (variable !== undefined && variable.range.from >= problem.range.from) {
@@ -133,13 +112,7 @@ function explain({ problem, names: [name = ""], scope }) {
     }
 }
 
-/**
- * @param {ImportRecord} record
- * @param {Module} module
- * @param {ImportLoader} loader
- * @returns {Problem[]}
- */
-function checkCircular(record, module, loader) {
+function checkCircular(record: ImportRecord, module: Module, loader: ImportLoader): Problem[] {
     const { file, status, isReached, node } = record;
     const isCircular = file === undefined || status === "skipped" ? "no" : loader.isCircular(file);
     if (isCircular === "no") {
@@ -164,12 +137,10 @@ function checkCircular(record, module, loader) {
     ];
 }
 
-/**
- * @param {Module} module
- * @param {ReadonlySet<Module>} imported
- * @returns {Problem[]}
- */
-function findUnknownFunctions({ calls, declarations }, imported) {
+function findUnknownFunctions(
+    { calls, declarations }: Module,
+    imported: ReadonlySet<Module>,
+): Problem[] {
     const declared = new Set(
         [...declarations, ...[...imported].flatMap((other) => other.declarations)].map(
             ({ type, name }) => `${type} ${name}`,
@@ -190,14 +161,9 @@ function findUnknownFunctions({ calls, declarations }, imported) {
     });
 }
 
-/**
- * @param {Module} module
- * @returns {Problem[]}
- */
-function findUnused(module) {
+function findUnused(module: Module): Problem[] {
     const { occurrences, variables, syntax, root, hasUnknownReads } = module;
-    /** @type {Set<VariableRecord | undefined>} */
-    const used = new Set();
+    const used = new Set<VariableRecord | undefined>();
     for (const { role, variable } of occurrences) {
         if (role === "read" || role === "export") {
             used.add(variable);

@@ -1,24 +1,9 @@
-/**
- * @import {
- *   Origin,
- *   Place,
- *   StatementRef,
- *   StoredValue,
- *   Write
- * } from "./internal.d.ts"
- * @import {
- *   Segment,
- *   Trace,
- *   TracedLocation,
- *   TracedStatement,
- *   TraceStep
- * } from "./types.d.ts"
- */
-
 // Finds the statements that a value comes from, in the writes that the evaluation kept.
 
-import { formatPath, rangeOf } from "./syntax.js";
-import { Container, Unknown, View, countUntil, lookup, normalizeIndex } from "./values.js";
+import type { Origin, Place, StatementRef, StoredValue, Write } from "./internal.ts";
+import { formatPath, rangeOf } from "./syntax.ts";
+import type { Segment, Trace, TracedLocation, TracedStatement, TraceStep } from "./types.ts";
+import { Container, Unknown, View, countUntil, lookup, normalizeIndex } from "./values.ts";
 
 /** More than anyone reads. */
 const MAX_STEPS = 500;
@@ -30,39 +15,30 @@ const MAX_DEPTH = 400;
 /**
  * Ends with the statement that is nearest to the traced value, so that following a reference adds
  * one link and copies nothing.
- *
- * @typedef {{ statement: StatementRef; inner: Link | undefined }} Link
  */
+type Link = { statement: StatementRef; inner: Link | undefined };
 
-/**
- * `time` is when it reached the container that is being followed, which puts the steps in order.
- *
- * @typedef {{
- *     status: TraceStep["status"];
- *     time: number;
- *     statement: StatementRef;
- *     link: Link | undefined;
- * }} Step
- */
+/** `time` is when it reached the container that is being followed, which puts the steps in order. */
+type Step = {
+    status: TraceStep["status"];
+    time: number;
+    statement: StatementRef;
+    link: Link | undefined;
+};
 
-/** @typedef {{ steps: readonly Step[]; isComplete: boolean }} Steps */
+type Steps = { steps: readonly Step[]; isComplete: boolean };
 
-/** @type {Steps} */
-const NOTHING = { steps: [], isComplete: true };
+const NOTHING: Steps = { steps: [], isComplete: true };
 
 /** Traces the values of one analysis, and keeps what it finds. */
 export class Tracer {
-    /** @type {WeakMap<Container, Map<string, Steps>>} */ #kept = new WeakMap();
-    /** @type {Map<Container, Map<string, Steps>>} What is only valid for one trace */
-    #incomplete = new Map();
+    #kept = new WeakMap<Container, Map<string, Steps>>();
+    /** What is only valid for one trace. */
+    #incomplete = new Map<Container, Map<string, Steps>>();
     #work = 0;
     #depth = 0;
 
-    /**
-     * @param {Place} place
-     * @returns {Trace}
-     */
-    trace({ view, path }) {
+    trace({ view, path }: Place): Trace {
         this.#work = 0;
         this.#incomplete.clear();
         const { steps, isComplete } = this.#follow(view, path);
@@ -76,12 +52,7 @@ export class Tracer {
         };
     }
 
-    /**
-     * @param {View} view
-     * @param {readonly Segment[]} path
-     * @returns {Steps}
-     */
-    #follow(view, path) {
+    #follow(view: View, path: readonly Segment[]): Steps {
         const { container, time, isCopy } = view;
         const key = `${time} ${isCopy} ${formatPath(path)}`;
         const known =
@@ -108,14 +79,8 @@ export class Tracer {
         return result;
     }
 
-    /**
-     * Follows a path into what a container was copied from.
-     *
-     * @param {View} view
-     * @param {readonly Segment[]} path
-     * @returns {Steps}
-     */
-    #followBase({ container, isCopy }, path) {
+    /** Follows a path into what a container was copied from. */
+    #followBase({ container, isCopy }: View, path: readonly Segment[]): Steps {
         const isVariable = path[0]?.type === "variable";
         const base = isVariable ? container.variableBase : container.base;
         if (base === undefined || (isVariable && isCopy)) {
@@ -125,15 +90,8 @@ export class Tracer {
         return container.origin === undefined ? steps : addLink(steps, container.origin);
     }
 
-    /**
-     * Adds what was written in a container to the steps before it.
-     *
-     * @param {View} view
-     * @param {readonly Segment[]} path
-     * @param {Steps} before
-     * @returns {Steps}
-     */
-    #followWrites(view, [first, ...rest], before) {
+    /** Adds what was written in a container to the steps before it. */
+    #followWrites(view: View, [first, ...rest]: readonly Segment[], before: Steps): Steps {
         const { container, time } = view;
         const segment = first && normalizeIndex(view, first);
         if (segment === undefined || (segment.type === "variable" && view.isCopy)) {
@@ -142,10 +100,8 @@ export class Tracer {
 
         const { writes = [] } = container.slotOf(segment) ?? {};
         const unclear = segment.type !== "variable" ? container.unclear : [];
-        /** @type {Steps[]} */
-        let parts = [before];
-        /** @type {StoredValue | undefined} */
-        let previous;
+        let parts: Steps[] = [before];
+        let previous: StoredValue | undefined;
         for (const write of merge(
             writes.slice(0, countUntil(writes, time)),
             unclear.slice(0, countUntil(unclear, time)),
@@ -172,13 +128,8 @@ export class Tracer {
         return concat(parts);
     }
 
-    /**
-     * @param {Write} write
-     * @param {readonly Segment[]} rest Path into what was assigned
-     * @param {number} time
-     * @returns {Steps}
-     */
-    #followAssigned(write, rest, time) {
+    /** @param rest Path into what was assigned */
+    #followAssigned(write: Write, rest: readonly Segment[], time: number): Steps {
         const { assigned, isDirect = false } = write;
         const { value, place } = assigned ?? {};
         if (place !== undefined) {
@@ -214,20 +165,11 @@ export class Tracer {
     }
 }
 
-/**
- * @param {Origin} origin
- * @param {TraceStep["status"]} status
- * @returns {Steps}
- */
-function single({ statement, time }, status) {
+function single({ statement, time }: Origin, status: TraceStep["status"]): Steps {
     return { steps: [{ status, time, statement, link: undefined }], isComplete: true };
 }
 
-/**
- * @param {readonly Steps[]} parts
- * @returns {Steps}
- */
-function concat(parts) {
+function concat(parts: readonly Steps[]): Steps {
     const filled = parts.filter(({ steps, isComplete }) => steps.length > 0 || !isComplete);
     if (filled.length <= 1) {
         return filled[0] ?? NOTHING;
@@ -246,12 +188,8 @@ function concat(parts) {
 /**
  * Leaves out what a new value still comes from, such as after `$x = { ...$x }`. The steps of the
  * new value already have it.
- *
- * @param {Steps} replaced
- * @param {Steps} current
- * @returns {Steps}
  */
-function without(replaced, current) {
+function without(replaced: Steps, current: Steps): Steps {
     if (replaced.steps.length === 0 || current.steps.length === 0) {
         return replaced;
     }
@@ -262,14 +200,8 @@ function without(replaced, current) {
     };
 }
 
-/**
- * Changes the status of the steps that a later or skipped statement is about.
- *
- * @param {Steps} steps
- * @param {TraceStep["status"]} status
- * @returns {Steps}
- */
-function setStatus(steps, status) {
+/** Changes the status of the steps that a later or skipped statement is about. */
+function setStatus(steps: Steps, status: TraceStep["status"]): Steps {
     if (status === "used" || steps.steps.length === 0) {
         return steps;
     }
@@ -288,12 +220,10 @@ function setStatus(steps, status) {
 }
 
 /**
- * @param {Steps} steps
- * @param {Origin} origin The statement that brought the value on
- * @param {boolean} [isDirect] Whether to leave the statement out
- * @returns {Steps}
+ * @param origin The statement that brought the value on
+ * @param isDirect Whether to leave the statement out
  */
-function addLink(steps, { statement, time }, isDirect = false) {
+function addLink(steps: Steps, { statement, time }: Origin, isDirect = false): Steps {
     return {
         ...steps,
         steps: steps.steps.map(({ status, statement: source, link: inner }) => ({
@@ -305,11 +235,8 @@ function addLink(steps, { statement, time }, isDirect = false) {
     };
 }
 
-/**
- * @param {Link | undefined} link
- * @returns {StatementRef[]} From where the value was written to where it ended up
- */
-function listLinks(link) {
+/** @returns From where the value was written to where it ended up */
+function listLinks(link: Link | undefined): StatementRef[] {
     const statements = [];
     for (let current = link; current !== undefined; current = current.inner) {
         statements.push(current.statement);
@@ -318,21 +245,16 @@ function listLinks(link) {
 }
 
 /**
- * @param {readonly Write[]} left Ordered by time
- * @param {readonly Write[]} right Ordered by time
- * @returns {readonly Write[]}
+ * @param left Ordered by time
+ * @param right Ordered by time
  */
-function merge(left, right) {
+function merge(left: readonly Write[], right: readonly Write[]): readonly Write[] {
     return right.length === 0
         ? left
         : [...left, ...right].toSorted((first, second) => first.time - second.time);
 }
 
-/**
- * @param {StatementRef} statement
- * @returns {TracedLocation}
- */
-export function locate({ module: { file, syntax }, node }) {
+export function locate({ module: { file, syntax }, node }: StatementRef): TracedLocation {
     const range = rangeOf(node);
     return {
         file,
@@ -345,22 +267,13 @@ export function locate({ module: { file, syntax }, node }) {
 /**
  * Lists the statements of a trace from where the value was written to where it ended up. Steps next
  * to each other that went through the same statement only have it once, after them.
- *
- * @param {readonly TraceStep[]} steps
- * @returns {TracedStatement[]}
  */
-export function listStatements(steps) {
+export function listStatements(steps: readonly TraceStep[]): TracedStatement[] {
     return listFrom(steps, 1);
 }
 
-/**
- * @param {readonly TraceStep[]} steps
- * @param {number} depth
- * @returns {TracedStatement[]}
- */
-function listFrom(steps, depth) {
-    /** @type {TracedStatement[]} */
-    const statements = [];
+function listFrom(steps: readonly TraceStep[], depth: number): TracedStatement[] {
+    const statements: TracedStatement[] = [];
     for (const { via, steps: inner } of groupByLink(steps, depth)) {
         if (via === undefined) {
             statements.push(...inner.map(({ status, location }) => ({ location, status })));
@@ -371,13 +284,8 @@ function listFrom(steps, depth) {
     return statements;
 }
 
-/**
- * How many times a value was changed after it was first set.
- *
- * @param {readonly TraceStep[]} steps
- * @returns {number}
- */
-export function countChanges(steps) {
+/** How many times a value was changed after it was first set. */
+export function countChanges(steps: readonly TraceStep[]): number {
     const applied = groupByLink(
         steps.filter(({ status }) => status !== "skipped"),
         1,
@@ -387,14 +295,14 @@ export function countChanges(steps) {
 }
 
 /**
- * @param {readonly TraceStep[]} steps
- * @param {number} depth Which statement in `through` to group them by, counted from the last one
- * @returns {{ via: TracedLocation | undefined; steps: TraceStep[] }[]} Only has steps in the same
- *   group if they are next to each other
+ * @param depth Which statement in `through` to group them by, counted from the last one
+ * @returns Only has steps in the same group if they are next to each other
  */
-function groupByLink(steps, depth) {
-    /** @type {{ via: TracedLocation | undefined; steps: TraceStep[] }[]} */
-    const groups = [];
+function groupByLink(
+    steps: readonly TraceStep[],
+    depth: number,
+): { via: TracedLocation | undefined; steps: TraceStep[] }[] {
+    const groups: { via: TracedLocation | undefined; steps: TraceStep[] }[] = [];
     for (const step of steps) {
         const via = step.through.at(-depth);
         const last = groups.at(-1);

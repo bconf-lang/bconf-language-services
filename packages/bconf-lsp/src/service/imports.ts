@@ -4,24 +4,21 @@
 const REMOTE = /^https?:/i;
 const WINDOWS_DRIVE = /^[a-z]:[\\/]/i;
 
-/**
- * @param {string} file
- * @returns {boolean} Whether it is loaded over HTTP or HTTPS
- */
-export function isRemote(file) {
+/** @returns Whether it is loaded over HTTP or HTTPS */
+export function isRemote(file: string): boolean {
     return REMOTE.test(file);
 }
 
 /**
- * The result is always written in the same way for the same file, so that it can be compared.
+ * The URL of a file that is imported with a path or URL. It is always written in the same way for
+ * the same file, unlike what editors use, which `resolveImport(url, url)` turns into it.
  *
- * @param {string} specifier A path, a `file:` URL, or the full URL of a remote file
- * @param {string} from URL of the file that has the import
- * @returns {string | undefined} The URL of the imported file. `undefined` if the file that has the
- *   import has no location, such as one that was never saved, or is a remote file that imports a
- *   local one
+ * @param specifier A path, a `file:` URL, or the full URL of a remote file
+ * @param from URL of the file that has the import
+ * @returns `undefined` if the file that has the import has no location, such as one that was never
+ *   saved, or is a remote file that imports a local one
  */
-export function resolveImport(specifier, from) {
+export function resolveImport(specifier: string, from: string): string | undefined {
     if (isRemote(specifier) || isRemote(from)) {
         // A remote file cannot name one on the disk.
         const file = URL.parse(specifier, from)?.href;
@@ -42,32 +39,21 @@ export function resolveImport(specifier, from) {
     return withoutSlash(URL.parse(path.startsWith("/") ? path : `./${path}`, normalizeDrive(from)));
 }
 
-/**
- * @param {URL | null} url
- * @returns {string | undefined} Without a slash at the end, which means nothing in a path
- */
-function withoutSlash(url) {
+/** @returns Without a slash at the end, which means nothing in a path */
+function withoutSlash(url: URL | null): string | undefined {
     return url?.href.replace(/(?<=[^/])\/$/, "");
 }
 
-/**
- * @param {string} url
- * @returns {string} With the drive of a Windows path in lower case and not escaped
- */
-function normalizeDrive(url) {
+/** @returns With the drive of a Windows path in lower case and not escaped */
+function normalizeDrive(url: string): string {
     return url.replace(
         /^file:\/\/\/([a-z])(?::|%3a)\//i,
         (_, drive) => `file:///${String(drive).toLowerCase()}:/`,
     );
 }
 
-/**
- * Editors and systems escape different characters, such as `file:///c%3A/app.bconf`.
- *
- * @param {URL | null} url
- * @returns {string | undefined}
- */
-function normalizeFile(url) {
+/** Editors and systems escape different characters, such as `file:///c%3A/app.bconf`. */
+function normalizeFile(url: URL | null): string | undefined {
     if (url === null || url.host !== "") {
         return url?.href;
     }
@@ -80,12 +66,7 @@ function normalizeFile(url) {
     }
 }
 
-/**
- * Escapes what is an ordinary character in a path but not in a URL.
- *
- * @param {string} path
- * @returns {string}
- */
-function escapePath(path) {
+/** Escapes what is an ordinary character in a path but not in a URL. */
+function escapePath(path: string): string {
     return path.replaceAll(/[%?#\\\t\n\r]/g, encodeURIComponent);
 }

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { Workspace, type Analysis, type FileResult } from "bconf-lsp/service";
-import { isRemote, resolveImport } from "./imports.js";
+import { isRemote, resolveImport } from "./imports.ts";
 
 const LOCAL = "file:///app/config/main.bconf";
 const REMOTE = "https://example.com/config/main.bconf";

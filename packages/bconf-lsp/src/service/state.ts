@@ -1,25 +1,18 @@
-/**
- * @import {KeyComponent} from "bconfjs/tooling"
- * @import {
- *   Frame,
- *   Module,
- *   OccurrenceRecord,
- *   PathPart,
- *   Result,
- *   StatementRef,
- *   StoredValue,
- *   VariableRecord,
- *   Write
- * } from "./internal.d.ts"
- * @import {Reporter} from "./report.js"
- * @import {
- *   Existence,
- *   Location,
- *   Segment
- * } from "./types.d.ts"
- */
-
-import { rangeOf } from "./syntax.js";
+import type { KeyComponent } from "bconfjs/tooling";
+import type {
+    Frame,
+    Module,
+    OccurrenceRecord,
+    PathPart,
+    Result,
+    StatementRef,
+    StoredValue,
+    VariableRecord,
+    Write,
+} from "./internal.ts";
+import type { Reporter } from "./report.ts";
+import { rangeOf } from "./syntax.ts";
+import type { Existence, Location, Segment } from "./types.ts";
 import {
     ANYTHING,
     Container,
@@ -32,29 +25,22 @@ import {
     knownSegments,
     lookup,
     normalizeIndex,
-} from "./values.js";
+} from "./values.ts";
 
 /** Changes the blocks and arrays of a file while it is evaluated. */
 export class State {
     /** Goes up with every statement that writes something. */
     time = 0;
-    /** @type {Module} */ #module;
-    /** @type {Reporter} */ #reporter;
+    #module: Module;
+    #reporter: Reporter;
 
-    /**
-     * @param {Module} module
-     * @param {Reporter} reporter
-     */
-    constructor(module, reporter) {
+    constructor(module: Module, reporter: Reporter) {
         this.#module = module;
         this.#reporter = reporter;
     }
 
-    /**
-     * @param {Container} container
-     * @returns {View} The container as it is now
-     */
-    view(container) {
+    /** @returns The container as it is now */
+    view(container: Container): View {
         return new View(container, this.time);
     }
 
@@ -62,18 +48,16 @@ export class State {
      * Writes a value through a key path. Missing blocks are created on the way. Even if it is not
      * certain that this sets the value, it exists afterwards, because it was already set
      * otherwise.
-     *
-     * @param {readonly PathPart[]} parts
-     * @param {Result} assigned
-     * @param {Write["status"]} status
-     * @param {Frame} frame
-     * @returns {void}
      */
-    write(parts, assigned, status, frame) {
+    write(
+        parts: readonly PathPart[],
+        assigned: Result,
+        status: Write["status"],
+        frame: Frame,
+    ): void {
         const { scope } = frame;
         const segments = knownSegments(parts);
-        /** @type {Container | undefined} */
-        let container = scope.container;
+        let container: Container | undefined = scope.container;
 
         for (const [index, { segment, node }] of parts.entries()) {
             if (segment === undefined) {
@@ -87,16 +71,13 @@ export class State {
             const next = parts[index + 1];
             const known = container && lookup(this.view(container), segment).slot;
             const path = segments.slice(0, index + 1);
-            /** @type {OccurrenceRecord["role"]} */
-            let role = "write";
-            /** @type {VariableRecord | undefined} */
-            let variable;
+            let role: OccurrenceRecord["role"] = "write";
+            let variable: VariableRecord | undefined;
             if (container !== undefined) {
                 const target = normalizeIndex(this.view(container), segment);
                 const before = this.#read(container, segment);
                 role = before.exists === "no" ? "declare" : "write";
-                /** @type {Container | undefined} */
-                let child;
+                let child: Container | undefined;
                 if (target === undefined) {
                     if (before.exists === "no") {
                         this.#reporter.missing(this.view(container), segment, node, frame);
@@ -137,19 +118,20 @@ export class State {
     /**
      * Prepares a container in another one for a change to a part of it.
      *
-     * @param {Container} container
-     * @param {Segment} segment
-     * @param {KeyComponent} node Node of the segment
-     * @param {PathPart} next
-     * @param {Write["status"]} status
-     * @param {Frame} frame
-     * @returns {Container | undefined} `undefined` if it cannot be changed
+     * @param node Node of the segment
+     * @returns `undefined` if it cannot be changed
      */
-    #openChild(container, segment, node, next, status, frame) {
+    #openChild(
+        container: Container,
+        segment: Segment,
+        node: KeyComponent,
+        next: PathPart,
+        status: Write["status"],
+        frame: Frame,
+    ): Container | undefined {
         const kind = next.segment?.type === "index" ? "array" : "block";
         const { exists, value } = this.#read(container, segment);
-        /** @type {Container} */
-        let child;
+        let child: Container;
         if (exists === "no") {
             if (segment.type === "index" || kind === "array") {
                 const view = this.view(container);
@@ -178,22 +160,25 @@ export class State {
         return child;
     }
 
-    /**
-     * @param {Container} container
-     * @param {Segment} segment With a positive index
-     * @param {StatementRef} statement
-     * @param {Pick<Write, "status" | "isDirect"> & {
-     *     assigned: Result;
-     *     exists?: Write["exists"];
-     *     definition?: Location | undefined;
-     * }} write
-     * @returns {void}
-     */
-    writeSlot(container, segment, statement, { status, assigned, isDirect, exists, definition }) {
-        /** @type {StoredValue} */
-        let value = assigned.value;
-        /** @type {Write["exists"]} */
-        let existence = "yes";
+    /** @param segment With a positive index */
+    writeSlot(
+        container: Container,
+        segment: Segment,
+        statement: StatementRef,
+        {
+            status,
+            assigned,
+            isDirect,
+            exists,
+            definition,
+        }: Pick<Write, "status" | "isDirect"> & {
+            assigned: Result;
+            exists?: Write["exists"];
+            definition?: Location | undefined;
+        },
+    ): void {
+        let value: StoredValue = assigned.value;
+        let existence: Write["exists"] = "yes";
         if (status !== "used") {
             const before = this.#read(container, segment);
             existence = exists ?? (before.exists === "yes" ? "yes" : "maybe");
@@ -217,14 +202,8 @@ export class State {
         });
     }
 
-    /**
-     * Adds a write that can be of any key.
-     *
-     * @param {Container} container
-     * @param {StatementRef} statement
-     * @returns {void}
-     */
-    writeUnclear(container, statement) {
+    /** Adds a write that can be of any key. */
+    writeUnclear(container: Container, statement: StatementRef): void {
         container.unclear.push({
             time: this.time,
             statement,
@@ -236,29 +215,16 @@ export class State {
         });
     }
 
-    /**
-     * Reads what a slot has now. Unlike `lookup`, a container in it can still be changed.
-     *
-     * @param {Container} container
-     * @param {Segment} segment
-     * @returns {{ exists: Existence; value: StoredValue }}
-     */
-    #read(container, segment) {
+    /** Reads what a slot has now. Unlike `lookup`, a container in it can still be changed. */
+    #read(container: Container, segment: Segment): { exists: Existence; value: StoredValue } {
         const { exists, value } = lookup(this.view(container), segment);
         const last = container.slotOf(segment)?.writes.at(-1);
         return { exists, value: value === ANYTHING || last === undefined ? value : last.value };
     }
 
-    /**
-     * @param {Container} container
-     * @param {readonly PathPart[]} parts
-     * @returns {Existence}
-     */
-    exists(container, parts) {
-        /** @type {StoredValue} */
-        let current = this.view(container);
-        /** @type {Existence} */
-        let result = "yes";
+    exists(container: Container, parts: readonly PathPart[]): Existence {
+        let current: StoredValue = this.view(container);
+        let result: Existence = "yes";
         for (const { segment } of parts) {
             if (segment === undefined || current instanceof Unknown) {
                 return "maybe";
@@ -279,14 +245,15 @@ export class State {
     /**
      * Finds the variable that a slot is for, or creates it.
      *
-     * @param {Container} container
-     * @param {string} name
-     * @param {KeyComponent} node
-     * @param {readonly Segment[]} path From the scope
-     * @param {Frame} frame
-     * @returns {VariableRecord | undefined}
+     * @param path From the scope
      */
-    #identify(container, name, node, path, { scope }) {
+    #identify(
+        container: Container,
+        name: string,
+        node: KeyComponent,
+        path: readonly Segment[],
+        { scope }: Frame,
+    ): VariableRecord | undefined {
         const slot = container.variables.get(name);
         if (slot === undefined || slot.variable !== undefined) {
             return slot?.variable;
