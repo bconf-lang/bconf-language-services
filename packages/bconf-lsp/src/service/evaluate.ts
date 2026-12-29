@@ -113,7 +113,6 @@ export class Evaluation {
         this.#runStatements(document.body, {
             scope,
             isReached: "yes",
-            isType: false,
             isExposed: false,
             owner: undefined,
         });
@@ -134,6 +133,7 @@ export class Evaluation {
                 this.#callDirective(statement, frame, true);
                 break;
             case "badStatement":
+                frame.scope.container.isBroken = true;
                 break;
         }
     }

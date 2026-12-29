@@ -4,12 +4,14 @@
 // The ones in `bconfjs` need values that are completely known, and wait for each of them. These check
 // their arguments in the same way, as far as they are known.
 
-import type { DirectiveNode, Expression, Statement, WordNode } from "bconfjs/tooling";
+import type { DirectiveNode, Statement } from "bconfjs/tooling";
 import type { Evaluation } from "./evaluate.ts";
 import { checkImport, isRemote, resolveImport } from "./imports.ts";
-import { describe, wrongCount } from "./problems.ts";
+import { describe, describeNode, wrongCount } from "./problems.ts";
 import type { Frame, ImportRecord } from "./state.ts";
 import { quote, rangeOf } from "./syntax.ts";
+import { hasOpenSelf, typeOfType } from "./type-data.ts";
+import { readType } from "./type-reader.ts";
 import type { Existence, Kind, ProblemCode, Segment } from "./types.ts";
 import {
     ANYTHING,
@@ -54,13 +56,15 @@ const checkOptions: DirectiveFn = (evaluation, node, frame) => {
     return undefined;
 };
 
-const createType: DirectiveFn = (evaluation, node, frame) => {
-    evaluation.evaluateAll(node.args, { ...frame, isType: true });
-    return { value: UNKNOWN_BLOCK };
-};
+const createType: DirectiveFn = (evaluation, node, frame) =>
+    readType(evaluation, node.args, node, frame);
 
 const checkSchema: DirectiveFn = (evaluation, node, frame) => {
-    evaluation.evaluateAll(node.args, { ...frame, isType: true });
+    const type = typeOfType(readType(evaluation, node.args, node, frame).value);
+    if (hasOpenSelf(type.data)) {
+        const reason = "Expected `self` inside a block type but found it outside one";
+        evaluation.reporter.report(frame, "eval.invalid-type", reason, node.args[0] ?? node);
+    }
     return undefined;
 };
 
@@ -76,8 +80,7 @@ const declareFunction: DirectiveFn = (evaluation, node, frame) => {
         module.declarations.push({ type: kind.text, name: name.text, file: module.file, node });
     }
     // It is for tools, so nothing in it can make the document invalid.
-    const isReached = both(frame.isReached, "maybe");
-    evaluation.evaluateAll(node.args, { ...frame, isType: true, isReached });
+    evaluation.evaluateAll(node.args, { ...frame, isReached: both(frame.isReached, "maybe") });
     return undefined;
 };
 
@@ -338,27 +341,6 @@ function wrongArgument(
     found: string,
 ): string {
     return `${name} argument ${index + 1} must be ${expected} but found ${found}`;
-}
-
-/** Describes an argument by how it is written. */
-function describeNode(node: Expression | WordNode | undefined): string {
-    if (node === undefined) {
-        return "nothing";
-    }
-    switch (node.type) {
-        case "null":
-            return "null";
-        case "word":
-            return `word ${quote(node.text)}`;
-        case "array":
-            return "an array";
-        case "int":
-        case "float":
-        case "boolean":
-            return `${node.type} (${String(node.value)})`;
-        default:
-            return `a ${node.type}`;
-    }
 }
 
 /** By name, without the `@`. */

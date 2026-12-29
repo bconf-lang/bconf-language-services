@@ -149,6 +149,17 @@ export function rangeOf({ start, end = start }: { start: number; end?: number })
     return { from: start, to: end };
 }
 
+/** The part of a node to mark, because one that has many lines hides everything else in it. */
+export function shorten(node: { start: number; end?: number }, source: string): Range {
+    const { from, to } = rangeOf(node);
+    const { type, name = "" } = node as { type?: string; name?: string };
+    if (type === "modifier" || type === "directive") {
+        return { from, to: from + name.length };
+    }
+    const [line = ""] = source.slice(from, to).split(/\r?\n/, 1);
+    return { from, to: from + line.length };
+}
+
 /** Writes a path the way it is written in a document, such as `servers[0].$port`. */
 export function formatPath(path: readonly Segment[]): string {
     return path

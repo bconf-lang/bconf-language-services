@@ -7,11 +7,11 @@ import type { ModifierNode } from "bconfjs/tooling";
 import type { Evaluation } from "./evaluate.ts";
 import { describe, describeKinds, wrongCount } from "./problems.ts";
 import type { Frame } from "./state.ts";
+import { KINDS } from "./type-info.ts";
 import type { Kind, Parameter, Signature } from "./types.ts";
 import {
     ANYTHING,
     Container,
-    KINDS,
     PRIMITIVES,
     Unknown,
     View,
@@ -461,7 +461,7 @@ function contains(array: View, item: StoredValue): boolean | Unknown {
 }
 
 /** @returns The names in the order that `keys()` has, which is not the one that JavaScript has */
-function sortNames(names: readonly string[]): string[] {
+export function sortNames(names: readonly string[]): string[] {
     const block = new BlockValue(names.map((name) => [name, null]));
     return core.keys([block], NO_CONTEXT) as string[];
 }

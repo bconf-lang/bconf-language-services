@@ -108,8 +108,6 @@ export type Frame = {
     scope: Scope;
     statement: StatementRef;
     isReached: Existence;
-    /** Whether it is in a type, whose syntax does not have its usual meaning. */
-    isType: boolean;
     /** Whether it is an argument of a function that is not known. */
     isExposed: boolean;
     /**
@@ -246,11 +244,12 @@ export class State {
         } else if (before.exists === "yes" && !canBe(value, [kind])) {
             this.#reporter.mismatch(value, next, frame);
             return undefined;
-        } else if (value instanceof Container && value.kind === kind) {
+        } else if (value instanceof Container && value.kind === kind && value.type === undefined) {
             child = value;
         } else {
-            const isCopied = value instanceof View && value.kind === kind;
-            child = Container.from(kind, isCopied ? value : undefined);
+            const base = value instanceof Container ? this.view(value) : value;
+            const isCopied = base instanceof View && base.kind === kind;
+            child = Container.from(kind, isCopied ? base : undefined);
         }
 
         view.container.write(segment, {

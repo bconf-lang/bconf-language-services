@@ -2,7 +2,7 @@
 // it is evaluated, and the ones that are only clear afterwards.
 
 import { FloatValue } from "bconfjs";
-import type { KeyComponent, Severity } from "bconfjs/tooling";
+import type { Expression, KeyComponent, Severity, WordNode } from "bconfjs/tooling";
 import type {
     Frame,
     ImportRecord,
@@ -12,10 +12,10 @@ import type {
     UndefinedName,
     VariableRecord,
 } from "./state.ts";
-import { quote, rangeOf } from "./syntax.ts";
+import { quote, rangeOf, shorten } from "./syntax.ts";
 import type { Existence, Kind, Problem, ProblemCode, Range, Segment } from "./types.ts";
+import { KINDS } from "./type-info.ts";
 import {
-    KINDS,
     both,
     isPrimitive,
     kindsOf,
@@ -25,9 +25,6 @@ import {
 } from "./values.ts";
 
 // --- While it is evaluated
-
-/** The problems that mean the same in a type as they do elsewhere. */
-const NAME_PROBLEMS = new Set(["eval.undefined-variable", "eval.undefined-key"]);
 
 export class Reporter {
     #module: Module;
@@ -44,29 +41,30 @@ export class Reporter {
         node: { start: number },
         severity: Severity = "error",
     ): Problem | undefined {
-        if (frame.isReached !== "yes" || (frame.isType && !NAME_PROBLEMS.has(code))) {
+        const range = shorten(node, this.#module.syntax.source);
+        return this.reportAt(frame, code, reason, range, severity);
+    }
+
+    /** Reports a problem at a range that is already short enough. */
+    reportAt(
+        { isReached }: Frame,
+        code: ProblemCode,
+        reason: string,
+        range: Range,
+        severity: Severity = "error",
+    ): Problem | undefined {
+        if (isReached !== "yes") {
             return undefined;
         }
         const problem: Problem = {
             severity,
             code,
             reason,
-            range: this.#shorten(node),
+            range,
             related: [],
         };
         this.#module.problems.push(problem);
         return problem;
-    }
-
-    /** The part of a node to mark, because one that has many lines hides everything else in it. */
-    #shorten(node: { start: number; end?: number }): Range {
-        const { from, to } = rangeOf(node);
-        const { type, name = "" } = node as { type?: string; name?: string };
-        if (type === "modifier" || type === "directive") {
-            return { from, to: from + name.length };
-        }
-        const [line = ""] = this.#module.syntax.source.slice(from, to).split(/\r?\n/, 1);
-        return { from, to: from + line.length };
     }
 
     /**
@@ -154,6 +152,27 @@ export function describe(value: StoredValue): string {
         return describeKinds(kindsOf(value));
     }
     return `${kindsOf(value)[0]} (${value instanceof FloatValue ? value.value : value})`;
+}
+
+/** Describes an argument by how it is written. */
+export function describeNode(node: Expression | WordNode | undefined): string {
+    if (node === undefined) {
+        return "nothing";
+    }
+    switch (node.type) {
+        case "null":
+            return "null";
+        case "word":
+            return `word ${quote(node.text)}`;
+        case "array":
+            return "an array";
+        case "int":
+        case "float":
+        case "boolean":
+            return `${node.type} (${String(node.value)})`;
+        default:
+            return `a ${node.type}`;
+    }
 }
 
 /** The rest of a message that starts with the name of a function. */

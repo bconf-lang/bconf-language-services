@@ -5,6 +5,7 @@ import type { DocumentNode, Node, Token } from "bconfjs/tooling";
 import { collectImports } from "./problems.ts";
 import type { Module, OccurrenceRecord, Scope } from "./state.ts";
 import { Tracer } from "./trace.ts";
+import { TypeData } from "./type-info.ts";
 import type {
     Analysis,
     ArrayInfo,
@@ -20,6 +21,7 @@ import type {
     Segment,
     SyntaxNode,
     Trace,
+    TypeInfo,
     Value,
     Variable,
     VisibleVariable,
@@ -160,8 +162,14 @@ export class FileAnalysis implements Analysis {
                 return present(new FloatValue(node.value));
             case "null":
                 return present(null);
-            case "word":
+            case "word": {
+                // One that is the name of a type stands for the type.
+                const known = this.module.results.get(node);
+                if (known !== undefined) {
+                    return present(known.value, known.time);
+                }
                 return node.value === null ? undefined : this.valueOf(node.value);
+            }
             default: {
                 const known = this.module.results.get(node);
                 return known && present(known.value, known.time);
@@ -248,6 +256,11 @@ class ViewInfo implements BlockInfo {
         return isComplete(this.#view);
     }
 
+    get type(): TypeInfo | undefined {
+        const { type } = this.#view.container;
+        return type && new TypeData(type.data, type.isComplete);
+    }
+
     keys(): string[] {
         return namesIn(this.#view, "key");
     }
@@ -281,7 +294,7 @@ class ArrayViewInfo implements ArrayInfo {
 /** @param time When to read a block or array that is not a view yet */
 function present(value: StoredValue, time: number = Infinity): Value {
     if (value instanceof Unknown) {
-        return { kind: "unknown", kinds: value.kinds };
+        return { kind: "unknown", kinds: value.kinds, types: value.types };
     }
     if (value instanceof Container) {
         return present(new View(value, time));

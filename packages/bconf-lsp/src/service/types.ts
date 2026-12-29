@@ -1,4 +1,4 @@
-import type { FloatValue } from "bconfjs";
+import type { BlockValue, FloatValue, Value as BconfValue } from "bconfjs";
 import type {
     DirectiveNode,
     DocumentNode,
@@ -39,7 +39,12 @@ export type Problem = {
 };
 
 /** Another place that helps to understand a problem, such as the bracket that is never closed. */
-export type RelatedPlace = { reason: string; range: Range };
+export type RelatedPlace = {
+    reason: string;
+    range: Range;
+    /** Only if it is in another file. */
+    file?: string;
+};
 
 // --- Files
 
@@ -89,6 +94,8 @@ export type UnknownValue = {
     kind: "unknown";
     /** What it can be. Has every kind if nothing is known about it. */
     kinds: readonly Kind[];
+    /** The types that it matches, if a declaration has them. */
+    types: readonly TypeInfo[];
 };
 
 /** Parts of it are only read when they are asked for, because values can be very large. */
@@ -96,6 +103,8 @@ export interface BlockInfo {
     readonly kind: "block";
     /** Whether it has no other keys than these. */
     readonly isComplete: boolean;
+    /** What it describes, if it is a type that `@type` made. */
+    readonly type: TypeInfo | undefined;
     /** In the order in which they were added. */
     keys(): string[];
     /** The variables that are declared in it. A copy of a block does not have them. */
@@ -113,6 +122,67 @@ export interface ArrayInfo {
 }
 
 export type Entry = { exists: Existence; value: Value };
+
+// --- Types
+
+export type TypeKind =
+    | "any"
+    | "string"
+    | "number"
+    | "int"
+    | "float"
+    | "boolean"
+    | "array"
+    | "block"
+    | "literal"
+    | "union"
+    | "type"
+    | "self"
+    | "word"
+    | "void";
+
+/** What is known about a type, such as the result of `@type`. */
+export interface TypeInfo {
+    readonly kind: TypeKind;
+    /**
+     * The type as plain data, which `findMismatches` from `bconfjs/tooling` can check values with.
+     * What is not known is left out, so that it matches at least everything that the type does.
+     */
+    readonly data: BlockValue;
+    /** Whether everything about the type is known. */
+    readonly isComplete: boolean;
+    /** The kinds of the values that can match it. */
+    readonly kinds: readonly Kind[];
+    /** Its `desc`. */
+    readonly description: string | undefined;
+    readonly isDeprecated: boolean;
+    /** What the application uses if there is no value. */
+    readonly default: BconfValue | undefined;
+    /** The only primitives that match, or `undefined` if there is no list of them. */
+    readonly values: readonly Exclude<BconfValue, BlockValue | BconfValue[]>[] | undefined;
+    /** The types of a union, and nothing for the others. */
+    readonly branches: readonly TypeInfo[];
+    /** The keys that a block type lists by name. */
+    readonly keys: readonly TypeKey[];
+    /** The types that the value of a key has to match, which are none if it is not described. */
+    typesOf(key: string): readonly TypeInfo[];
+    /** The type of an item, or `undefined` if there cannot be one or it is not an array type. */
+    itemType(index: number): TypeInfo | undefined;
+    /** Writes it like the arguments of `@type`, without what is only for people. */
+    toString(): string;
+}
+
+export type TypeKey = { name: string; isOptional: boolean; type: TypeInfo };
+
+/** A type that can be written by its name. */
+export type BuiltinType = {
+    /** What it matches, in a sentence or two of Markdown. */
+    description: string;
+    /** A type for its details. */
+    details: TypeInfo;
+    /** Whether it can have contents, as in `array :: string`. */
+    hasContents: boolean;
+};
 
 // --- Names
 

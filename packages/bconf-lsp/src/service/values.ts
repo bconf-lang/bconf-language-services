@@ -2,10 +2,11 @@
 // its writes with the time of each one, so that a container can be read as it was at any point in the
 // document. A copy is only a reference to a container and a time.
 
-import { FloatValue, typeOf } from "bconfjs";
+import { BlockValue, FloatValue, typeOf, type Value as BconfValue } from "bconfjs";
 import type { KeyComponent, Statement } from "bconfjs/tooling";
 import type { Module, VariableRecord } from "./state.ts";
-import type { Existence, Kind, Location, Segment, TraceStep } from "./types.ts";
+import { KINDS, typesInside } from "./type-info.ts";
+import type { Existence, Kind, Location, Segment, TraceStep, TypeInfo } from "./types.ts";
 
 // --- Values
 
@@ -30,15 +31,16 @@ export type Place = { view: View; path: readonly Segment[] };
 /** A segment of a path, or `undefined` if its name is not known. */
 export type PathPart = { segment: Segment | undefined; node: KeyComponent };
 
-export const KINDS: readonly Kind[] = [
-    "string",
-    "int",
-    "float",
-    "boolean",
-    "null",
-    "array",
-    "block",
-];
+/** A value of each kind. */
+export const KIND_SAMPLES: Record<Kind, BconfValue> = {
+    string: "",
+    int: 0,
+    float: new FloatValue(0),
+    boolean: true,
+    null: null,
+    array: [],
+    block: new BlockValue(),
+};
 
 export const PRIMITIVES: readonly Kind[] = ["string", "int", "float", "boolean", "null"];
 
@@ -46,9 +48,25 @@ export const PRIMITIVES: readonly Kind[] = ["string", "int", "float", "boolean",
 export class Unknown {
     /** What it can be. */
     kinds: readonly Kind[];
+    /** Every type that it matches, as far as a declaration says so. */
+    types: readonly TypeInfo[];
 
-    constructor(kinds: readonly Kind[]) {
+    constructor(kinds: readonly Kind[], types: readonly TypeInfo[] = []) {
         this.kinds = kinds;
+        this.types = types;
+    }
+
+    /** @returns What is known about a value that matches the types */
+    static of(types: readonly TypeInfo[]): Unknown {
+        const kinds = KINDS.filter((kind) => types.every((type) => type.kinds.includes(kind)));
+        return types.length === 0 || kinds.length === 0 ? ANYTHING : new Unknown(kinds, types);
+    }
+
+    /** @returns What is known about a key or item of it, if it has that */
+    get(segment: Segment): Unknown {
+        return this.types.length === 0
+            ? ANYTHING
+            : Unknown.of(this.types.flatMap((type) => typesInside(type, segment)));
     }
 }
 
@@ -67,8 +85,18 @@ function kindOf(value: Exclude<StoredValue, Unknown>): Kind {
     return value instanceof Container || value instanceof View ? value.kind : typeOf(value);
 }
 
-/** @returns Whether the value can be one of the kinds */
+/** Whether a declaration says what a value is. The function can still return something else. */
+export function isDeclared(value: StoredValue): boolean {
+    return value instanceof Unknown && value.types.length > 0;
+}
+
+/** @returns Whether the value can be one of the kinds, whatever a declaration says */
 export function canBe(value: StoredValue, kinds: readonly Kind[]): boolean {
+    return isDeclared(value) || shouldBe(value, kinds);
+}
+
+/** @returns Whether the value can be one of the kinds if every declaration is right */
+export function shouldBe(value: StoredValue, kinds: readonly Kind[]): boolean {
     return value instanceof Unknown
         ? value.kinds.some((kind) => kinds.includes(kind))
         : kinds.includes(kindOf(value));
@@ -85,6 +113,9 @@ export function join(results: readonly Result[]): Result {
     }
     if (results.every(({ value }) => isPrimitive(value) && isSame(value, first.value))) {
         return { value: first.value };
+    }
+    if (results.some(({ value }) => isDeclared(value))) {
+        return { value: ANYTHING };
     }
     const kinds = new Set(results.flatMap(({ value }) => kindsOf(value)));
     return { value: new Unknown(KINDS.filter((kind) => kinds.has(kind))) };
@@ -103,6 +134,14 @@ export function both(left: Existence, right: Existence): Existence {
     }
     return left === "yes" && right === "yes" ? "yes" : "maybe";
 }
+
+/** What a value describes if it is a type. */
+export type Type = {
+    /** Matches everything that the type does, and maybe more if `isComplete` is not set. */
+    data: BlockValue;
+    /** Whether all of it is known. */
+    isComplete: boolean;
+};
 
 // --- Containers
 
@@ -163,8 +202,12 @@ export class Container {
     origin: Origin | undefined;
     /** Whether it can have more than what is in it. */
     isOpen = false;
+    /** Whether a statement in it could not be parsed, which can be one that adds a key. */
+    isBroken = false;
     /** Items of an array, or `undefined` if that is not known. */
     length: number | undefined;
+    /** Set if it is a type that `@type` made, which never changes. A change makes a copy of it. */
+    type: Type | undefined;
 
     constructor(kind: "block" | "array") {
         this.kind = kind;
@@ -253,10 +296,16 @@ export class View {
     }
 }
 
-export type Found = { exists: Existence; value: ReadValue; slot: Slot | undefined };
+/** `write` is the last one that is part of what was read. */
+export type Found = {
+    exists: Existence;
+    value: ReadValue;
+    slot: Slot | undefined;
+    write: Write | undefined;
+};
 
-const MISSING: Found = { exists: "no", value: ANYTHING, slot: undefined };
-const UNCERTAIN: Found = { exists: "maybe", value: ANYTHING, slot: undefined };
+const MISSING: Found = { exists: "no", value: ANYTHING, slot: undefined, write: undefined };
+const UNCERTAIN: Found = { ...MISSING, exists: "maybe" };
 
 /**
  * Reads a key, variable or item. The kind of the container has to be the one that the segment is
@@ -287,7 +336,7 @@ export function lookup(view: View, segment: Segment): Found {
         }
         if (write !== undefined) {
             const value = isUnclear ? ANYTHING : readStored(write.value, time, isCopy);
-            return { exists: write.exists, value, slot };
+            return { exists: write.exists, value, slot, write };
         }
 
         const base: View | undefined = isVariable ? container.variableBase : container.base;
@@ -312,11 +361,12 @@ export function placeIn(view: View, segment: Segment, place: Place | undefined):
 /** Reads the value at the end of a path. */
 export function resolvePlace({ view, path }: Place): Found {
     let exists: Existence = "yes";
-    let last: Found = { exists, value: view, slot: undefined };
+    let last: Found = { exists, value: view, slot: undefined, write: undefined };
     for (const segment of path) {
         const { value } = last;
         if (value instanceof Unknown) {
-            last = UNCERTAIN;
+            last =
+                value.types.length === 0 ? UNCERTAIN : { ...UNCERTAIN, value: value.get(segment) };
         } else if (value instanceof View && fits(segment, value)) {
             last = lookup(value, segment);
         } else {
