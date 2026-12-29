@@ -525,3 +525,21 @@ describe("imports", () => {
         expect(analysis.get(readPath("a")).value.kind).toBe("unknown");
     });
 });
+
+describe("arrays with an unknown length", () => {
+    test.each(["$x[-1] = 9", "$x = $x\n$x[-1] = 9"])("%j can change any item", async (write) => {
+        const analysis = await analyze(`$x = [1, ...x()]\n${write}\ny = $x[0]\nz = upper($x[0])`);
+        expect(analysis.get(readPath("y"))).toMatchObject({
+            exists: "yes",
+            value: { kind: "unknown" },
+        });
+        expect(analysis.problems.filter(({ severity }) => severity === "error")).toEqual([]);
+    });
+});
+
+test("a block in the result of a modifier keeps its variables when it changes", async () => {
+    const source = "$x = values({ a = { $v = 1 } })\n$x[0].b = 2\ny = $x[0].$v";
+    const analysis = await analyze(source);
+    expect(show(analysis.get(readPath("y")).value)).toBe(1);
+    expect(analysis.problems).toEqual([]);
+});

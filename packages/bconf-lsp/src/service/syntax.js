@@ -195,7 +195,7 @@ export function formatPath(path) {
             const isPlain = segment.type === "variable" || /^[\p{L}\p{N}_-]+$/u.test(segment.name);
             return (
                 (position === 0 ? "" : ".") +
-                (isPlain ? segment.name : JSON.stringify(segment.name))
+                (isPlain ? segment.name : JSON.stringify(segment.name).replaceAll("${", "\\${"))
             );
         })
         .join("");

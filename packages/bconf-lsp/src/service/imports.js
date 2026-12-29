@@ -32,13 +32,22 @@ export function resolveImport(specifier, from) {
     }
     // Backslashes only separate the parts of a path on Windows.
     const isOnWindows = WINDOWS_DRIVE.test(specifier) || /^file:\/\/\/[a-z](?::|%3a)\//i.test(from);
-    const path = escapePath(isOnWindows ? specifier.replaceAll("\\", "/") : specifier);
+    const path = escapePath(isOnWindows ? specifier.replaceAll("\\", "/") : specifier)
+        // A URL can have empty parts, which would make two files out of one.
+        .replaceAll(/\/{2,}/g, "/");
     if (WINDOWS_DRIVE.test(specifier)) {
-        return URL.parse(normalizeDrive(`file:///${path}`))?.href;
+        return withoutSlash(URL.parse(normalizeDrive(`file:///${path}`)));
     }
-    // Without these, `a:b` would be a URL, and the first part of `//a/b` would be a host.
-    const reference = path.startsWith("/") ? path.replace(/^\/+/, "/") : `./${path}`;
-    return URL.parse(reference, normalizeDrive(from))?.href;
+    // Without the dot, `a:b` would be a URL.
+    return withoutSlash(URL.parse(path.startsWith("/") ? path : `./${path}`, normalizeDrive(from)));
+}
+
+/**
+ * @param {URL | null} url
+ * @returns {string | undefined} Without a slash at the end, which means nothing in a path
+ */
+function withoutSlash(url) {
+    return url?.href.replace(/(?<=[^/])\/$/, "");
 }
 
 /**

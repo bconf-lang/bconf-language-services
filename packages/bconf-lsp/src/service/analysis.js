@@ -21,6 +21,7 @@
  *   Existence,
  *   FunctionDeclaration,
  *   Import,
+ *   Location,
  *   Occurrence,
  *   Problem,
  *   Range,
@@ -108,6 +109,11 @@ export class FileAnalysis {
         return [...modules.add(this.module)].flatMap(({ declarations }) => declarations);
     }
 
+    /** @returns {boolean} */
+    get hasUnknownReads() {
+        return this.module.hasUnknownReads;
+    }
+
     /** @returns {ReadonlyMap<string, VisibleVariable>} */
     get exports() {
         return listVariables(new View(this.module.exports, this.module.end));
@@ -132,11 +138,16 @@ export class FileAnalysis {
     }
 
     /**
-     * @param {Variable} variable
+     * @param {Variable | Location} target
      * @returns {Occurrence[]}
      */
-    occurrencesOf(variable) {
-        return this.occurrences.filter((occurrence) => occurrence.variable === variable);
+    occurrencesOf({ file, range }) {
+        return this.occurrences.filter(
+            ({ definition }) =>
+                definition?.file === file &&
+                definition.range.from === range.from &&
+                definition.range.to === range.to,
+        );
     }
 
     /**
@@ -278,6 +289,14 @@ class FileOccurrence {
         return this.#record.variable;
     }
 
+    /** @returns {Location | undefined} */
+    get definition() {
+        const { place, variable } = this.#record;
+        return variable === undefined
+            ? resolvePlace(place).slot?.definition
+            : { file: variable.file, range: variable.range };
+    }
+
     /** @returns {Entry} */
     get entry() {
         return find(this.#record.place);
@@ -377,12 +396,22 @@ function present(value, time = Infinity) {
  * @param {Place} place
  * @returns {Entry}
  */
-function find({ view, path }) {
+function find(place) {
+    const { exists, value } = resolvePlace(place);
+    return { exists, value: present(value) };
+}
+
+/**
+ * @param {Place} place
+ * @returns {Found}
+ */
+function resolvePlace({ view, path }) {
     /** @type {Existence} */
     let exists = "yes";
-    /** @type {StoredValue} */
-    let current = view;
+    /** @type {Found} */
+    let last = { exists: "yes", value: view, slot: undefined };
     for (const segment of path) {
+        const { value: current } = last;
         /** @type {Found} */
         let found = MISSING;
         if (current instanceof Unknown) {
@@ -394,12 +423,12 @@ function find({ view, path }) {
             found = lookup(current, segment);
         }
         if (found.exists === "no") {
-            return { exists: "no", value: present(ANYTHING) };
+            return MISSING;
         }
         exists = found.exists === "maybe" ? "maybe" : exists;
-        current = found.value;
+        last = found;
     }
-    return { exists, value: present(current) };
+    return { ...last, exists };
 }
 
 /**

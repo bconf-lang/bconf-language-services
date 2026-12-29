@@ -50,6 +50,7 @@ import { State } from "./state.js";
 import { formatPath, parseKeyPath, quote, rangeOf } from "./syntax.js";
 import {
     ANYTHING,
+    Budget,
     Container,
     Unknown,
     View,
@@ -67,8 +68,6 @@ import {
     namesIn,
 } from "./values.js";
 
-/** After copying this many keys and items with spreads, the results of other spreads are unknown. */
-const MAX_COPIED = 200_000;
 /** A longer string is unknown. */
 const MAX_TEXT_LENGTH = 1_000_000;
 
@@ -115,7 +114,7 @@ export class Evaluation {
     /** @type {ImportLoader} */ loader;
     /** @type {Reporter} */ reporter;
     /** @type {State} */ state;
-    #copied = 0;
+    budget = new Budget();
 
     /**
      * @param {Module} module
@@ -241,14 +240,16 @@ export class Evaluation {
             return;
         }
         const view = value instanceof Container ? this.state.view(value) : value;
-        if (!(view instanceof View) || !this.#canCopy(namesIn(view, "key").length)) {
+        // The first check is not about the names, which already take long to find.
+        const names = view instanceof View && this.budget.take(1) ? namesIn(view, "key") : [];
+        if (!(view instanceof View) || !this.budget.take(names.length)) {
             this.state.writeUnclear(container, frame.statement);
             return;
         }
         if (!isComplete(view)) {
             this.state.writeUnclear(container, frame.statement);
         }
-        for (const name of namesIn(view, "key")) {
+        for (const name of names) {
             /** @type {Segment} */
             const segment = { type: "key", name };
             const found = lookup(view, segment);
@@ -259,17 +260,9 @@ export class Evaluation {
                     place: extendPlace(place ?? { view, path: [] }, segment),
                 },
                 isDirect: place === undefined,
+                definition: found.slot?.definition,
             });
         }
-    }
-
-    /**
-     * @param {number} count
-     * @returns {boolean} Whether a spread can still copy this many values
-     */
-    #canCopy(count) {
-        this.#copied += count;
-        return this.#copied <= MAX_COPIED;
     }
 
     // --- Expressions
@@ -386,7 +379,7 @@ export class Evaluation {
             const view = value instanceof Container ? this.state.view(value) : value;
             const count =
                 view instanceof View && view.kind === "array" ? view.container.length : undefined;
-            isKnown &&= count !== undefined && this.#canCopy(count);
+            isKnown &&= count !== undefined && this.budget.take(count);
             if (!isKnown) {
                 continue;
             }
@@ -440,6 +433,9 @@ export class Evaluation {
             if (text !== undefined && text.length > MAX_TEXT_LENGTH) {
                 text = undefined;
             }
+        }
+        if (text !== undefined && !this.budget.takeText(text)) {
+            text = undefined;
         }
         return { value: text ?? UNKNOWN_STRING };
     }
@@ -645,20 +641,22 @@ export class Evaluation {
             isExposed: frame.isExposed || !isBuiltin,
         });
         if (!isBuiltin) {
+            this.#allowExports(frame);
             return { value: ANYTHING };
         }
 
+        const isReference = name === "ref" || name === "defined";
+        const path = args.results[0]?.value;
         const result = await attempt(this.reporter, frame, () => {
             const ctx = createContext(node, this.module.file);
-            const isReference = name === "ref" || name === "defined";
-            const [path] = args.results;
-            return isReference && args.isComplete && args.results.length === 1
-                ? typeof path?.value === "string"
-                    ? this.#readReference(node, path.value, frame, ctx)
-                    : callModifier(name, args, ctx, frame.statement, this.state.time)
-                : callModifier(name, args, ctx, frame.statement, this.state.time);
+            const isAlone = args.isComplete && args.results.length === 1;
+            if (isReference && isAlone && typeof path === "string") {
+                return this.#readReference(node, path, frame, ctx);
+            }
+            const { statement } = frame;
+            return callModifier(name, args, ctx, statement, this.state.time, this.budget);
         });
-        if (name === "ref" && typeof args.results[0]?.value !== "string") {
+        if (isReference && typeof path !== "string") {
             this.module.hasUnknownReads = true;
         }
         return result ?? { value: ANYTHING };
@@ -733,6 +731,7 @@ export class Evaluation {
             // It decides itself which arguments to evaluate.
             const isReached = both(frame.isReached, "maybe");
             await this.evaluateArguments(node, { ...inner, isReached, isExposed: true });
+            this.#allowExports(frame);
             return { value: ANYTHING };
         }
 
@@ -743,6 +742,18 @@ export class Evaluation {
             this.reporter.report(frame, "eval.function-failed", reason, node);
         }
         return result ?? { value: null };
+    }
+
+    /**
+     * Custom functions can also export variables.
+     *
+     * @param {Frame} frame
+     * @returns {void}
+     */
+    #allowExports({ isReached }) {
+        if (isReached !== "no") {
+            this.module.exports.isOpen = true;
+        }
     }
 
     /**

@@ -14,6 +14,7 @@
 // Finds the problems that are only clear once a whole file was evaluated.
 
 import { quote, rangeOf } from "./syntax.js";
+import { both } from "./values.js";
 
 /**
  * @param {Module} module
@@ -140,11 +141,12 @@ function explain({ problem, names: [name = ""], scope }) {
  */
 function checkCircular(record, module, loader) {
     const { file, status, isReached, node } = record;
-    if (file === undefined || status === "skipped" || !loader.isCircular(file)) {
+    const isCircular = file === undefined || status === "skipped" ? "no" : loader.isCircular(file);
+    if (isCircular === "no") {
         return [];
     }
     record.status = "circular";
-    if (isReached !== "yes") {
+    if (both(isReached, isCircular) !== "yes") {
         return [];
     }
     const path = module.syntax.source.slice(record.path.from, record.path.to);

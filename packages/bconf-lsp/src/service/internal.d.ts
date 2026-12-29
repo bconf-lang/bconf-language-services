@@ -168,9 +168,10 @@ export type LoadedImport =
 
 /** Loads and analyzes the files that a file imports. */
 export type ImportLoader = {
-    load(file: string): Promise<LoadedImport>;
+    /** `isReached` is whether the import is certainly evaluated. */
+    load(file: string, isReached: boolean): Promise<LoadedImport>;
     /** Whether an imported file imports the one it is imported in, directly or not. */
-    isCircular(file: string): boolean;
+    isCircular(file: string): Existence;
 };
 
 /** A segment of a path, or `undefined` if its name is not known. */

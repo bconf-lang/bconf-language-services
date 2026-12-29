@@ -158,6 +158,11 @@ describe("the server", () => {
         expect(diagnostics).toMatchObject([{ severity: 3, code: "import.not-loaded" }]);
     });
 
+    test("does not look for the imports of a document that is not on the disk", async () => {
+        const { diagnostics } = await open('a = @import "./b.bconf"', "git:/repo/a.bconf");
+        expect(diagnostics).toMatchObject([{ severity: 3, code: "import.not-loaded" }]);
+    });
+
     describe("with files on the disk", () => {
         let folder: string;
         let main: string;
@@ -222,6 +227,12 @@ describe("the server", () => {
                 textDocument: { uri: main },
             });
             expect((await checked).diagnostics).toEqual([]);
+        });
+
+        test("does not read a file that is far too large", async () => {
+            await writeFile(join(folder, "large.bconf"), "a = 1\n".repeat(1_000_000));
+            const { diagnostics } = await open('a = @import "large.bconf"', main);
+            expect(diagnostics).toMatchObject([{ severity: 3, code: "import.not-loaded" }]);
         });
 
         test("does not read what is not a file", async () => {

@@ -48,6 +48,28 @@ describe("is fast for", () => {
         expect(analysis.occurrences.map(({ entry }) => entry.exists)).not.toContain("no");
     });
 
+    test.each([
+        [
+            "copies of a large block",
+            `$b = { ${repeat(3000, (i) => `k${i} = ${i}`)} }\n${repeat(3000, (i) => `a${i} = values($b)`)}`,
+        ],
+        [
+            "searches in a large array",
+            `$a = [${repeat(3000, (i) => `${i},`)}]\n${repeat(17, () => "$a = [...$a]")}\n${repeat(5000, (i) => `a${i} = contains($a, -1)`)}`,
+        ],
+        [
+            "directives with a large argument",
+            `$a = [1]\n${repeat(16, () => "$a = [...$a, ...$a]")}\n${repeat(3000, (i) => `a${i} = @import $a`)}`,
+        ],
+        [
+            "changes to a long string",
+            `$s = "x"\n${repeat(19, () => `$s = "\${$s}\${$s}"`)}\n${repeat(6000, (i) => `a${i} = upper($s)`)}`,
+        ],
+        ["a deeply nested value", `$a = [1]\n${repeat(5000, () => "$a = [$a]")}\n@bconf $a`],
+    ])("%s", { timeout: 5000 }, async (_name, source) => {
+        expect((await analyze(source)).root.kind).toBe("block");
+    });
+
     test("arrays and strings that would not fit in memory", { timeout: 5000 }, async () => {
         const { problems } = await analyze(
             `$a0 = [1, 2]\n$s0 = "ab"\n${repeat(

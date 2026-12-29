@@ -520,3 +520,16 @@ describe("parts that are never evaluated", () => {
         expect(found.filter((p) => p.startsWith("error"))).toHaveLength(1);
     });
 });
+
+test.each(["x = inject()", "@inject"])("%j may export any variable", async (source) => {
+    const files = { "lib.bconf": source };
+    const found = await problems('$l = @import "./lib.bconf"\nz = $l.$injected', files);
+    expect(found.filter((problem) => problem.startsWith("error"))).toEqual([]);
+});
+
+test("a file that is only imported again under a condition is not a circular import", async () => {
+    const files = {
+        "b.bconf": 'k = 1\nz = (eq(env("A", "0"), "1") => @import "app.bconf" | 2)',
+    };
+    expect(await problems('$x = @import "b.bconf"\ny = $x.k', files)).toEqual([]);
+});

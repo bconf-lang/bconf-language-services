@@ -1,7 +1,7 @@
 /* oxlint-disable no-await-in-loop -- files are analyzed in a chosen order */
 import { describe, expect, test } from "vitest";
 import { Workspace, type Analysis, type FileHost, type FileResult } from "bconf-lsp/service";
-import { APP, listProblems, readPath, show } from "../../test/helpers.ts";
+import { APP, createHost, listProblems, readPath, show } from "../../test/helpers.ts";
 
 const MID = "file:///mid.bconf";
 const LEAF = "file:///leaf.bconf";
@@ -412,3 +412,73 @@ function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
 function fail(): never {
     throw new Error("Cannot read");
 }
+
+test("what is reported about files in a cycle does not depend on the order", async () => {
+    const files = {
+        "a.bconf": '$b = @import "./b.bconf"\nk = 1\nx = $b.missing',
+        "b.bconf": '$a = @import "./a.bconf"\nm = 1\nx = $a.missing',
+    };
+    const names = ["file:///a.bconf", "file:///b.bconf"];
+    const results = await Promise.all(
+        [names, names.toReversed()].map(async (order) => {
+            const workspace = new Workspace(createHost(files));
+            const found = new Map<string, string[]>();
+            for (const file of order) {
+                found.set(file, listProblems((await workspace.analyze(file))!));
+            }
+            return names.map((file) => found.get(file));
+        }),
+    );
+    expect(results[0]).toEqual(results[1]);
+    expect(results[0]?.map((found) => found?.[0])).toEqual([
+        'error eval.circular-file "./b.bconf"',
+        'error eval.circular-file "./a.bconf"',
+    ]);
+});
+
+test("many files that all import each other are analyzed quickly", { timeout: 5000 }, async () => {
+    const count = 30;
+    const files = Object.fromEntries(
+        Array.from({ length: count }, (_, file) => [
+            `f${file}.bconf`,
+            Array.from({ length: count }, (__, i) => `a${i} = @import "./f${i}.bconf"`).join("\n"),
+        ]),
+    );
+    const workspace = new Workspace(createHost(files));
+    expect((await workspace.analyze("file:///f0.bconf"))?.problems).toHaveLength(count);
+});
+
+test("a file that takes forever to read does not block the others", async () => {
+    const workspace = new Workspace({
+        read: (): Promise<FileResult> => new Promise(() => {}),
+    });
+    void workspace.analyze("file:///slow.bconf");
+    workspace.open(APP, "a = 1");
+    expect((await workspace.analyze(APP))?.problems).toEqual([]);
+});
+
+test("a redirect is read again after a refresh of the file that was imported", async () => {
+    let source = "a = 1";
+    const workspace = new Workspace({
+        read: (): FileResult => ({ status: "loaded", source, file: "https://example.com/v1" }),
+    });
+    const latest = "https://example.com/latest";
+    await workspace.analyze(latest);
+    source = "a = 2";
+    workspace.refresh(latest);
+    expect((await workspace.analyze(latest))?.source).toBe(source);
+});
+
+test("a redirect to an open file is read again after a refresh of that file", async () => {
+    let result: FileResult = { status: "loaded", source: "a = 1", file: LEAF };
+    const workspace = new Workspace({ read: (): FileResult => result });
+    workspace.open(LEAF, "a = 2");
+    workspace.open(APP, '...@import "./old.bconf"');
+    expect((await workspace.analyze(APP))?.problems).toEqual([]);
+
+    result = { status: "not-found" };
+    expect(workspace.refresh(LEAF)).toContain(APP);
+    expect(listProblems((await workspace.analyze(APP))!)).toEqual([
+        'error eval.file-load-failed "./old.bconf"',
+    ]);
+});

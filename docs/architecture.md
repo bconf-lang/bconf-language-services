@@ -57,26 +57,35 @@ be certain or only possible, such as a `?=` on a key that may exist, or a statem
 depends on an unknown condition. When the key itself is not known, such as in `"${env("NAME")}" = 1`, it
 may have changed every key of the block.
 
+Files that import each other cannot all be evaluated before each other. What is found out about the
+others while one of them is analyzed is only used for that one, so that the result does not depend on
+which file was opened first.
+
 Problems are only reported for parts that are certainly evaluated. An error leaves an unknown value
 behind, so that one mistake is one problem.
 
 ### What the service cannot know
 
-- The results of `env()`, of custom modifiers and directives, and of `@type`.
+- The results of `env()`, of custom modifiers and directives, and of `@type`. A custom function can also
+  export variables, so it is not known which ones a file with one does not have.
 - What is in a file that could not be loaded.
 - A statement with a syntax error, and the values that depend on it. While one is being written, a name
   that is mentioned in it is not reported as undefined or unused.
-- Where a value comes from beyond a limit, and the values in documents that copy or build far more than
-  anybody writes. These limits keep it fast for every document.
+- Items counted from the end of an array whose length is not known.
+- What goes beyond a limit, because a few lines can build values of any size. `Budget` in `values.js`
+  limits the work for the values of one file, and `trace.js` has limits for one trace.
 
 ### Adding to it
 
 - Something that needs names or values, such as finding references or completion, only needs
-  `Analysis`. Its `occurrences` are every part of every path in the document, with the variable and the
-  value of each one.
+  `Analysis`. Its `occurrences` are every part of every path in the document, with the variable, the
+  definition and the value of each one. A key has the same definition in every copy, spread and import
+  of its block, so this is how to find it in other files. `Workspace.importersOf()` has the files to
+  look in.
 - Directives are in the `DIRECTIVES` map in `directives.js`. A directive gets its unevaluated
   arguments, and returns its result. `createContext()` in `functions.js` makes a context for the
   directives of `bconfjs`, so that they check their own arguments.
+- Something that copies or compares whole blocks and arrays has to ask the `Budget` first.
 - A problem goes through `Reporter`, which knows whether the statement is evaluated at all.
 
 ## The server
@@ -91,7 +100,8 @@ also reads the others again.
 - **Environment variables are never read.** The result of `env()` is unknown, so that a secret cannot
   end up in a hover or a log.
 - **Remote files are not loaded**, because opening a document should not make requests. An import of
-  one is marked, and its values are unknown. The same goes for files on another computer.
+  one is marked, and its values are unknown. The same goes for files on another computer, and for ones
+  that are far too large.
 - **Custom functions are never run.** They are described with `@declare`. A call to one that is not
   declared is a warning and not an error, because the application may still provide it.
 

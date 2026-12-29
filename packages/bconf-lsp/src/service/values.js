@@ -16,6 +16,7 @@
  * } from "./internal.d.ts"
  * @import {
  *   Kind,
+ *   Location,
  *   Segment
  * } from "./types.d.ts"
  */
@@ -29,8 +30,37 @@ import { BlockValue, FloatValue, typeOf } from "bconfjs";
 /** @type {readonly Kind[]} */
 export const KINDS = ["string", "int", "float", "boolean", "null", "array", "block"];
 
-/** A larger result of `concretize` is unknown. References can make a small document very large. */
-const MAX_CONCRETE_SIZE = 100_000;
+/** How deeply the blocks and arrays in a result of `concretize` can be nested. */
+const MAX_CONCRETE_DEPTH = 500;
+/** How many keys and items can be copied and compared in one file. */
+const MAX_WORK = 500_000;
+/** Text is much faster to copy than keys. */
+const CHARACTERS_PER_WORK = 100;
+
+/**
+ * Limits how much work the values of one file can cause, because references can make a small
+ * document very large. What would take more is unknown.
+ */
+export class Budget {
+    #left = MAX_WORK;
+
+    /**
+     * @param {number} work How many keys or items it is about
+     * @returns {boolean} Whether it can still be done
+     */
+    take(work) {
+        this.#left -= work;
+        return this.#left >= 0;
+    }
+
+    /**
+     * @param {string} text
+     * @returns {boolean} Whether it can still be copied
+     */
+    takeText({ length }) {
+        return this.take(Math.floor(length / CHARACTERS_PER_WORK));
+    }
+}
 
 /** A value that only an evaluation could tell. */
 export class Unknown {
@@ -51,6 +81,8 @@ export class NotKnownError extends Error {}
 export class Slot {
     /** @type {Write[]} In the order of their times */ writes = [];
     /** @type {VariableRecord | undefined} */ variable;
+    /** @type {Location | undefined} Where its key was written first, also if it was copied since */
+    definition;
 
     /**
      * @param {number} time
@@ -66,7 +98,7 @@ export class Container {
     /** @type {"block" | "array"} */ kind;
     /** @type {Map<string | number, Slot>} Keys, or the indexes of items */ slots = new Map();
     /** @type {Map<string, Slot>} */ variables = new Map();
-    /** @type {Write[]} Statements that can have set any key */ unclear = [];
+    /** @type {Write[]} Statements that can have set any key or item */ unclear = [];
     /** @type {View | undefined} Has every key and item that is not in `slots` */ base;
     /** @type {View | undefined} Has every variable that is not in `variables` */ variableBase;
     /** @type {Origin | undefined} The statement that brought `base` here */ origin;
@@ -89,6 +121,7 @@ export class Container {
     static from(kind, base) {
         const container = new Container(kind);
         container.base = base;
+        container.variableBase = base?.isCopy ? undefined : base;
         container.isOpen = base === undefined;
         container.length = base?.container.length;
         return container;
@@ -177,7 +210,7 @@ export function lookup(view, segment) {
         const slot = container.slotOf(target);
         const write = slot?.at(time);
         isUnclear ||=
-            target.type === "key" &&
+            target.type !== "variable" &&
             (lastUntil(container.unclear, time)?.time ?? -1) > (write?.time ?? -1);
         if (write !== undefined) {
             const value = isUnclear ? ANYTHING : readStored(write.value, time, isCopy);
@@ -388,23 +421,22 @@ export function isPrimitive(value) {
  *
  * @param {StoredValue} value
  * @param {number} time When to read a container that is not a view yet
+ * @param {Budget} budget
  * @returns {PlainValue}
  * @throws {NotKnownError} If any part of it is unknown
  */
-export function concretize(value, time) {
-    let size = 0;
-
+export function concretize(value, time, budget) {
     /**
      * @param {StoredValue} part
+     * @param {number} depth
      * @returns {PlainValue}
      */
-    const convert = (part) => {
-        size += 1;
-        if (part instanceof Unknown || size > MAX_CONCRETE_SIZE) {
+    const convert = (part, depth) => {
+        if (part instanceof Unknown || depth > MAX_CONCRETE_DEPTH || !budget.take(1)) {
             throw new NotKnownError();
         }
         if (part instanceof Container) {
-            return convert(new View(part, time));
+            return convert(new View(part, time), depth);
         }
         if (!(part instanceof View)) {
             return part;
@@ -422,7 +454,7 @@ export function concretize(value, time) {
             if (exists !== "yes") {
                 throw new NotKnownError();
             }
-            return convert(found);
+            return convert(found, depth + 1);
         };
         if (part.kind === "array") {
             return Array.from({ length: part.container.length ?? 0 }, (_, index) =>
@@ -438,7 +470,7 @@ export function concretize(value, time) {
         );
     };
 
-    return convert(value);
+    return convert(value, 0);
 }
 
 /**

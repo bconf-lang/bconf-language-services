@@ -1,7 +1,11 @@
 /** @import {FileHost} from "../service/index.js" */
 
-import { readFile, stat } from "node:fs/promises";
+import { createReadStream } from "node:fs";
+import { stat } from "node:fs/promises";
 import { resolveImport } from "../service/index.js";
+
+/** Bytes of a file. A larger one is not a configuration that somebody wrote. */
+const MAX_SIZE = 5_000_000;
 
 /**
  * @param {string} uri What an editor calls a document
@@ -19,14 +23,26 @@ export function toFile(uri) {
 export const DISK = {
     async read(file) {
         const url = new URL(file);
-        // On Windows, a file URL with a host is on another computer, which also is a request.
-        if (/^https?:$/.test(url.protocol) || url.host !== "") {
+        // Editors have documents that are not on the disk. On Windows, a file URL with a host is on
+        // another computer, which would be a request.
+        if (url.protocol !== "file:" || url.host !== "") {
             return { status: "not-allowed" };
         }
         // Something like a device could be read forever.
-        if (url.protocol !== "file:" || !(await stat(url)).isFile()) {
+        if (!(await stat(url)).isFile()) {
             return { status: "not-found" };
         }
-        return { status: "loaded", source: await readFile(url, "utf8") };
+
+        /** @type {Buffer[]} */
+        const chunks = [];
+        let size = 0;
+        // Some files that the system provides have no end, and say that they are empty.
+        for await (const chunk of createReadStream(url, { end: MAX_SIZE })) {
+            chunks.push(/** @type {Buffer} */ (chunk));
+            size += chunks.at(-1)?.length ?? 0;
+        }
+        return size > MAX_SIZE
+            ? { status: "not-allowed" }
+            : { status: "loaded", source: Buffer.concat(chunks).toString("utf8") };
     },
 };

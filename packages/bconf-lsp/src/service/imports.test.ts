@@ -118,3 +118,15 @@ describe("imports that are not allowed", () => {
         expect(analysis.problems.map(({ severity }) => severity)).toContain("error");
     });
 });
+
+test.each([
+    ["./x.bconf", ".//x.bconf"],
+    ["./sub/x.bconf", "./sub//x.bconf"],
+    ["./x.bconf", "./sub//../x.bconf"],
+    ["./x.bconf", "./x.bconf/"],
+    ["/etc/x.bconf", "//etc///x.bconf"],
+    ["/etc/x.bconf", "file:///etc//x.bconf"],
+])("%j is the same file as %j", (specifier, other) => {
+    const from = "file:///app/main.bconf";
+    expect(resolveImport(other, from)).toBe(resolveImport(specifier, from));
+});

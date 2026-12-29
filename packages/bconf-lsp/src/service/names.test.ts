@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
-import { formatPath, Workspace, type Analysis, type Occurrence } from "bconf-lsp/service";
-import { analyze, createHost, listProblems, readPath, show } from "../../test/helpers.ts";
+import { Workspace, formatPath, type Analysis, type Occurrence } from "bconf-lsp/service";
+import { APP, analyze, createHost, listProblems, readPath, show } from "../../test/helpers.ts";
 
 const LIB = "file:///lib.bconf";
 
@@ -407,4 +407,69 @@ describe("positions", () => {
         }
         expect(other.valueOf(statement.value)).toBeUndefined();
     });
+});
+
+/** Where each occurrence of a key is defined, as `file:text@offset`. */
+async function definitions(
+    source: string,
+    name: string,
+    files: Record<string, string> = {},
+): Promise<(string | undefined)[]> {
+    const analysis = await analyze(source, files);
+    return analysis.occurrences
+        .filter(({ segment }) => segment.type !== "index" && segment.name === name)
+        .map(({ definition }) => definition && `${definition.file}@${definition.range.from}`);
+}
+
+describe("definitions", () => {
+    test("keys with the same name in different blocks are different", async () => {
+        const source = "a.port = 1\nb.port = 2\na.port = 3";
+        const [first, second, third] = await definitions(source, "port");
+        expect(first).toBe(`${APP}@2`);
+        expect(second).not.toBe(first);
+        expect(third).toBe(first);
+    });
+
+    test.each([
+        ["a copy", "$a = { port = 1 }\n$b = $a\nc = $b.port"],
+        ["a changed copy", "$a = { port = 1 }\n$b = $a\n$b.port = 2\nc = $b.port"],
+        ["a spread", "$a = { port = 1 }\n$b = { ...$a }\nc = $b.port"],
+        ["ref()", '$a = { port = 1 }\nc = ref("$a.port")'],
+    ])("a key stays the same in %s", async (_, source) => {
+        const found = await definitions(source, "port");
+        expect(found.length).toBeGreaterThan(1);
+        expect(new Set(found)).toEqual(new Set([`${APP}@7`]));
+    });
+
+    test("a key of an imported file is defined there", async () => {
+        const source = '$l = @import "./lib.bconf"\na = $l.port\n...$l\nb = ref("port")';
+        const files = { "lib.bconf": "x = 1\nport = 2" };
+        expect(await definitions(source, "port", files)).toEqual([`${LIB}@6`, `${LIB}@6`]);
+    });
+
+    test("finds every use in the file that has the key", async () => {
+        const host = createHost({ "lib.bconf": "port = 2\nport = 3" });
+        const workspace = new Workspace(host);
+        workspace.open(APP, '$l = @import "./lib.bconf"\na = $l.port');
+        const app = (await workspace.analyze(APP))!;
+        const lib = (await workspace.analyze(LIB))!;
+        const definition = app.occurrences.at(-1)?.definition;
+        expect(list(app, app.occurrencesOf(definition!))).toEqual(["read port"]);
+        expect(list(lib, lib.occurrencesOf(definition!))).toEqual(["declare port", "write port"]);
+        expect(workspace.importersOf(LIB)).toEqual([APP]);
+    });
+
+    test("says when a reference is not written in the document", async () => {
+        expect((await analyze('a = ref("a")')).hasUnknownReads).toBe(false);
+        expect((await analyze('a = defined(env("A"))')).hasUnknownReads).toBe(true);
+    });
+});
+
+test("a path is written so that it can be read again", async () => {
+    const path = [
+        { type: "key" as const, name: 'a${x} "b"' },
+        { type: "key" as const, name: "c.d" },
+    ];
+    const analysis = await analyze(`${formatPath(path)} = 1`);
+    expect(show(analysis.get(path).value)).toBe(1);
 });

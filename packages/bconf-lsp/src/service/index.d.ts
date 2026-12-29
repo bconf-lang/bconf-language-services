@@ -29,6 +29,9 @@ export declare class Workspace {
     /** Has to be called when what the host has for a file changed, or for all files without one. */
     refresh(file?: string): string[];
 
+    /** Every file that imports it, directly or not. Only knows files that were analyzed. */
+    importersOf(file: string): string[];
+
     /** Resolves to `undefined` if the file cannot be loaded. */
     analyze(file: string): Promise<Analysis | undefined>;
 }
@@ -42,6 +45,9 @@ export declare function resolveImport(specifier: string, from: string): string |
 
 /** The parameters and results of the built-in modifiers, by name. */
 export declare const BUILTIN_MODIFIERS: ReadonlyMap<string, Signature>;
+
+/** The names of the built-in directives, without the `@`. */
+export declare const BUILTIN_DIRECTIVES: readonly string[];
 
 /** Finds every syntax error in a document, in source order. */
 export declare function findSyntaxProblems(source: string): Problem[];

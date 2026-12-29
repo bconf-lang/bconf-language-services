@@ -142,6 +142,12 @@ export interface Occurrence {
     readonly segment: Segment;
     /** Which variable it is. Missing for keys, and for variables that are not known to exist. */
     readonly variable: Variable | undefined;
+    /**
+     * Where the key or variable is written first, which can be in another file. It stays the same
+     * in copies and imports of a block, so occurrences with the same definition are the same key.
+     * Missing for items, and for names that are not known to exist.
+     */
+    readonly definition: Location | undefined;
     /** The value that it read, or that it has after the statement that sets it. */
     readonly entry: Entry;
 }
@@ -250,14 +256,19 @@ export interface Analysis {
     readonly calls: readonly Call[];
     /** Every `@declare` in the file and in the files that it imports. */
     readonly declarations: readonly FunctionDeclaration[];
+    /**
+     * Whether a `ref()` or `defined()` reads a path that is not written in the document as it is.
+     * No occurrence shows what it reads.
+     */
+    readonly hasUnknownReads: boolean;
     /** What the file evaluates to. */
     readonly root: BlockInfo;
 
     /** The part of a path at an offset, also if the offset is just after it. */
     occurrenceAt(offset: number): Occurrence | undefined;
 
-    /** Everything in the file that is the same variable. It can be declared in another file. */
-    occurrencesOf(variable: Variable): Occurrence[];
+    /** Every use in the file of a variable, or of a key by its definition, also from another file. */
+    occurrencesOf(target: Variable | Location): Occurrence[];
 
     /** The variables that can be used at an offset, by name. */
     variablesAt(offset: number): Map<string, VisibleVariable>;

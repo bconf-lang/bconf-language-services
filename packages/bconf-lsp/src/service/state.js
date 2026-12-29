@@ -14,6 +14,7 @@
  * @import {Reporter} from "./report.js"
  * @import {
  *   Existence,
+ *   Location,
  *   Segment
  * } from "./types.d.ts"
  */
@@ -84,6 +85,7 @@ export class State {
             }
 
             const next = parts[index + 1];
+            const known = container && lookup(this.view(container), segment).slot;
             const path = segments.slice(0, index + 1);
             /** @type {OccurrenceRecord["role"]} */
             let role = "write";
@@ -109,6 +111,13 @@ export class State {
                     });
                 } else {
                     child = this.#openChild(container, target, node, next, status, frame);
+                }
+                const slot = target && container.slotOf(target);
+                if (slot !== undefined) {
+                    slot.definition ??= known?.definition ?? {
+                        file: this.#module.file,
+                        range: rangeOf(node),
+                    };
                 }
                 if (segment.type === "variable") {
                     variable = this.#identify(container, segment.name, node, path, frame);
@@ -176,10 +185,11 @@ export class State {
      * @param {Pick<Write, "status" | "isDirect"> & {
      *     assigned: Result;
      *     exists?: Write["exists"];
+     *     definition?: Location | undefined;
      * }} write
      * @returns {void}
      */
-    writeSlot(container, segment, statement, { status, assigned, isDirect, exists }) {
+    writeSlot(container, segment, statement, { status, assigned, isDirect, exists, definition }) {
         /** @type {StoredValue} */
         let value = assigned.value;
         /** @type {Write["exists"]} */
@@ -193,7 +203,9 @@ export class State {
                 value = join([{ value: before.value }, assigned]).value;
             }
         }
-        container.ensureSlot(segment).writes.push({
+        const slot = container.ensureSlot(segment);
+        slot.definition ??= definition;
+        slot.writes.push({
             time: this.time,
             statement,
             type: "whole",

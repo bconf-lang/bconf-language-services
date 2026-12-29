@@ -16,6 +16,7 @@
  *   Segment,
  *   Signature
  * } from "./types.d.ts"
+ * @import {Budget} from "./values.js"
  */
 
 // The built-in modifiers. `bconfjs` runs the ones that only take primitives. The others can give a
@@ -169,9 +170,10 @@ const FUNCTIONS = new Map([
  * @param {FunctionContext} ctx
  * @param {StatementRef} statement
  * @param {number} time
+ * @param {Budget} budget
  * @returns {Promise<Result>}
  */
-export async function callModifier(name, args, ctx, statement, time) {
+export async function callModifier(name, args, ctx, statement, time, budget) {
     const signature = /** @type {Signature} */ (BUILTIN_MODIFIERS.get(name));
     const values = args.results.map(({ value }) =>
         value instanceof Container ? new View(value, time) : value,
@@ -183,14 +185,15 @@ export async function callModifier(name, args, ctx, statement, time) {
         checkArguments(name, signature, values, args.isComplete, ctx);
     }
     const partial = args.isComplete
-        ? await callPartly(name, args.results, values, ctx, statement, time)
+        ? await callPartly(name, args.results, values, ctx, statement, time, budget)
         : undefined;
     if (partial !== undefined) {
         return partial;
     }
-    if (!isKnown || name === "env") {
+    const canRun = values.every((value) => typeof value !== "string" || budget.takeText(value));
+    if (!isKnown || !canRun || name === "env") {
         // The environment is never read, but this still checks the arguments.
-        if (isKnown) {
+        if (isKnown && canRun) {
             const [variable] = values;
             const env = typeof variable === "string" ? { [variable]: "" } : {};
             await run(name, values, { ...ctx, env });
@@ -260,10 +263,11 @@ function checkArguments(name, { parameters }, values, hasAll, ctx) {
  * @param {FunctionContext} ctx
  * @param {StatementRef} statement
  * @param {number} time
+ * @param {Budget} budget
  * @returns {Promise<Result | undefined>} `undefined` if it is not one of those modifiers, or the
  *   arguments are wrong
  */
-async function callPartly(name, results, values, ctx, statement, time) {
+async function callPartly(name, results, values, ctx, statement, time, budget) {
     const [first, second] = values;
     const block = values.length === 1 && first instanceof View && first.kind === "block" && first;
     const array = first instanceof View && first.kind === "array" && first;
@@ -319,20 +323,27 @@ async function callPartly(name, results, values, ctx, statement, time) {
                 ? { value: array.container.length ?? new Unknown(["int"]) }
                 : undefined;
         case "contains":
-            return values.length === 2 && array && second !== undefined
+            if (values.length !== 2 || !array || second === undefined) {
+                return undefined;
+            }
+            return budget.take(array.container.length ?? array.container.slots.size)
                 ? { value: contains(array, second) }
-                : undefined;
+                : { value: new Unknown(["boolean"]) };
         case "keys":
         case "values":
         case "entries": {
             if (!block) {
                 return undefined;
             }
-            if (!isComplete(block)) {
+            if (!budget.take(1) || !isComplete(block)) {
                 return { value: new Unknown(["array"]) };
             }
             const place = results[0]?.place ?? { view: block, path: [] };
-            const names = new BlockValue(namesIn(block, "key").map((key) => [key, null]));
+            const keys = namesIn(block, "key");
+            if (!budget.take(keys.length)) {
+                return { value: new Unknown(["array"]) };
+            }
+            const names = new BlockValue(keys.map((key) => [key, null]));
             const sorted = /** @type {string[]} */ (await core.keys([names], NO_CONTEXT));
             const items = sorted.map((key) => {
                 /** @type {Segment} */

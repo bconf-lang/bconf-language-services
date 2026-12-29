@@ -13,6 +13,7 @@
  *   Result
  * } from "./internal.d.ts"
  * @import {Reporter} from "./report.js"
+ * @import {Budget} from "./values.js"
  */
 
 // Runs the built-in functions of `bconfjs`, which read the document through a context.
@@ -99,14 +100,15 @@ export function createContext(node, filename) {
  * @param {string} filename
  * @param {ReadonlyMap<Node, Result>} args Arguments that are already evaluated
  * @param {number} time
+ * @param {Budget} budget
  * @returns {FunctionContext}
  */
-export function createDirectiveContext(node, filename, args, time) {
+export function createDirectiveContext(node, filename, args, time, budget) {
     return {
         ...createContext(node, filename),
         resolve: async (arg) => {
             const result = args.get(/** @type {Node} */ (arg));
-            return result === undefined ? unavailable() : concretize(result.value, time);
+            return result === undefined ? unavailable() : concretize(result.value, time, budget);
         },
     };
 }

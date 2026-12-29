@@ -141,7 +141,7 @@ export class Tracer {
         }
 
         const { writes = [] } = container.slotOf(segment) ?? {};
-        const unclear = segment.type === "key" ? container.unclear : [];
+        const unclear = segment.type !== "variable" ? container.unclear : [];
         /** @type {Steps[]} */
         let parts = [before];
         /** @type {StoredValue | undefined} */

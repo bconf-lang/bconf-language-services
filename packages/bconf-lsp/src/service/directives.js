@@ -164,7 +164,10 @@ const importFile = async (evaluation, node, frame) => {
     const { specifier, isOptional } = await readImport(evaluation, node, frame);
     const file = specifier === undefined ? undefined : resolveImport(specifier, module.file);
     const isSkipped = frame.isReached === "no";
-    const loaded = file === undefined || isSkipped ? undefined : await loader.load(file);
+    const loaded =
+        file === undefined || isSkipped
+            ? undefined
+            : await loader.load(file, frame.isReached === "yes");
 
     const [path = node] = node.args;
     const isLiteral = path.type === "string" && path.chunks.length === 1;
@@ -264,8 +267,8 @@ function importedBlock({ state }, loaded, isOptional, { statement }) {
  * @param {ReadonlyMap<Node, Result>} args
  * @returns {FunctionContext}
  */
-function contextFor({ module, state }, node, args) {
-    return createDirectiveContext(node, module.file, args, state.time);
+function contextFor({ module, state, budget }, node, args) {
+    return createDirectiveContext(node, module.file, args, state.time, budget);
 }
 
 /** @type {ReadonlyMap<string, DirectiveFn>} By name, without the `@` */
@@ -277,3 +280,6 @@ export const DIRECTIVES = new Map([
     ["schema", checkSchema],
     ["declare", declareFunction],
 ]);
+
+/** @type {readonly string[]} */
+export const BUILTIN_DIRECTIVES = [...DIRECTIVES.keys()];
