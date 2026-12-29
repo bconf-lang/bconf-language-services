@@ -1,12 +1,36 @@
-import type { ErrorCode, Severity } from "bconfjs/tooling";
+import type { FloatValue } from "bconfjs";
+import type {
+    DirectiveNode,
+    DocumentNode,
+    ErrorCode,
+    ModifierNode,
+    Node,
+    Severity,
+    StringChunk,
+    KeyComponent,
+    KeyPathNode,
+    ResolverBranchNode,
+    Token,
+} from "bconfjs/tooling";
 
 /** UTF-16 code unit offsets into the source. `to` is just past the last character. */
 export type Range = { from: number; to: number };
 
+/** A place in a file. */
+export type Location = { file: string; range: Range };
+
+// --- Problems
+
+export type ProblemCode =
+    | ErrorCode
+    /** A file that could not be loaded without permission. What it has is unknown. */
+    | "import.not-loaded"
+    | "lint.unused-variable";
+
 /** Something wrong in a document. */
 export type Problem = {
     severity: Severity;
-    code: ErrorCode;
+    code: ProblemCode;
     /** Describes the problem, without saying where it is. */
     reason: string;
     /** Empty if there is no text to point at, such as at the end of the source. */
@@ -16,3 +40,249 @@ export type Problem = {
 
 /** Another place that helps to understand a problem, such as the bracket that is never closed. */
 export type RelatedPlace = { reason: string; range: Range };
+
+// --- Files
+
+/**
+ * Gives a workspace the files that it does not hold itself. Files are named by their URL, such as
+ * `file:///app/main.bconf`.
+ */
+export type FileHost = {
+    /** An error that it throws is the same as `not-found`. */
+    read(file: string): FileResult | Promise<FileResult>;
+};
+
+export type FileResult =
+    /** `file` is the URL that a redirect led to, if there was one. */
+    | { status: "loaded"; source: string; file?: string }
+    | { status: "not-found" }
+    /** It may exist, but loading it needs permission first. */
+    | { status: "not-allowed" };
+
+// --- Values
+
+export type Kind = "string" | "int" | "float" | "boolean" | "null" | "array" | "block";
+
+/** `maybe` if only an evaluation could tell. */
+export type Existence = "yes" | "maybe" | "no";
+
+/** One step on the way to a value. The name of a variable includes its `$`. */
+export type Segment = { type: "key" | "variable"; name: string } | { type: "index"; index: number };
+
+/** What is known about a value. */
+export type Value = PrimitiveValue | BlockInfo | ArrayInfo | UnknownValue;
+
+/** Integers are `bigint` values if a `number` cannot hold them exactly. */
+export type PrimitiveValue =
+    | { kind: "string"; value: string }
+    | { kind: "int"; value: number | bigint }
+    | { kind: "float"; value: FloatValue }
+    | { kind: "boolean"; value: boolean }
+    | { kind: "null"; value: null };
+
+/** A value that only an evaluation could tell, such as the result of `env()`. */
+export type UnknownValue = {
+    kind: "unknown";
+    /** What it can be. Has every kind if nothing is known about it. */
+    kinds: readonly Kind[];
+};
+
+/** Parts of it are only read when they are asked for, because values can be very large. */
+export interface BlockInfo {
+    readonly kind: "block";
+    /** Whether it has no other keys than these. */
+    readonly isComplete: boolean;
+    /** In the order in which they were added. */
+    keys(): string[];
+    /** The variables that are declared in it. A copy of a block does not have them. */
+    variables(): string[];
+    /** Reads a key, or a variable if the name is one of `variables()`. */
+    get(segment: Segment): Entry;
+}
+
+export interface ArrayInfo {
+    readonly kind: "array";
+    /** `undefined` if it is not known. */
+    readonly length: number | undefined;
+    /** A negative index counts from the end. */
+    get(index: number): Entry;
+}
+
+export type Entry = { exists: Existence; value: Value };
+
+// --- Names
+
+/** A variable in one block. A variable with the same name in another block is not the same one. */
+export interface Variable {
+    /** Includes the `$`. */
+    readonly name: string;
+    /** The file it is declared in. */
+    readonly file: string;
+    /** Where it is declared first. */
+    readonly range: Range;
+    /**
+     * From the root of the file, with the variable itself at the end. Missing if it is in a block
+     * that is not part of the document, such as an argument.
+     */
+    readonly path: readonly Segment[] | undefined;
+    readonly isExported: boolean;
+}
+
+/**
+ * One part of a path in the document, such as `$config` and `port` in `$config.port`.
+ *
+ * - `declare`: sets a key or variable that did not exist
+ * - `write`: sets one that did, or a part of it
+ * - `read`: uses its value
+ * - `export`: a standalone variable in `@export`
+ */
+export interface Occurrence {
+    readonly role: "declare" | "write" | "read" | "export";
+    readonly range: Range;
+    readonly segment: Segment;
+    /** Which variable it is. Missing for keys, and for variables that are not known to exist. */
+    readonly variable: Variable | undefined;
+    /** The value that it read, or that it has after the statement that sets it. */
+    readonly entry: Entry;
+}
+
+/** A name that can be used at a position. It may not exist if a condition decides that. */
+export type VisibleVariable = Entry & { variable: Variable };
+
+// --- Imports and calls
+
+export interface Import {
+    readonly range: Range;
+    /** The path as it is written, without quotes. */
+    readonly path: Range;
+    /** URL of the file, or `undefined` if it is not known. */
+    readonly file: string | undefined;
+    /** `skipped` if it is in a part of the document that is never evaluated. */
+    readonly status: "loaded" | "not-found" | "not-allowed" | "circular" | "unknown" | "skipped";
+}
+
+/** A call of a modifier or directive. */
+export interface Call {
+    readonly node: ModifierNode | DirectiveNode;
+    /** Whether it is evaluated. */
+    readonly isReached: Existence;
+    readonly isBuiltin: boolean;
+    /** What it is assigned to, such as `$Port`. For an argument, the directive that has it. */
+    readonly name: string | undefined;
+}
+
+/** An `@declare` in the document or in a file it imports. */
+export type FunctionDeclaration = {
+    type: "modifier" | "directive";
+    /** Without the `@` of a directive. */
+    name: string;
+    file: string;
+    node: DirectiveNode;
+};
+
+/** A parameter of a built-in modifier. */
+export type Parameter = {
+    name: string;
+    kinds: readonly Kind[];
+    isOptional?: boolean;
+    /** The last parameter, which any number of arguments can be for. */
+    isVariadic?: boolean;
+};
+
+export type Signature = { parameters: readonly Parameter[]; returns: readonly Kind[] };
+
+// --- Tracing
+
+/** A statement that is a part of where a value comes from. */
+export type TracedLocation = Location & {
+    /** The text of the statement. */
+    source: string;
+    /** The part of the statement that says what it sets: its key, or all of it for a spread. */
+    target: Range;
+};
+
+export type TraceStep = {
+    /**
+     * - `used`: it set the value, or a part of it.
+     * - `replaced`: a later step set the value again.
+     * - `skipped`: it is a `?=`, and the value was already set.
+     * - `possible`: it is only known that it can set the value, such as a spread of an unknown block.
+     */
+    status: "used" | "replaced" | "skipped" | "possible";
+    location: TracedLocation;
+    /**
+     * The statements that brought the value here from where this step is, such as a spread or `port
+     * = $port`.
+     */
+    through: TracedLocation[];
+};
+
+export type Trace = {
+    /** In the order in which they are evaluated. */
+    steps: TraceStep[];
+    /** Whether these are all of the steps. References can lead to more of them than anyone can read. */
+    isComplete: boolean;
+};
+
+/** A statement to show for a trace. `through` passes on the value of the statements before it. */
+export type TracedStatement = { location: TracedLocation; status: TraceStep["status"] | "through" };
+
+// --- Entry points
+
+/**
+ * What a file means. It describes one version of the file and of everything it imports, and never
+ * changes.
+ */
+export interface Analysis {
+    readonly file: string;
+    readonly source: string;
+    readonly document: DocumentNode;
+    readonly tokens: readonly Token[];
+    /** In source order. */
+    readonly problems: readonly Problem[];
+    /** Every variable that is declared in the file, in the order in which they are evaluated. */
+    readonly variables: readonly Variable[];
+    /** The variables that a file which imports this one can use, by name. */
+    readonly exports: ReadonlyMap<string, VisibleVariable>;
+    /** In source order. */
+    readonly occurrences: readonly Occurrence[];
+    readonly imports: readonly Import[];
+    readonly calls: readonly Call[];
+    /** Every `@declare` in the file and in the files that it imports. */
+    readonly declarations: readonly FunctionDeclaration[];
+    /** What the file evaluates to. */
+    readonly root: BlockInfo;
+
+    /** The part of a path at an offset, also if the offset is just after it. */
+    occurrenceAt(offset: number): Occurrence | undefined;
+
+    /** Everything in the file that is the same variable. It can be declared in another file. */
+    occurrencesOf(variable: Variable): Occurrence[];
+
+    /** The variables that can be used at an offset, by name. */
+    variablesAt(offset: number): Map<string, VisibleVariable>;
+
+    /** The document as `ref()` sees it at an offset. */
+    rootAt(offset: number): BlockInfo;
+
+    /** The nodes around an offset, from the document to the innermost one. */
+    nodesAt(offset: number): SyntaxNode[];
+
+    /** The value of an expression in the document, or `undefined` if it is not part of it. */
+    valueOf(node: Node): Value | undefined;
+
+    /** Reads a path from the root of the file, after everything in it was evaluated. */
+    get(path: readonly Segment[]): Entry;
+
+    /** Where a value comes from: one at a path from the root of the file, or one in the document. */
+    trace(target: readonly Segment[] | Occurrence): Trace;
+}
+
+/** Everything that a document consists of. */
+export type SyntaxNode =
+    | DocumentNode
+    | Node
+    | KeyComponent
+    | KeyPathNode
+    | ResolverBranchNode
+    | StringChunk;
