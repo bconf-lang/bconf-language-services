@@ -1,0 +1,176 @@
+import * as core from "bconfjs/core";
+import {
+    BconfError,
+    BlockValue,
+    FloatValue,
+    allTypeDirectives,
+    bconfDirective,
+    exportDirective,
+    importDirective,
+    typeOf,
+    type FunctionContext,
+    type DirectiveFn,
+    type EvaluatorOpts,
+    type ModifierFn,
+    type Value as ActualValue,
+} from "bconfjs/core";
+import { Evaluator, Parser } from "bconfjs/tooling";
+import { BUILTIN_MODIFIERS, type Analysis, type Entry, type Value } from "bconf-lsp/service";
+
+type Options = Pick<EvaluatorOpts, "env" | "modifiers" | "directives">;
+
+/** What `bconfjs` evaluates a document to, with the variables. */
+export type Actual = { root: BlockValue; exports: ReadonlyMap<string, ActualValue> };
+
+const BUILTINS = Object.fromEntries(
+    Object.entries(core).filter((entry): entry is [string, ModifierFn] =>
+        BUILTIN_MODIFIERS.has(entry[0]),
+    ),
+);
+
+/** Evaluates a document with `bconfjs`, which returns its error if the document is not valid. */
+export async function evaluate(
+    source: string,
+    files: Record<string, string>,
+    { env = {}, modifiers, directives }: Options = {},
+): Promise<Actual | BconfError> {
+    let root = new BlockValue();
+    const exports = new Map<string, ActualValue>();
+    try {
+        // A directive can get the block that it is in, which still has its variables.
+        const { document } = new Parser(`${source}\n@capture`, { filename: "/app.bconf" }).parse();
+        const evaluator = new Evaluator({
+            env,
+            filename: "/app.bconf",
+            loadFile: (specifier, from): { id: string; source: string } => {
+                const url = new URL(specifier, `file://${from}`);
+                const text = files[url.pathname.slice(1)];
+                if (url.protocol !== "file:" || text === undefined) {
+                    throw new Error("There is no such file");
+                }
+                return { id: url.pathname, source: text };
+            },
+            modifiers: { ...BUILTINS, ...modifiers },
+            directives: {
+                ...allTypeDirectives,
+                bconf: bconfDirective,
+                import: importDirective,
+                // What `evaluate()` returns has no floats, only numbers.
+                export: (args, ctx): ReturnType<DirectiveFn> =>
+                    exportDirective(args, observeExports(ctx, exports)),
+                capture: (_args, ctx): undefined => {
+                    ctx.after((block) => {
+                        root = block;
+                    });
+                },
+                ...directives,
+            },
+        });
+        await evaluator.evaluate(document);
+        return { root, exports };
+    } catch (error) {
+        if (error instanceof BconfError) {
+            return error;
+        }
+        throw error;
+    }
+}
+
+/** Also adds what the document itself exports to `exports`. */
+function observeExports(
+    context: FunctionContext,
+    exports: Map<string, ActualValue>,
+): FunctionContext {
+    return new Proxy(context, {
+        get: (target, key): unknown => {
+            if (key === "export") {
+                return (name: string, value: ActualValue): void => {
+                    target.export(name, value);
+                    if (target.filename === "/app.bconf") {
+                        exports.set(name, value);
+                    }
+                };
+            }
+            const member: unknown = Reflect.get(target, key);
+            return typeof member === "function"
+                ? (...args: unknown[]): unknown => Reflect.apply(member, target, args)
+                : member;
+        },
+    });
+}
+
+export type Comparison = {
+    /** Everything that is claimed about the value and is not true. */
+    wrong: string[];
+    /** How many values are known, and how many are not. */
+    known: number;
+    unknown: number;
+};
+
+const NO_VARIABLES: ReadonlyMap<string, ActualValue> = new Map();
+const MISSING: Entry = { exists: "no", value: { kind: "unknown", kinds: [] } };
+
+/** Checks everything that is claimed about what a document evaluates to, and what it exports. */
+export function compare({ root, exports }: Analysis, actual: Actual): Comparison {
+    const result: Comparison = { wrong: [], known: 0, unknown: 0 };
+    compareValue(root, actual.root, "root", result);
+    for (const name of new Set([...exports.keys(), ...actual.exports.keys()])) {
+        const claimed = exports.get(name) ?? MISSING;
+        compareEntry(claimed, actual.exports.get(name), `exports.${name}`, result);
+    }
+    return result;
+}
+
+function compareValue(claimed: Value, actual: ActualValue, path: string, result: Comparison): void {
+    const kind = typeOf(actual);
+    if (claimed.kind === "unknown") {
+        result.unknown += 1;
+        if (!claimed.kinds.includes(kind)) {
+            result.wrong.push(`${path}: found ${kind} instead of ${claimed.kinds.join(", ")}`);
+        }
+        return;
+    }
+
+    result.known += 1;
+    if (claimed.kind !== kind) {
+        result.wrong.push(`${path}: found ${kind} instead of ${claimed.kind}`);
+    } else if (claimed.kind === "block" && actual instanceof BlockValue) {
+        for (const type of ["key", "variable"] as const) {
+            const entries = type === "key" ? actual : (actual.variables ?? NO_VARIABLES);
+            const names = type === "key" ? claimed.keys() : claimed.variables();
+            for (const name of new Set([...names, ...entries.keys()])) {
+                const entry = claimed.get({ type, name });
+                compareEntry(entry, entries.get(name), `${path}.${name}`, result);
+            }
+            if (type === "key" && claimed.isComplete && names.length !== entries.size) {
+                result.wrong.push(`${path}: found ${entries.size} keys instead of ${names.length}`);
+            }
+        }
+    } else if (claimed.kind === "array" && Array.isArray(actual)) {
+        if (claimed.length !== undefined && claimed.length !== actual.length) {
+            result.wrong.push(`${path}: found ${actual.length} items instead of ${claimed.length}`);
+        }
+        for (let index = -actual.length - 1; index <= actual.length; index += 1) {
+            compareEntry(claimed.get(index), actual.at(index), `${path}[${index}]`, result);
+        }
+    } else if (claimed.kind === "float" && actual instanceof FloatValue) {
+        if (claimed.value.value !== actual.value) {
+            result.wrong.push(`${path}: found ${actual.value} instead of ${claimed.value.value}`);
+        }
+    } else if ("value" in claimed && claimed.value !== actual) {
+        result.wrong.push(`${path}: found another ${kind} than ${String(claimed.value)}`);
+    }
+}
+
+function compareEntry(
+    { exists, value }: Entry,
+    actual: ActualValue | undefined,
+    path: string,
+    result: Comparison,
+): void {
+    if (actual === undefined ? exists === "yes" : exists === "no") {
+        result.wrong.push(`${path}: found ${actual === undefined ? "nothing" : "a value"}`);
+    } else if (actual !== undefined) {
+        compareValue(value, actual, path, result);
+    }
+}
