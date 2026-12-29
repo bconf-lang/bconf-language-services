@@ -1,13 +1,9 @@
-/**
- * @import {
- *   BuildOptions,
- *   Plugin
- * } from "rolldown"
- */
-
 import { existsSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { BuildOptions, Plugin } from "rolldown";
+
+type PackageJson = { name?: string; version?: string; dependencies?: Record<string, string> };
 
 const root = fileURLToPath(new URL(".", import.meta.url));
 const serverPackage = readPackage(join(root, "node_modules/bconf-lsp"));
@@ -18,13 +14,12 @@ const transform = { target: "node22" };
 
 // Comments would only make the package bigger, including the ones that rolldown adds itself.
 const output = { comments: false };
-const experimental = { attachDebugInfo: /** @type {const} */ ("none") };
+const experimental = { attachDebugInfo: "none" } as const;
 
-/** @type {BuildOptions[]} */
-const config = [
+const config: BuildOptions[] = [
     {
         cwd: root,
-        input: "src/extension.js",
+        input: "src/extension.ts",
         platform: "node",
         external: ["vscode"],
         transform,
@@ -48,30 +43,21 @@ const config = [
 
 export default config;
 
-/**
- * An import that can't be resolved is only a warning, and would fail when the extension runs.
- *
- * @type {NonNullable<BuildOptions["onLog"]>}
- */
-function failOnWarning(level, log, handler) {
+/** An import that can't be resolved is only a warning, and would fail when the extension runs. */
+function failOnWarning(
+    ...[level, log, handler]: Parameters<NonNullable<BuildOptions["onLog"]>>
+): void {
     handler(level === "warn" ? "error" : level, log);
 }
 
-/**
- * @param {string} folder
- * @returns {{ name?: string; version?: string; dependencies?: Record<string, string> }}
- */
-function readPackage(folder) {
-    return /** @type {ReturnType<typeof readPackage>} */ (
-        JSON.parse(readFileSync(join(folder, "package.json"), "utf8"))
-    );
+function readPackage(folder: string): PackageJson {
+    return JSON.parse(readFileSync(join(folder, "package.json"), "utf8")) as PackageJson;
 }
 
-/** @returns {Plugin} */
-function packageJson() {
+function packageJson(): Plugin {
     return {
         name: "package-json",
-        writeBundle() {
+        writeBundle(): void {
             const { name, version } = serverPackage;
             writeFileSync(
                 join(root, "dist/bconf-lsp/package.json"),
@@ -81,16 +67,12 @@ function packageJson() {
     };
 }
 
-/**
- * The licenses of what a bundle contains, which have to be shipped with it.
- *
- * @returns {Plugin}
- */
-function licenses() {
+/** The licenses of what a bundle contains, which have to be shipped with it. */
+function licenses(): Plugin {
     return {
         name: "licenses",
-        generateBundle(_options, bundle) {
-            const folders = /** @type {Set<string>} */ (new Set());
+        generateBundle(_options, bundle): void {
+            const folders = new Set<string>();
             for (const chunk of Object.values(bundle)) {
                 for (const id of chunk.type === "chunk" ? chunk.moduleIds : []) {
                     const folder = packageFolder(id);
@@ -123,13 +105,8 @@ function licenses() {
     };
 }
 
-/**
- * The package that a module belongs to, unless it is part of this repository.
- *
- * @param {string} id
- * @returns {string | undefined}
- */
-function packageFolder(id) {
+/** The package that a module belongs to, unless it is part of this repository. */
+function packageFolder(id: string): string | undefined {
     // Ids of modules that rolldown makes up are not paths.
     if (!existsSync(id)) {
         return undefined;
@@ -146,14 +123,8 @@ function packageFolder(id) {
     return name === "bconf" || name === "bconf-lsp" ? undefined : folder;
 }
 
-/**
- * Where Node.js would find a dependency of the package in a folder.
- *
- * @param {string} folder
- * @param {string} name
- * @returns {string}
- */
-function dependencyFolder(folder, name) {
+/** Where Node.js would find a dependency of the package in a folder. */
+function dependencyFolder(folder: string, name: string): string {
     let parent = folder;
     while (!existsSync(join(parent, "node_modules", name))) {
         if (parent === dirname(parent)) {

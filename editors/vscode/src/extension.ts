@@ -1,26 +1,24 @@
-/** @import {ServerOptions} from "vscode-languageclient/node" */
-
 import * as vscode from "vscode";
-import { LanguageClient, State, TransportKind } from "vscode-languageclient/node";
+import {
+    LanguageClient,
+    State,
+    TransportKind,
+    type ServerOptions,
+} from "vscode-languageclient/node";
 
 // Everything about the language comes from the server, which tells the client what it can do. New
 // features of the server therefore work here without changes.
 
-/** @type {LanguageClient | undefined} */
-let client;
+let client: LanguageClient | undefined;
 
 /** Starting and stopping happen one at a time, so that there is never more than one server. */
 let queue = Promise.resolve();
 
-/**
- * @param {vscode.ExtensionContext} context
- * @returns {Promise<void>}
- */
-export function activate(context) {
+export function activate(context: vscode.ExtensionContext): Promise<void> {
     // One output for every server that this starts, which keeps its log level.
     const output = vscode.window.createOutputChannel("bconf", { log: true });
 
-    const restart = () =>
+    const restart = (): Promise<void> =>
         enqueue(async () => {
             await stop();
             client = createClient(context, output);
@@ -40,23 +38,17 @@ export function activate(context) {
     return restart();
 }
 
-/** @returns {Promise<void>} */
-export function deactivate() {
+export function deactivate(): Promise<void> {
     return enqueue(stop);
 }
 
-/**
- * @param {() => Promise<void>} task
- * @returns {Promise<void>}
- */
-function enqueue(task) {
+function enqueue(task: () => Promise<void>): Promise<void> {
     // The client has already told the user about a server that failed, and the next task has to run.
     queue = queue.then(task).catch(() => {});
     return queue;
 }
 
-/** @returns {Promise<void>} */
-async function stop() {
+async function stop(): Promise<void> {
     const previous = client;
     client = undefined;
     // The client restarts a server that crashed, and it can't be stopped while it does.
@@ -69,12 +61,10 @@ async function stop() {
     }
 }
 
-/**
- * @param {vscode.ExtensionContext} context
- * @param {vscode.LogOutputChannel} outputChannel
- * @returns {LanguageClient}
- */
-function createClient(context, outputChannel) {
+function createClient(
+    context: vscode.ExtensionContext,
+    outputChannel: vscode.LogOutputChannel,
+): LanguageClient {
     // The id is also the section of the `trace.server` setting.
     return new LanguageClient("bconf", "bconf", serverOptions(context), {
         documentSelector: [
@@ -85,11 +75,7 @@ function createClient(context, outputChannel) {
     });
 }
 
-/**
- * @param {vscode.ExtensionContext} context
- * @returns {ServerOptions}
- */
-function serverOptions(context) {
+function serverOptions(context: vscode.ExtensionContext): ServerOptions {
     const path = vscode.workspace.getConfiguration("bconf").get("server.path", "").trim();
     if (path === "") {
         const module = context.asAbsolutePath("dist/bconf-lsp/src/server/main.js");

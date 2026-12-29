@@ -21,9 +21,9 @@
     "include": [
         "packages/*/src/**/*.ts",
         "packages/*/test/**/*.ts",
-        "editors/*/src/**/*.js",
+        "editors/*/src/**/*.ts",
         "editors/*/test/**/*.ts",
-        "editors/*/*.js",
+        "editors/*/*.ts",
         "*.js"
     ]
 }
