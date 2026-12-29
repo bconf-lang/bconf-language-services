@@ -17,10 +17,12 @@ import type {
     WordNode,
 } from "bconfjs/tooling";
 import { BUILTIN_MODIFIERS, callModifier, type Arguments } from "./builtins.ts";
+import { resolveCalls, setResult } from "./declarations.ts";
 import { DIRECTIVES } from "./directives.ts";
 import { Reporter, describe, findProblems } from "./problems.ts";
 import { State, type Frame, type Module, type Scope, type VariableRecord } from "./state.ts";
 import { formatPath, parseKeyPath, quote, rangeOf, type Syntax } from "./syntax.ts";
+import { KINDS } from "./type-info.ts";
 import type { Existence, Segment } from "./types.ts";
 import {
     ANYTHING,
@@ -32,6 +34,7 @@ import {
     asCopy,
     both,
     canBe,
+    shouldBe,
     createArray,
     fits,
     isComplete,
@@ -73,11 +76,14 @@ export function evaluateFile(file: string, syntax: Syntax, loader: ImportLoader)
         imports: [],
         calls: [],
         declarations: [],
+        declared: new Map(),
+        customCalls: [],
         schemas: [],
         hasUnknownReads: false,
     };
     const evaluation = new Evaluation(module, loader);
     evaluation.run();
+    resolveCalls(module);
     findProblems(module, evaluation.budget, loader.isCircular);
     return module;
 }
@@ -115,6 +121,7 @@ export class Evaluation {
         this.#runStatements(document.body, {
             scope,
             isReached: "yes",
+            isDeclaration: false,
             isExposed: false,
             owner: undefined,
         });
@@ -188,8 +195,10 @@ export class Evaluation {
         const { value, place } = this.evaluate(node.source, frame);
         this.state.time += 1;
 
-        if (!canBe(value, ["block"])) {
+        if (!shouldBe(value, ["block"])) {
             this.reporter.wrongType(node.source, "Spread source", "a block", value, frame);
+        }
+        if (!canBe(value, ["block"])) {
             return;
         }
         const view = value instanceof Container ? this.state.view(value) : value;
@@ -317,7 +326,7 @@ export class Evaluation {
             }
 
             const { value, place } = this.evaluate(node.source, frame);
-            if (!canBe(value, ["array"])) {
+            if (!shouldBe(value, ["array"])) {
                 this.reporter.wrongType(node.source, "Spread source", "an array", value, frame);
             }
             const view = value instanceof Container ? this.state.view(value) : value;
@@ -359,7 +368,7 @@ export class Evaluation {
                     break;
                 case "embeddedValueChunk": {
                     const { value } = this.evaluate(chunk.value, frame);
-                    if (!canBe(value, PRIMITIVES)) {
+                    if (!shouldBe(value, PRIMITIVES)) {
                         const expected = "a primitive value";
                         this.reporter.wrongType(chunk, "Embedded value", expected, value, frame);
                     }
@@ -393,7 +402,7 @@ export class Evaluation {
             if (condition !== undefined) {
                 const inner = { ...frame, isReached: both(frame.isReached, isNext) };
                 const { value } = this.evaluate(condition, inner);
-                if (!canBe(value, ["boolean"])) {
+                if (!shouldBe(value, ["boolean"])) {
                     const subject = "Resolver condition";
                     this.reporter.wrongType(condition, subject, "a boolean", value, inner);
                 }
@@ -504,11 +513,11 @@ export class Evaluation {
                 variable = slot?.variable;
                 current = value;
             } else {
-                if (!canBe(current, [segment.type === "index" ? "array" : "block"])) {
+                if (!shouldBe(current, [segment.type === "index" ? "array" : "block"])) {
                     this.reporter.mismatch(current, part, frame);
                     isValid = false;
                 }
-                current = ANYTHING;
+                current = current instanceof Unknown ? current.get(segment) : ANYTHING;
             }
 
             if (role !== undefined) {
@@ -540,7 +549,7 @@ export class Evaluation {
         });
         if (!isBuiltin) {
             this.#allowExports(frame);
-            return { value: ANYTHING };
+            return { value: this.#keepCustomCall(node, args, frame) };
         }
 
         if (name === "ref" || name === "defined") {
@@ -613,9 +622,10 @@ export class Evaluation {
         if (directive === undefined) {
             // It decides itself which arguments to evaluate.
             const isReached = both(frame.isReached, "maybe");
-            this.evaluateAll(node.args, { ...inner, isReached, isExposed: true });
+            const values = this.evaluateAll(node.args, { ...inner, isReached, isExposed: true });
             this.#allowExports(frame);
-            return { value: ANYTHING };
+            const args = { results: values.map((value) => ({ value })), isComplete: true };
+            return { value: this.#keepCustomCall(node, args, frame, isStatement) };
         }
 
         const result = directive(this, node, inner);
@@ -625,6 +635,22 @@ export class Evaluation {
             this.reporter.report(frame, "eval.function-failed", reason, node);
         }
         return result ?? { value: null };
+    }
+
+    /** @returns What is known about the result, if the function is declared */
+    #keepCustomCall(
+        node: ModifierNode | DirectiveNode,
+        args: Arguments,
+        { isReached, statement }: Frame,
+        isStatement = false,
+    ): Unknown {
+        const { module, state } = this;
+        const result = new Unknown(KINDS);
+        const { time } = state;
+        const call = { node, args, time, statement, isReached, isStatement, result };
+        module.customCalls.push(call);
+        setResult(module, call);
+        return result;
     }
 
     /** Custom functions can also export variables. */

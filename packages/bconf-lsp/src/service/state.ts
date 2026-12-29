@@ -7,13 +7,13 @@ import type {
     KeyComponent,
     Node,
 } from "bconfjs/tooling";
+import type { CustomCall, DeclarationRecord } from "./declarations.ts";
 import type { Reporter } from "./problems.ts";
 import type { SchemaRecord } from "./schema.ts";
 import { rangeOf, type Syntax } from "./syntax.ts";
 import type {
     Call,
     Existence,
-    FunctionDeclaration,
     Import,
     Location,
     Problem,
@@ -26,6 +26,7 @@ import {
     Container,
     View,
     canBe,
+    shouldBe,
     join,
     lookup,
     normalizeIndex,
@@ -59,7 +60,11 @@ export type Module = {
     results: Map<Node, { value: StoredValue; time: number }>;
     imports: ImportRecord[];
     calls: Call[];
-    declarations: FunctionDeclaration[];
+    declarations: DeclarationRecord[];
+    /** The declarations of the file and of what it imports, by what they are for. */
+    declared: Map<string, DeclarationRecord>;
+    /** The calls of functions that are not built in. */
+    customCalls: CustomCall[];
     schemas: SchemaRecord[];
     /** Whether a `ref()` reads a path that is not known, so that it can be any key or variable. */
     hasUnknownReads: boolean;
@@ -110,6 +115,8 @@ export type Frame = {
     scope: Scope;
     statement: StatementRef;
     isReached: Existence;
+    /** Whether it is in an `@declare`. */
+    isDeclaration: boolean;
     /** Whether it is an argument of a function that is not known. */
     isExposed: boolean;
     /**
@@ -236,6 +243,9 @@ export class State {
     ): Container | undefined {
         const kind = next.segment?.type === "index" ? "array" : "block";
         const value = latest(view.container, segment, before);
+        if (before.exists === "yes" && !shouldBe(value, [kind])) {
+            this.#reporter.mismatch(value, next, frame);
+        }
         let child: Container;
         if (before.exists === "no") {
             if (segment.type === "index" || kind === "array") {
@@ -244,7 +254,6 @@ export class State {
             }
             child = new Container("block");
         } else if (before.exists === "yes" && !canBe(value, [kind])) {
-            this.#reporter.mismatch(value, next, frame);
             return undefined;
         } else if (value instanceof Container && value.kind === kind && value.type === undefined) {
             child = value;

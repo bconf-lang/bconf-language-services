@@ -3,6 +3,7 @@
 
 import { FloatValue } from "bconfjs";
 import type { Expression, KeyComponent, Severity, WordNode } from "bconfjs/tooling";
+import { checkCalls, declarationKey } from "./declarations.ts";
 import { checkSchemas } from "./schema.ts";
 import type {
     Frame,
@@ -18,6 +19,7 @@ import type { Existence, Kind, Problem, ProblemCode, Range, Segment } from "./ty
 import { KINDS } from "./type-info.ts";
 import {
     both,
+    isDeclared,
     isPrimitive,
     kindsOf,
     type Budget,
@@ -49,7 +51,7 @@ export class Reporter {
 
     /** Reports a problem at a range that is already short enough. */
     reportAt(
-        { isReached }: Frame,
+        { isReached, isDeclaration }: Frame,
         code: ProblemCode,
         reason: string,
         range: Range,
@@ -59,7 +61,8 @@ export class Reporter {
             return undefined;
         }
         const problem: Problem = {
-            severity,
+            // Declarations are for tools, so nothing in one can make the document invalid.
+            severity: isDeclaration && severity === "error" ? "warning" : severity,
             code,
             reason,
             range,
@@ -121,7 +124,8 @@ export class Reporter {
         frame: Frame,
     ): void {
         const reason = `${subject} must be ${expected} but found ${describe(actual)}`;
-        this.report(frame, "eval.type-mismatch", reason, node);
+        const severity = isDeclared(actual) ? "warning" : "error";
+        this.report(frame, "eval.type-mismatch", reason, node, severity);
     }
 }
 
@@ -196,7 +200,8 @@ export function findProblems(
         ...module.syntax.problems,
         ...checkNames(module, imported.modules),
         ...module.imports.flatMap((record) => checkCircular(record, module, isCircular)),
-        ...(imported.isComplete ? findUnknownFunctions(module, imported.modules) : []),
+        ...(imported.isComplete ? findUnknownFunctions(module) : []),
+        ...checkCalls(module, budget),
         ...findMismatched(module, imported.modules, budget),
         ...findUnused(module),
     ].toSorted((left, right) => left.range.from - right.range.from);
@@ -340,21 +345,11 @@ function checkCircular(
     ];
 }
 
-function findUnknownFunctions(
-    { calls, declarations }: Module,
-    imported: ReadonlySet<Module>,
-): Problem[] {
+function findUnknownFunctions({ calls, declared }: Module): Problem[] {
     const unknown = calls.filter(({ isBuiltin, isReached }) => !isBuiltin && isReached !== "no");
-    if (unknown.length === 0) {
-        return [];
-    }
-    const declared = new Set(
-        [...declarations, ...[...imported].flatMap((other) => other.declarations)].map(
-            ({ type, name }) => `${type} ${name}`,
-        ),
-    );
-    return unknown.flatMap(({ node: { type, name, start } }) =>
-        declared.has(`${type} ${type === "directive" ? name.slice(1) : name}`)
+    return unknown.flatMap(({ node }) => {
+        const { type, name, start } = node;
+        return declared.has(declarationKey(node))
             ? []
             : {
                   severity: "warning",
@@ -362,8 +357,8 @@ function findUnknownFunctions(
                   reason: `Unknown ${type} ${quote(name)}. If your application provides it, describe it with \`@declare\``,
                   range: { from: start, to: start + name.length },
                   related: [],
-              },
-    );
+              };
+    });
 }
 
 function findUnused(module: Module): Problem[] {

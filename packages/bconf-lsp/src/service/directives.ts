@@ -5,6 +5,7 @@
 // their arguments in the same way, as far as they are known.
 
 import type { DirectiveNode, Statement } from "bconfjs/tooling";
+import { addDeclarations, readDeclaration } from "./declarations.ts";
 import type { Evaluation } from "./evaluate.ts";
 import { checkImport, isRemote, resolveImport } from "./imports.ts";
 import { describe, describeNode, wrongCount } from "./problems.ts";
@@ -67,6 +68,9 @@ const checkSchema: DirectiveFn = (evaluation, node, frame) => {
         reporter.report(frame, "eval.invalid-type", reason, node.args[0] ?? node);
         return undefined;
     }
+    if (frame.isDeclaration) {
+        return undefined;
+    }
     // Blocks are checked as they are at the end of the file.
     module.schemas.push({
         container: frame.scope.container,
@@ -78,18 +82,7 @@ const checkSchema: DirectiveFn = (evaluation, node, frame) => {
 };
 
 const declareFunction: DirectiveFn = (evaluation, node, frame) => {
-    const { module } = evaluation;
-    const [kind, name] = node.args;
-    if (
-        frame.isReached !== "no" &&
-        kind?.type === "word" &&
-        (kind.text === "modifier" || kind.text === "directive") &&
-        name?.type === "word"
-    ) {
-        module.declarations.push({ type: kind.text, name: name.text, file: module.file, node });
-    }
-    // It is for tools, so nothing in it can make the document invalid.
-    evaluation.evaluateAll(node.args, { ...frame, isReached: both(frame.isReached, "maybe") });
+    readDeclaration(evaluation, node, frame);
     return undefined;
 };
 
@@ -196,6 +189,9 @@ const importFile: DirectiveFn = (evaluation, node, frame) => {
         isOptional,
         isReached: frame.isReached,
     } satisfies ImportRecord);
+    if (loaded?.module !== undefined) {
+        addDeclarations(module, loaded.module, frame.isReached);
+    }
 
     if (status === "not-found" && isOptional === "no") {
         const reason = `File ${quote(specifier)} was not found`;

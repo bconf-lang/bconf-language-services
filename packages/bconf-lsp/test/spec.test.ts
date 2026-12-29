@@ -67,7 +67,8 @@ describe("the examples of the spec", () => {
         expect(EXAMPLES).toHaveLength(100);
     });
 
-    const totals = { known: 0, unknown: 0, invalid: 0, reported: 0 };
+    const totals = { known: 0, unknown: 0 };
+    const unreported: string[] = [];
 
     test.each(EXAMPLES)("$name", async ({ source: example, files }) => {
         let source = example;
@@ -77,9 +78,9 @@ describe("the examples of the spec", () => {
             (actual = await evaluate(source, files, { env, modifiers, directives })) instanceof
             BconfError
         ) {
-            totals.invalid += 1;
-            if (listProblems(await analyze(source, files)).some((p) => p.startsWith("error"))) {
-                totals.reported += 1;
+            const problems = listProblems(await analyze(source, files));
+            if (!problems.some((problem) => problem.startsWith("error"))) {
+                unreported.push(actual.message);
             }
             const shorter = removeStatement(source, actual);
             expect(shorter.length, actual.message).toBeLessThan(source.length);
@@ -95,9 +96,15 @@ describe("the examples of the spec", () => {
     });
 
     // Without claims there would be nothing to compare. What is not known are the results of functions
-    // and variables of the environment, and what is not reported are the errors that types find.
+    // and variables of the environment.
     test("are mostly known", () => {
         expect(totals.known).toBeGreaterThan(totals.unknown * 10);
-        expect(totals.reported).toBeGreaterThan(totals.invalid / 2);
+    });
+
+    test("have no mistake that is not reported, unless it depends on the application", () => {
+        expect(unreported).toEqual([
+            expect.stringContaining("Directive `@retry` must produce no result as a statement"),
+            expect.stringContaining("Environment variable `INVALID_NAME` is not set"),
+        ]);
     });
 });

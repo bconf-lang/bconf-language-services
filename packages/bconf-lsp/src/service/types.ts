@@ -270,12 +270,20 @@ export type FunctionDeclaration = {
     name: string;
     file: string;
     node: DirectiveNode;
+    signature: Signature;
+    /** Whether a directive can be used as a statement even if it has a result. */
+    isDiscardable: boolean;
+    /** Whether everything in it is known. */
+    isComplete: boolean;
 };
 
-/** A parameter of a built-in modifier. */
+/** A parameter of a modifier or directive. */
 export type Parameter = {
     name: string;
+    /** The kinds of the values that it takes. A word that is an argument has none. */
     kinds: readonly Kind[];
+    /** Missing for the built-in functions. */
+    type?: TypeInfo;
     isOptional?: boolean;
     /** The last parameter, which any number of arguments can be for. */
     isVariadic?: boolean;
@@ -284,8 +292,11 @@ export type Parameter = {
 export type Signature = {
     parameters: readonly Parameter[];
     returns: readonly Kind[];
-    /** What it does, in a sentence or two of Markdown. */
+    /** Missing for the built-in functions. */
+    returnType?: TypeInfo;
+    /** What it does, in a sentence or two of Markdown. The one of a declaration is plain text. */
     description: string;
+    isDeprecated?: boolean;
 };
 
 // --- Tracing
@@ -375,6 +386,9 @@ export interface Analysis {
 
     /** Reads a path from the root of the file, after everything in it was evaluated. */
     get(path: readonly Segment[]): Entry;
+
+    /** The signature of a function that is built in or declared. The name has no `@`. */
+    signatureOf(type: "modifier" | "directive", name: string): Signature | undefined;
 
     /** Where a value comes from: one at a path from the root of the file, or one in the document. */
     trace(target: readonly Segment[] | Occurrence): Trace;

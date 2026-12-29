@@ -516,6 +516,270 @@ $Config = @type { servers = @type array :: $Server }
     });
 });
 
+const SECRET = `@declare modifier secret : {
+    params = [
+        { name = "path"; type = @type string },
+        { name = "version"; type = @type int; optional },
+    ]
+    returns = @type string
+}`;
+const RUN = `@declare directive run : {
+    params = [{ name = "program"; type = @type word }]
+    returns = @type void
+} : (@type word | @type string)`;
+const DENY = "@declare directive deny : { returns = @type void } : word";
+
+describe("declarations", () => {
+    test("has the signature", async () => {
+        const analysis = await analyze(SECRET);
+        expect(analysis.problems).toEqual([]);
+        const signature = analysis.signatureOf("modifier", "secret");
+        expect(signature?.parameters.map((p) => [p.name, p.kinds, p.isOptional ?? false])).toEqual([
+            ["path", ["string"], false],
+            ["version", ["int"], true],
+        ]);
+        expect(signature?.returns).toEqual(["string"]);
+        expect(analysis.declarations.map((d) => [d.type, d.name])).toEqual([
+            ["modifier", "secret"],
+        ]);
+    });
+
+    test("marks additional arguments as variadic", async () => {
+        const signature = (await analyze(RUN)).signatureOf("directive", "run");
+        expect(signature?.parameters.map((p) => p.isVariadic ?? false)).toEqual([false, true]);
+    });
+
+    test.each([
+        `${SECRET}\na = secret("p")`,
+        `${SECRET}\na = secret("p", 2)`,
+        `${SECRET}\na = secret("p",)`,
+        `${SECRET}\na = secret(env("P"), custom())\n@declare modifier custom`,
+        `${SECRET}\na = secret(...custom())\n@declare modifier custom`,
+        `${SECRET}\n$v = "p"\na = secret($v)`,
+        `a = secret("p")\n${SECRET}`,
+        `${SECRET}\n${SECRET}`,
+        `${RUN}\n@run npm install "--prefix=dist"`,
+        `${RUN}\n@run docker -p 8080:80 nginx:latest`,
+        `${DENY}\n@deny ssh ftp`,
+        `${DENY}\n@deny`,
+        "@declare directive n : { params = [{ type = @type int }]; returns = @type void }\n@n 8080",
+        "@declare directive n : { params = [{ type = @type word }]; returns = @type void }\n@n 8080",
+        "@declare directive r : { discardable }\n@r",
+        "@declare directive v : { returns = @type int }\n@schema { a = @type int }\na = @v",
+        "@declare modifier m : { returns = @type null }\na = m()",
+        "@declare modifier m : { params = [{}] }\na = m(1)",
+        "@declare modifier m :: int\na = m(1, 2, 3)",
+        "$t = @type int\n@declare modifier m : { returns = $t }",
+        "a = (true => 1 | @declare int x)",
+        "@schema { a = @type int }\nb = (false => @declare modifier m : { returns = @type string } | 1)\n@declare modifier m : { returns = @type int }\na = m()",
+    ])("accepts %s", async (source) => {
+        expect((await analyze(source)).problems).toEqual([]);
+    });
+
+    test.each<[string, string]>([
+        [SECRET, "secret()"],
+        [SECRET, 'secret("p", 1, 2)'],
+        [SECRET, "secret(1)"],
+        [SECRET, 'secret("p", "2")'],
+        ["@declare modifier m :: int", 'm(1, "2")'],
+        ["@declare modifier m : { params = [{ type = @type void }] }", "m(null)"],
+        ["@declare modifier m : { params = [{ type = @type word }] }", 'm("a")'],
+    ])("warns about a call that does not fit: %s %s", async (declaration, call) => {
+        const analysis = await analyze(`${declaration}\na = ${call}`);
+        expectProblemsIn(analysis, call, "warning");
+    });
+
+    test.each<[string, string]>([
+        [RUN, "@run"],
+        [RUN, "@run npm [1]"],
+        [DENY, '@deny "ssh"'],
+        [
+            "@declare directive s : { params = [{ type = @type string }]; returns = @type void }",
+            "@s abc",
+        ],
+        [
+            "@declare directive s : { params = [{ type = @type int }]; returns = @type void }",
+            "@s 1.5",
+        ],
+        ["@declare directive s : { returns = @type void }", "@s extra"],
+    ])("warns about a directive that does not fit: %s %s", async (declaration, call) => {
+        const analysis = await analyze(`${declaration}\n${call}`);
+        expectProblemsIn(analysis, call, "warning");
+    });
+
+    test.each([
+        "@declare int Port : { min = 1 }",
+        "@declare modifier m : { returns = @type void }",
+        '@declare modifier m : { returns = ("a" | "b") }',
+        '@declare modifier m : { returns = "string" }',
+        "@declare modifier m : { discardable }",
+        "@declare modifier m : { optional }",
+        "@declare modifier m : { params = {} }",
+        "@declare modifier m : { params = [{ optional }, {}] }",
+        "@declare modifier m : { params = [{ default = 1 }] }",
+        '@declare modifier m : { params = [{ type = { kind = "integer" } }] }',
+        "@declare modifier m : { desc = 1 }",
+        "@declare modifier m :: integer",
+    ])("warns about %s", async (source) => {
+        expectProblemsIn(await analyze(source), source, "warning");
+    });
+
+    test("warns about two declarations that differ", async () => {
+        const second = "@declare modifier m : { returns = @type int }";
+        const analysis = await analyze(`@declare modifier m\n${second}`);
+        expectProblemsIn(analysis, second, "warning");
+    });
+
+    test("allows a modifier and a directive of one name", async () => {
+        const analysis = await analyze(
+            "@declare modifier m : { returns = @type int }\n@declare directive m",
+        );
+        expect(analysis.problems).toEqual([]);
+    });
+
+    test("comes from imported files", async () => {
+        const files = { "d.bconf": SECRET };
+        const source = '$d = @import "./d.bconf"\na = secret(1)';
+        const analysis = await analyze(source, files);
+        expectProblemsIn(analysis, "secret(1)", "warning");
+        expect(analysis.declarations.map((d) => d.file)).toEqual(["file:///d.bconf"]);
+    });
+
+    test("gives the returned type to the result", async () => {
+        const analysis = await analyze(`${SECRET}\na = secret("p")`);
+        const { value } = analysis.get(readPath("a"));
+        expect(value.kind).toBe("unknown");
+        if (value.kind === "unknown") {
+            expect(value.kinds).toEqual(["string"]);
+            expect(value.types.map((t) => t.kind)).toEqual(["string"]);
+        }
+    });
+
+    test("checks what is returned against a schema", async () => {
+        const analysis = await analyze(`${SECRET}\n@schema { a = @type int }\na = secret("p")`);
+        expect(mismatched(analysis)).toHaveLength(1);
+    });
+
+    test("hints at the use of something deprecated", async () => {
+        const analysis = await analyze("@declare modifier old : { deprecated }\na = old()");
+        expect(listProblems(analysis).map((p) => p.split(" ").slice(0, 2))).toEqual([
+            ["hint", "lint.deprecated"],
+        ]);
+    });
+});
+
+describe("partly known documents", () => {
+    test.each([
+        '@schema { a = @type string }\na = env("A")',
+        '@schema { a = @type string : { min = 5 } }\na = env("A")',
+        '@schema { a = @type ("x" | "y") }\na = env("A")',
+        "@schema { a = @type int }\na = custom()",
+        "@schema { a = @type int }\na = @x foo",
+        "@schema { a = @type int; b = @type int }\n...custom()",
+        '@schema { a = @type int } : { strict }\na = 1\n"${env("K")}" = 2',
+        '@schema { a = @type int; b = @type int }\n"${env("K")}" = 2\na = 1',
+        '@schema { a = @type int }\na = "x"\n...custom()',
+        '@schema { a = @type int }\n...custom()\na ?= "x"',
+        '@schema { a = @type int }\na = (bool(env("X")) => 1 | 2)',
+        "@schema { a = @type array : { max = 3 } : int }\na = [...custom(), 1, 2, 3]",
+        '@schema { a = @type [@type int, @type string] }\na = [...custom(), "x"]',
+        "@schema { a = @type array : { unique } }\na = [custom(), custom()]",
+        "@schema { a = @type block : { max = 1 } }\na = { ...custom(); b = 1 }",
+        "@schema $custom()\na = 1",
+        "@schema custom()\na = 1",
+        "@schema { a = custom() }\na = 1",
+        "@schema { a = @type int : custom() }\na = 1",
+        '@schema { a = @type int : { min = int(env("M")) } }\na = 1',
+        '@schema { a = @type int : { values = [int(env("M"))] } }\na = 1',
+        '@schema { a = @type ("x" | env("Y")) }\na = "z"',
+        "@schema { ...custom() } : { strict }\na = 1",
+        "@schema { a = @type int } : custom()\na = 1\nb = 2",
+        '@schema { a = @type int }\n$x = @import "https://example.com/x.bconf"\n...$x',
+    ])("reports nothing wrong: %s", async (source) => {
+        const analysis = await analyze(source);
+        expect(mismatched(analysis)).toEqual([]);
+    });
+
+    // An integer and a float with the same value are equal.
+    test.each(["2", "2.0", "any : { values = [2] }", "number : { values = [2.0] }"])(
+        "knows that any number can be equal to %s",
+        async (type) => {
+            expect((await typeOf(`@type ${type}`)).kinds).toEqual(["int", "float"]);
+            const source = `@schema { a = @type ${type}; b = @type ${type} }`;
+            const analysis = await analyze(`${source}\na = int(env("A"))\nb = float(env("B"))`);
+            expect(errors(analysis)).toEqual([]);
+        },
+    );
+
+    test("does not mind a missing import", async () => {
+        const analysis = await analyze(
+            '@schema { a = @type int }\n$x = @import "./no.bconf"\n...$x',
+        );
+        expect(mismatched(analysis)).toEqual([]);
+    });
+
+    test.each([
+        '@schema { a = @type int }\na = «"x${env("A")}"»',
+        '@schema { x = @type string; y = @type int }\nx = env("A"); y = «"no"»',
+        '@schema { a = @type int }\n...custom()\na = «"x"»',
+        '@schema { a = @type int }\na = «"x"»\nb = custom()',
+        '@schema { a = @type int : custom() }\na = «"x"»',
+        '@schema { a = @type int : { min = int(env("M")) } }\na = «"x"»',
+        '@schema { a = @type int; b = custom() }\na = «"x"»\nb = 1',
+        "@schema { a = @type array : { max = 1 } }\na = «[custom(), custom()]»",
+    ])("reports what is certainly wrong: %s", async (text) => {
+        const { source, wrong } = marked(text);
+        expect(mismatched(await analyze(source))).toEqual(wrong);
+    });
+
+    test("reports nothing about the contents of a type that is not known", async () => {
+        const analysis = await analyze("$t = custom()\n$u = @type $t : { min = 1 } : int\na = $u");
+        expect(errors(analysis)).toEqual([]);
+    });
+
+    test("is not complete with an unknown part", async () => {
+        const type = await typeAt('$T = @type int : { min = int(env("M")) }', "$T");
+        expect(type.kind).toBe("int");
+        expect(type.isComplete).toBe(false);
+    });
+});
+
+describe("what rests on a declaration", () => {
+    const DECLARED = `@declare modifier f : { returns = @type int }
+@declare modifier g : { returns = @type { a = @type int } }
+`;
+
+    test.each([
+        ["@schema { a = @type string }\na = f()", "eval.schema-mismatch"],
+        ["a = upper(f())", "eval.type-mismatch"],
+        ["$n = f()\na = $n.b", "eval.type-mismatch"],
+        ["$n = g()\na = $n.a.b", "eval.type-mismatch"],
+        ["a = { ...f(); b = 1 }", "eval.type-mismatch"],
+        ["a = [...f()]", "eval.type-mismatch"],
+        ["a = (f() => 1 | 2)", "eval.type-mismatch"],
+        ["a = f()\na.b = 1", "eval.type-mismatch"],
+    ])("is never an error: %s", async (source, code) => {
+        const { problems } = await analyze(DECLARED + source);
+        expect(problems.map((problem) => [problem.severity, problem.code])).toEqual([
+            ["warning", code],
+        ]);
+    });
+
+    test("does not decide what a document evaluates to", async () => {
+        const { root } = await analyze(
+            `${DECLARED}a = eq(g(), 1)\nb = coalesce(f(), "x")\nc = { ...f() }`,
+        );
+        expect(show(root)).toEqual({ a: "?", b: "?", c: { "...": "?" } });
+    });
+
+    test("does not include a schema in the declaration itself", async () => {
+        const { problems } = await analyze(
+            "@declare modifier h : { params = [{ type = { @schema { a = @type int } } }] }",
+        );
+        expect(problems.filter(({ code }) => code === "eval.schema-mismatch")).toEqual([]);
+    });
+});
+
 test("does not know where the entries of a type are after an unknown spread", async () => {
     const { root } = await analyze(
         `$t = (eq(env("X"), "0") => @type [@type string] | @type [@type string])
@@ -527,6 +791,27 @@ second = $a.items[1].kind
 optional = $b.optional[0]`,
     );
     expect(show(root)).toMatchObject({ first: "boolean", second: "?", optional: "?" });
+});
+
+describe("what is marked after a spread", () => {
+    test.each(["a = [...$x, «true»]", "a = [...$x, 1, «true», ...$x, «false»]"])(
+        "is the item in %s",
+        async (text) => {
+            const { source, wrong } = marked(
+                `$x = [1, 2]\n@schema { a = @type array :: int }\n${text}`,
+            );
+            expect(mismatched(await analyze(source))).toEqual(wrong);
+        },
+    );
+
+    test("is the argument in a call", async () => {
+        const { problems, source } = await analyze(
+            `@declare modifier f : { params = [{ type = @type int }, { type = @type int }] }
+$v = [1]
+a = f(...$v, "s")`,
+        );
+        expect(problems.map(({ range }) => source.slice(range.from, range.to))).toEqual(['"s"']);
+    });
 });
 
 test("shows where another file has a detail that does not fit", async () => {
@@ -557,4 +842,66 @@ test.each([
     ['{ "p${@type ("a" | "b")}s" = null }', '{\n    "p${@type ("a" | "b")}s" = null\n}'],
 ])("writes %s so that it can be read again", async (type, expected) => {
     expect(String(await typeOf(`@type ${type}`))).toBe(expected);
+});
+
+/** Whether a bracket or quote is open at the end. The documents below have no raw strings. */
+function hasOpenBracket(source: string): boolean {
+    const open: string[] = [];
+    for (let at = 0; at < source.length; at++) {
+        const char = source[at]!;
+        if (open.at(-1) === '"') {
+            if (char === '"') {
+                open.pop();
+            } else if (source.startsWith("${", at)) {
+                open.push("{");
+                at++;
+            }
+        } else if (source.startsWith("//", at)) {
+            const end = source.indexOf("\n", at);
+            at = end === -1 ? source.length : end;
+        } else if ('"({['.includes(char)) {
+            open.push(char);
+        } else if (")}]".includes(char)) {
+            open.pop();
+        }
+    }
+    return open.length > 0;
+}
+
+describe("documents that are being written", () => {
+    test.each([
+        [
+            "types",
+            `$Port = @type int : { min = 1; max = 65535; default = 80 }
+$S = @type {
+    host = @type string : { desc = "h" }
+    port ?= $Port
+    "x-\${@type string}" = ("a" | "b")
+    tags ?= @type array :: string
+} : { strict }
+@schema { s = $S; l = @type [@type int, ...@type array :: string] }
+s = { host = "a"; port = 8; x-y = "a"; tags = ["t"] }
+l = [1, "b"]`,
+        ],
+        [
+            "nested schemas",
+            `server = {
+    @schema { h = @type string; o ?= @type array :: self }
+    h = "a"
+}
+server.h = "b"
+@schema { server = @type block } : { strict }`,
+        ],
+        ["declarations", `${SECRET}\n${RUN}\na = secret("p", 1)\n@run npm "i"`],
+    ])("never throws while %s are typed", async (_, source) => {
+        expect((await analyze(source)).problems).toEqual([]);
+        const cuts = Array.from({ length: source.length }, (_unused, end) => source.slice(0, end));
+        const wrong = await Promise.all(
+            cuts.map(async (cut) => {
+                const analysis = await analyze(cut);
+                return hasOpenBracket(cut) && mismatched(analysis).length > 0 ? cut : undefined;
+            }),
+        );
+        expect(wrong.filter((cut) => cut !== undefined)).toEqual([]);
+    });
 });

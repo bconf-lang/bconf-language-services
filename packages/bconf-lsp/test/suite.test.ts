@@ -15,9 +15,15 @@ type Case = {
 
 const SUITE = new URL("spec-v0.7.1/tests/", import.meta.url);
 
-const FILES = ["types", "builtins"]
-    .flatMap((folder) => readdirSync(new URL(folder, SUITE)).map((name) => `${folder}/${name}`))
-    .filter((file) => file !== "builtins/declare.json");
+const FILES = ["types", "builtins"].flatMap((folder) =>
+    readdirSync(new URL(folder, SUITE)).map((name) => `${folder}/${name}`),
+);
+
+/** The application has to provide what is declared, which only an evaluation can tell. */
+const NOT_REPORTED = new Set([
+    "Declaring a directive does not create it",
+    "Declaring a modifier does not create it",
+]);
 
 /** Says what is wrong with the only type of a union that a block is meant for. */
 const REPORTED_DIFFERENTLY: Record<string, string> = {
@@ -89,7 +95,10 @@ describe.each(FILES)("%s", (file) => {
             .filter(({ severity }) => severity !== "hint")
             .map(({ reason }) => reason);
         const actual = await evaluate(input, files);
-        if (actual instanceof BconfError) {
+        if (NOT_REPORTED.has(name)) {
+            expect(actual).toBeInstanceOf(BconfError);
+            expect(reasons).toEqual([]);
+        } else if (actual instanceof BconfError) {
             // The service and `evaluate` always check schemas.
             expect(expected.error !== undefined || checkSchemas !== true).toBe(true);
             expect(reasons).toContain(REPORTED_DIFFERENTLY[name] ?? actual.reason);

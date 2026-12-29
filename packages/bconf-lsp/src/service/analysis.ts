@@ -2,6 +2,7 @@
 
 import { FloatValue } from "bconfjs";
 import type { DocumentNode, Node, Token } from "bconfjs/tooling";
+import { BUILTIN_MODIFIERS } from "./builtins.ts";
 import { collectImports } from "./problems.ts";
 import type { Module, OccurrenceRecord, Scope } from "./state.ts";
 import { Tracer } from "./trace.ts";
@@ -19,6 +20,7 @@ import type {
     Problem,
     Range,
     Segment,
+    Signature,
     SyntaxNode,
     Trace,
     TypeInfo,
@@ -190,6 +192,11 @@ export class FileAnalysis implements Analysis {
         return place === undefined || place.path.length === 0
             ? { steps: [], isComplete: true }
             : this.#tracer.trace(place);
+    }
+
+    signatureOf(type: "modifier" | "directive", name: string): Signature | undefined {
+        const builtin = type === "modifier" ? BUILTIN_MODIFIERS.get(name) : undefined;
+        return builtin ?? this.module.declared.get(`${type} ${name}`)?.signature;
     }
 
     /** @returns The innermost block around an offset, and the time before the statement there */
