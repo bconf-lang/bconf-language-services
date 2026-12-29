@@ -543,3 +543,12 @@ test("a block in the result of a modifier keeps its variables when it changes", 
     expect(show(analysis.get(readPath("y")).value)).toBe(1);
     expect(analysis.problems).toEqual([]);
 });
+
+test.each([
+    // The value of `a` is the text `"${ref(ref("a"))}"`, which reads `a` again.
+    ["once", '"\\"\\${ref(ref(\\"a\\"))}\\""'],
+    ["many times", `"\\"${'\\${ref(ref(\\"a\\"))}'.repeat(50)}\\""`],
+])("ends with a `ref()` that reads itself %s", async (_, value) => {
+    const analysis = await analyze(`a = ${value}\nx = ref(ref("a"))`);
+    expect(analysis.get(readPath("x")).value.kind).toBe("unknown");
+});

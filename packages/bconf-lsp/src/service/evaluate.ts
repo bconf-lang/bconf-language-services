@@ -61,6 +61,10 @@ import {
 
 /** A longer string is unknown. */
 const MAX_TEXT_LENGTH = 1_000_000;
+/** How deeply `ref()` and `defined()` can be nested in the strings that they read. */
+const MAX_REFERENCE_DEPTH = 10;
+/** What a nested one costs, because there can be many at every depth. */
+const NESTED_REFERENCE_WORK = 1000;
 
 const UNKNOWN_STRING = new Unknown(["string"]);
 
@@ -101,6 +105,8 @@ export class Evaluation {
     reporter: Reporter;
     state: State;
     budget = new Budget();
+    /** How many `ref()` and `defined()` are being read, each because of the one before it. */
+    #referenceDepth = 0;
 
     constructor(module: Module, loader: ImportLoader) {
         this.module = module;
@@ -590,12 +596,22 @@ export class Evaluation {
             return ctx.fail(`Invalid key path ${quote(text)}`, { code: "eval.invalid-key" });
         }
 
+        // A string with a value in it can read itself again, without end.
+        const work = this.#referenceDepth === 0 ? 0 : NESTED_REFERENCE_WORK;
+        if (this.#referenceDepth >= MAX_REFERENCE_DEPTH || !this.budget.take(work)) {
+            this.module.hasUnknownReads = true;
+            return { value: ANYTHING };
+        }
+
         const { occurrences } = this.module;
         const { length } = occurrences;
         const root = this.module.scopes.get(this.module.syntax.document) as Scope;
         // Everything that can be wrong is reported at the call instead.
         const inner = { ...frame, scope: root, isReached: both(frame.isReached, "maybe") };
-        const parts = await this.readParts(nodes, inner);
+        this.#referenceDepth += 1;
+        const parts = await this.readParts(nodes, inner).finally(() => {
+            this.#referenceDepth -= 1;
+        });
         const { container } = root;
         const exists = this.state.exists(container, parts);
         const result = this.#readPath(parts, container, inner, "read");
