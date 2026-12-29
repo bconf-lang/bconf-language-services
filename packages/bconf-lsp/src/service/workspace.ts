@@ -18,7 +18,7 @@ export type ImportLoader = {
 export type LoadedImport =
     | { status: "loaded"; file: string; module: Module }
     | {
-          status: "not-found" | "not-allowed" | "circular";
+          status: "not-found" | "not-allowed" | "invalid" | "circular";
           file?: string | undefined;
           module?: undefined;
       };
@@ -31,9 +31,14 @@ type Evaluated = {
 
 type Loaded = LoadedImport & { analysis?: FileAnalysis; isProvisional: boolean };
 
-/** What the host said about a file. */
+/** What the host said about a file, once it is decoded. */
+type FileText =
+    | { status: "loaded"; source: string; file?: string | undefined }
+    | { status: "invalid"; file?: string | undefined }
+    | { status: "not-found" | "not-allowed"; file?: undefined };
+
 type Reading = {
-    result: FileResult;
+    result: FileText;
     /** Set until there is a result. */
     done: Promise<void> | undefined;
     /** Whether it has to be read again, because it may have changed. */
@@ -244,7 +249,7 @@ export class Workspace {
     }
 
     /** @returns A promise if it has to be read first */
-    #readFile(file: string): FileResult | Promise<void> {
+    #readFile(file: string): FileText | Promise<void> {
         const source = this.#open.get(file);
         if (source !== undefined) {
             return { status: "loaded", source };
@@ -253,7 +258,7 @@ export class Workspace {
         if (done !== undefined) {
             return done;
         }
-        const target = result.status === "loaded" ? result.file : undefined;
+        const { file: target } = result;
         if (target === undefined) {
             return result;
         }
@@ -289,14 +294,15 @@ export class Workspace {
     }
 
     /** @param before What was read the last time, if anything still depends on it */
-    #startReading(file: string, before?: FileResult): Reading {
+    #startReading(file: string, before?: FileText): Reading {
         const reading: Reading = {
-            result: before ?? { status: "not-found" },
+            result: before ?? NOT_FOUND,
             done: undefined,
             isStale: false,
         };
         this.#readings.set(file, reading);
-        const finish = (result: FileResult): void => {
+        const finish = (found: FileResult): void => {
+            const result = decode(found);
             reading.done = undefined;
             reading.result = result;
             const isCurrent = this.#readings.get(file) === reading;
@@ -305,14 +311,14 @@ export class Workspace {
                 this.#invalidate([file]);
             }
         };
-        let found: FileResult | Promise<FileResult> = NOT_FOUND;
+        let answer: FileResult | Promise<FileResult> = NOT_FOUND;
         try {
-            found = this.#host.read(file);
+            answer = this.#host.read(file);
         } catch {}
-        if (found instanceof Promise) {
-            reading.done = found.catch(() => NOT_FOUND).then(finish);
+        if (answer instanceof Promise) {
+            reading.done = answer.catch(() => NOT_FOUND).then(finish);
         } else {
-            finish(found);
+            finish(answer);
         }
         return reading;
     }
@@ -351,10 +357,28 @@ export class Workspace {
     }
 }
 
-const NOT_FOUND: FileResult = { status: "not-found" };
+const NOT_FOUND = { status: "not-found" } as const;
 
-function isSame(left: FileResult, right: FileResult): boolean {
-    return left.status === "loaded" && right.status === "loaded"
-        ? left.source === right.source && left.file === right.file
-        : left.status === right.status;
+/** Like in `bconfjs`, this keeps a byte order mark, which the lexer removes. */
+const DECODER = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+function decode(result: FileResult): FileText {
+    if (result.status !== "loaded") {
+        return result;
+    }
+    const { source, file } = result;
+    if (typeof source === "string") {
+        return { status: "loaded", source, file };
+    }
+    try {
+        return { status: "loaded", source: DECODER.decode(source), file };
+    } catch {
+        return { status: "invalid", file };
+    }
+}
+
+function isSame(left: FileText, right: FileText): boolean {
+    const hasSameText =
+        left.status !== "loaded" || right.status !== "loaded" || left.source === right.source;
+    return left.status === right.status && left.file === right.file && hasSameText;
 }

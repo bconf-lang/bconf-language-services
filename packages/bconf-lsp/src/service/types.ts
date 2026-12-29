@@ -53,8 +53,12 @@ export type FileHost = {
 };
 
 export type FileResult =
-    /** `file` is the URL that a redirect led to, if there was one. */
-    | { status: "loaded"; source: string; file?: string }
+    /**
+     * `source` is text or UTF-8 bytes. Bytes that are not valid UTF-8 are reported at the import,
+     * so prefer them to text that was already decoded. `file` is the URL that a redirect led to, if
+     * there was one.
+     */
+    | { status: "loaded"; source: string | Uint8Array; file?: string }
     | { status: "not-found" }
     /** It may exist, but loading it needs permission first. */
     | { status: "not-allowed" };
@@ -163,8 +167,18 @@ export interface Import {
     readonly path: Range;
     /** URL of the file, or `undefined` if it is not known. */
     readonly file: string | undefined;
-    /** `skipped` if it is in a part of the document that is never evaluated. */
-    readonly status: "loaded" | "not-found" | "not-allowed" | "circular" | "unknown" | "skipped";
+    /**
+     * `invalid` if the file is not UTF-8, and `skipped` if the import is in a part of the document
+     * that is never evaluated.
+     */
+    readonly status:
+        | "loaded"
+        | "not-found"
+        | "not-allowed"
+        | "invalid"
+        | "circular"
+        | "unknown"
+        | "skipped";
 }
 
 /** A call of a modifier or directive. */

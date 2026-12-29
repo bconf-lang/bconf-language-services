@@ -37,7 +37,8 @@ named by their URL.
 import { Workspace } from "bconf-lsp/service";
 
 const workspace = new Workspace({
-    // Can also return a promise, or `{ status: "not-allowed" }`.
+    // Can also return a promise, or `{ status: "not-allowed" }`. `source` can also be the bytes of
+    // the file, and then it is a problem if they are not UTF-8.
     read: (file) =>
         file === "file:///app/ports.bconf"
             ? { status: "loaded", source: "http = 80" }

@@ -229,6 +229,14 @@ describe("the server", () => {
             expect((await checked).diagnostics).toEqual([]);
         });
 
+        test("reports an import of a file that is not UTF-8", async () => {
+            await writeFile(join(folder, "latin.bconf"), Buffer.from('a = "\xe9"', "latin1"));
+            const { diagnostics } = await open('a = @import "latin.bconf"', main);
+            expect(diagnostics).toMatchObject([
+                { severity: 1, message: "File `latin.bconf` is not valid UTF-8" },
+            ]);
+        });
+
         test("does not read a file that is far too large", async () => {
             await writeFile(join(folder, "large.bconf"), "a = 1\n".repeat(1_000_000));
             const { diagnostics } = await open('a = @import "large.bconf"', main);

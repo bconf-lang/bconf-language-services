@@ -20,7 +20,7 @@ export function readPath(path: string): Segment[] {
 }
 
 /** Has the files in the root directory. Remote files need permission. */
-export function createHost(files: Record<string, string>): FileHost {
+export function createHost(files: Record<string, string | Uint8Array>): FileHost {
     return {
         read: (file): FileResult => {
             if (!file.startsWith("file:///")) {
@@ -35,7 +35,7 @@ export function createHost(files: Record<string, string>): FileHost {
 /** Analyzes a document that can import other files. */
 export async function analyze(
     source: string,
-    files: Record<string, string> = {},
+    files: Record<string, string | Uint8Array> = {},
 ): Promise<Analysis> {
     const workspace = new Workspace(createHost(files));
     workspace.open(APP, source);

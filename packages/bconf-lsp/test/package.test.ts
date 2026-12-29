@@ -126,7 +126,8 @@ test("browsers can run the service", async () => {
     const { output } = await bundle.generate({ format: "iife", name: "app" });
     await bundle.close();
 
-    // It only gets what the language itself has, and the one other thing that it uses.
-    const result: unknown = await runInNewContext(`${output[0].code}; app.result`, { URL });
+    // It only gets what the language itself has, and the two other things that it uses.
+    const context = { URL, TextDecoder };
+    const result: unknown = await runInNewContext(`${output[0].code}; app.result`, context);
     expect(result).toBe('{"port":"80","problems":["eval.undefined-variable"]}');
 });

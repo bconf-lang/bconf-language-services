@@ -345,6 +345,31 @@ describe("arguments of built-in directives", () => {
         );
     });
 
+    test.each(["", " { optional }"])(
+        "reports an import of a file that is not UTF-8, as bconfjs does%s",
+        async (options) => {
+            const source = `$x = @import "./x.bconf"${options}\na = $x.b`;
+            // It starts like UTF-16, and has a byte that is never in UTF-8.
+            const files = { "x.bconf": Uint8Array.of(0xff, 0xfe, 0x61, 0) };
+            const actual = await evaluate(source, files);
+            expect(actual).toMatchObject({ code: "syntax.unexpected", reason: "Invalid UTF-8" });
+            const { problems: found, imports } = await analyze(source, files);
+            expect(found.map(({ code, reason }) => [code, reason])).toEqual([
+                ["syntax.unexpected", "File `./x.bconf` is not valid UTF-8"],
+            ]);
+            expect(imports.map(({ status }) => status)).toEqual(["invalid"]);
+        },
+    );
+
+    test("decodes the bytes of an imported file", async () => {
+        const bytes = new TextEncoder().encode('\ufeff$v = "é😀"\n@export { $v }');
+        const { problems: found, root } = await analyze('$x = @import "./x.bconf"\na = $x.$v', {
+            "x.bconf": bytes,
+        });
+        expect(found).toEqual([]);
+        expect(root.get({ type: "key", name: "a" }).value).toMatchObject({ value: "é😀" });
+    });
+
     test("never reads the environment, whatever the name is", async () => {
         const source = 'a = env("__proto__")\nb = env("NOPE")\nc = lower(env("toString"))';
         expect(await problems(source)).toEqual([]);

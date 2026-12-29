@@ -31,7 +31,7 @@ const BUILTINS = Object.fromEntries(
 /** Evaluates a document with `bconfjs`, which returns its error if the document is not valid. */
 export async function evaluate(
     source: string,
-    files: Record<string, string>,
+    files: Record<string, string | Uint8Array>,
     { env = {}, modifiers, directives }: Options = {},
 ): Promise<Actual | BconfError> {
     let root = new BlockValue();
@@ -42,7 +42,7 @@ export async function evaluate(
         const evaluator = new Evaluator({
             env,
             filename: "/app.bconf",
-            loadFile: (specifier, from): { id: string; source: string } => {
+            loadFile: (specifier, from): { id: string; source: string | Uint8Array } => {
                 const url = new URL(specifier, `file://${from}`);
                 const text = files[url.pathname.slice(1)];
                 if (url.protocol !== "file:" || text === undefined) {

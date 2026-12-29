@@ -36,6 +36,6 @@ export const DISK: FileHost = {
         }
         return size > MAX_SIZE
             ? { status: "not-allowed" }
-            : { status: "loaded", source: Buffer.concat(chunks).toString("utf8") };
+            : { status: "loaded", source: Buffer.concat(chunks) };
     },
 };
