@@ -119,9 +119,12 @@ class Completer {
         if (previous === undefined || BEFORE_STATEMENT.has(previous.type)) {
             const keys = this.#listNewKeys(range);
             // Nearly anything can be a new key.
-            return word === ""
-                ? [...keys, ...this.#listVariables(range), ...this.#listDirectives(range)]
-                : keys;
+            const allowed = word === "" ? this.#findStatements() : "keys";
+            return [
+                ...keys,
+                ...(allowed === "keys" ? [] : this.#listVariables(range)),
+                ...(allowed === "all" ? this.#listDirectives(range) : []),
+            ];
         }
         return [];
     }
@@ -173,6 +176,22 @@ class Completer {
                 return hasMore ? this.#listValues(range) : [];
             }
         }
+    }
+
+    /** Finds out which statements make sense in the block, which can be an argument. */
+    #findStatements(): "keys" | "variables" | "all" {
+        const nodes = this.#analysis.nodesAt(this.#offset);
+        const call = nodes.findLast(({ type }) => type === "directive" || type === "modifier");
+        const block = nodes.findLast(({ type }) => type === "block");
+        if (call?.type === "directive" && call.name === "@export") {
+            // A value in it can be any block.
+            return call.args.some((arg) => arg === block) ? "variables" : "all";
+        }
+        const isOptions =
+            call?.type === "directive" && BUILTIN_DIRECTIVES.includes(call.name.slice(1));
+        const isDescribed =
+            call !== undefined && this.#analysis.blockTypesAt(this.#offset).length > 0;
+        return isOptions || isDescribed ? "keys" : "all";
     }
 
     /** Lists the keys that a schema or type describes and that the block does not have yet. */

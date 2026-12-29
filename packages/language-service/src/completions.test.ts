@@ -89,6 +89,51 @@ describe("completionsAt", () => {
     });
 });
 
+describe("statements in a block", () => {
+    const DECLARED = `$v = 1
+@declare modifier build : { params = [{ type = @type { fast = @type boolean } }] }
+@declare directive go : { params = [{ type = @type { fast = @type boolean; sub = {} } }] }
+`;
+
+    /** The names of what is offered, with one word for all of the directives. */
+    async function names(marked: string): Promise<string> {
+        const items = await complete(DECLARED + marked);
+        const found = items.map(({ kind, name }) => (kind === "directive" ? "@..." : name));
+        return [...new Set(found)].join(" ");
+    }
+
+    test.each([
+        ["@bconf { ‸ }", "version"],
+        ["@bconf {\n    ‸", "version"],
+        ['@bconf { version = "0.7"; ‸ }', ""],
+        ['@import "./a.bconf" { ‸ }', "optional"],
+        ["@declare modifier m : { params = [{ ‸ }] }", "name type optional"],
+        ["@go { ‸ }", "fast sub"],
+        ["x = build({ ‸ })", "fast"],
+        ["x = @type { ‸ }", ""],
+        ["@schema { a = { ‸ } }", ""],
+        ["@export { ‸ }", "$v"],
+    ])("are only the ones that it can have in %j", async (source, expected) => {
+        expect(await names(source)).toBe(expected);
+    });
+
+    test.each(["‸", "s = { ‸ }", "@nope { ‸ }", "x = nope({ ‸ })", "@export { $a = { ‸ } }"])(
+        "can be any in %j",
+        async (source) => {
+            expect(await names(source)).toBe("$v @...");
+        },
+    );
+
+    test("has the versions of bconf that are supported", async () => {
+        const versions = (await complete("@bconf { version = ‸ }")).filter(
+            ({ isExpected }) => isExpected,
+        );
+        expect(versions.map(({ insert }) => insert)).toEqual(['"0.7"', '"0.7.0"', '"0.7.1"']);
+        const quoted = await complete('@bconf { version = "0‸" }');
+        expect(quoted.map(({ insert }) => insert)).toEqual(["0.7", "0.7.0", "0.7.1"]);
+    });
+});
+
 describe("functions", () => {
     test.each([
         ["x = clamp(1, ‸)", "clamp", 1, 1],

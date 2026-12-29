@@ -12,6 +12,7 @@ import { describe, describeNode, wrongCount } from "./problems.ts";
 import type { Frame, ImportRecord } from "./state.ts";
 import { quote, rangeOf, shorten } from "./syntax.ts";
 import { hasOpenSelf, typeOfType } from "./type-data.ts";
+import { SUPPORTED_VERSIONS } from "./type-info.ts";
 import { readType } from "./type-reader.ts";
 import type { Existence, Kind, ProblemCode, Segment } from "./types.ts";
 import {
@@ -35,9 +36,6 @@ type DirectiveFn = (
     node: DirectiveNode,
     frame: Frame,
 ) => Result | undefined;
-
-/** Every way to write a version of bconf that `bconfjs` supports. */
-const SUPPORTED_VERSIONS = ["0.7", "0.7.0", "0.7.1"];
 
 const UNKNOWN_BLOCK = new Unknown(["block"]);
 

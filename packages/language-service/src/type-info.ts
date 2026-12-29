@@ -318,13 +318,19 @@ export const DECLARATION_DETAILS: Record<"modifier" | "directive", TypeInfo> = {
     ),
 };
 
+/** Every way to write a version of bconf that `bconfjs` supports. */
+export const SUPPORTED_VERSIONS: readonly string[] = ["0.7", "0.7.0", "0.7.1"];
+
 /** The types of the blocks that other built-in directives take, by name without the `@`. */
 export const DIRECTIVE_OPTIONS: ReadonlyMap<string, TypeInfo> = new Map([
     [
         "bconf",
         new TypeData(
             optionsType({
-                version: option({ kind: "string" }, "The version of bconf the file is written in."),
+                version: option(
+                    { kind: "string", values: SUPPORTED_VERSIONS },
+                    "The version of bconf the file is written in.",
+                ),
             }),
             true,
         ),
