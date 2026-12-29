@@ -28,6 +28,7 @@ import type {
 import {
     ANYTHING,
     Container,
+    Unknown,
     View,
     canBe,
     shouldBe,
@@ -238,6 +239,17 @@ export class State {
         status: Write["status"],
         frame: Frame,
     ): Container | undefined {
+        if (next.node.type === "badExpression" && segment.type !== "index") {
+            // Nobody can tell what it was meant to be, and it is already reported.
+            if (before.exists === "no") {
+                this.writeSlot(view.container, segment, frame.statement, {
+                    status,
+                    assigned: { value: new Unknown(["array", "block"]) },
+                    exists: "yes",
+                });
+            }
+            return undefined;
+        }
         const kind = next.segment?.type === "index" ? "array" : "block";
         const value = latest(view.container, segment, before);
         if (before.exists === "yes" && !shouldBe(value, [kind])) {

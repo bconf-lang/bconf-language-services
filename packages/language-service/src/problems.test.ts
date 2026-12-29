@@ -74,6 +74,19 @@ describe("undefined names", () => {
         const found = (await problems(source)).filter((p) => p.startsWith("error"));
         expect(found).toEqual(["error eval.undefined-variable $nope"]);
     });
+
+    test.each(["items[1.0]", "items[01]", "items[]", 'items["1"]', "items[$index]", "other[01]"])(
+        "reports the index in %s only once",
+        async (path) => {
+            const source = `items = ["a"]\n${path} = "c"\nx = ref("items[0]")\ny = ref("other[0]")`;
+            const found = await problems(`other = [1]\n${source}`);
+            expect(found.map((problem) => problem.split(" ")[1])).toEqual(["syntax.unexpected"]);
+            // Nobody can tell what it was meant to be.
+            const [first, ...rest] = await problems(`new${path.slice(5)} = 1\nx = ref("new[0]")`);
+            expect(first).toContain("syntax.unexpected");
+            expect(rest).toEqual([]);
+        },
+    );
 });
 
 describe("wrong types", () => {
