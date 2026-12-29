@@ -14,14 +14,18 @@ import {
     type Spot,
 } from "./locate.ts";
 import type { Module } from "./state.ts";
-import { quote } from "./syntax.ts";
+import { MAX_SUGGESTIONS, closest, isPlain, suggest } from "./suggest.ts";
+import { quote, rangeOf } from "./syntax.ts";
 import { DataReader } from "./type-data.ts";
 import { TypeData, alternatives, typesInside } from "./type-info.ts";
 import type { Kind, Problem, Range, TypeInfo } from "./types.ts";
 import {
     KIND_SAMPLES,
     View,
+    fits,
     isDeclared,
+    lookup,
+    namesIn,
     type Budget,
     type Container,
     type ReadValue,
@@ -190,13 +194,21 @@ export function checkSchemas(
             if (isMissing && mayExist(String(path.at(-1)))) {
                 continue;
             }
-            problems.push({
+            const problem: Problem = {
                 severity: isAssumed ? "warning" : "error",
                 code: "eval.schema-mismatch",
                 reason: describeMismatch(finding),
                 range: rangeOfSpot(module, spot, isAboutKey ? "key" : "value") ?? directive,
                 related: relatedTo(spot),
-            });
+            };
+            if (problems.length < MAX_SUGGESTIONS) {
+                if (isMissing) {
+                    suggestKey(problem, finding, module, view, type);
+                } else {
+                    suggestValue(problem, finding, module, type);
+                }
+            }
+            problems.push(problem);
         }
         problems.push(...findDeprecated(module, view, type, budget));
     }
@@ -208,6 +220,65 @@ export function checkSchemas(
         seen.add(key);
         return isNew;
     });
+}
+
+/** Adds the key that a missing one may be written as by mistake. */
+function suggestKey(
+    problem: Problem,
+    { path }: Finding,
+    module: Module,
+    view: View,
+    { data }: Type,
+): void {
+    const place = path.slice(0, -1);
+    const name = path.at(-1);
+    let block: ReadValue = view;
+    for (const part of place) {
+        const segment = toSegment(part);
+        if (!(block instanceof View) || !fits(segment, block)) {
+            return;
+        }
+        block = lookup(block, segment).value;
+    }
+    if (!(block instanceof View) || typeof name !== "string" || !isPlain(name)) {
+        return;
+    }
+    const types = typesAlong(data, place).flatMap(alternatives);
+    const known = new Set(types.flatMap(({ keys }) => keys.map((key) => key.name)));
+    const similar = closest(
+        name,
+        namesIn(block, "key").filter((other) => !known.has(other)),
+    );
+    if (similar === undefined) {
+        return;
+    }
+    const spot = locateValue(module, view, [...place, similar]);
+    const range = spot.elsewhere === undefined ? spot.key : undefined;
+    if (range !== undefined && module.syntax.source.slice(range.from, range.to) === similar) {
+        problem.reason += `. Is ${quote(similar)} a typing mistake?`;
+        problem.related.push({ reason: `${quote(similar)} is here`, range });
+        problem.fixes = [{ title: `Rename ${similar} to ${name}`, edits: [{ range, text: name }] }];
+    }
+}
+
+/** Adds the string that was probably meant, if only a few are allowed. */
+function suggestValue(
+    problem: Problem,
+    { path, spot: { expression, elsewhere } }: Finding,
+    { syntax: { source } }: Module,
+    { data }: Type,
+): void {
+    const [chunk, ...others] = expression?.type === "string" ? expression.chunks : [];
+    if (chunk?.type !== "textChunk" || others.length > 0 || elsewhere !== undefined) {
+        return;
+    }
+    const allowed = typesAlong(data, path)
+        .flatMap(({ values = [] }) => values)
+        .filter((value) => typeof value === "string");
+    const similar = closest(source.slice(chunk.start, chunk.end), allowed);
+    if (similar !== undefined && isPlain(similar)) {
+        suggest(problem, similar, rangeOf(chunk));
+    }
 }
 
 // --- Deprecated values

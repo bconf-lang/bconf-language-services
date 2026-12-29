@@ -7,6 +7,7 @@ import {
     type Token,
 } from "bconfjs/tooling";
 import { QUOTES } from "./brackets.ts";
+import { explainHabits } from "./habits.ts";
 import type { Problem, Range, Segment } from "./types.ts";
 
 /** A name of a key or variable, wherever it is. */
@@ -27,7 +28,7 @@ export class Syntax {
         this.source = source;
         this.tokens = tokens;
         this.document = document;
-        this.problems = problems;
+        this.problems = explainHabits(problems, tokens, source);
         for (const end of unclosed) {
             this.#interruptions.add(end);
         }
@@ -200,8 +201,12 @@ function withoutLineBreaks(parsed: Parsed, strings: readonly OpenString[]): Pars
 type Lexed = { tokens: readonly Token[]; diagnostics: readonly Diagnostic[] };
 
 /** Finds the strings that have a line break but only one quote on each side. */
-function findOpenStrings({ tokens }: Lexed, source: string): OpenString[] {
+function findOpenStrings({ tokens, diagnostics }: Lexed, source: string): OpenString[] {
     const strings: OpenString[] = [];
+    // The lexer reports each of the line breaks, and most documents have nothing to report.
+    if (diagnostics.length === 0) {
+        return strings;
+    }
     /** The brackets and quotes that are open. */
     const stack: Token[] = [];
     for (const token of tokens) {

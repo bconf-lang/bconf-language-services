@@ -62,6 +62,9 @@ expected.ts   which types there are for a position, for completion and hover
 references.ts finds every use of a name, in one file or in the whole project
 rename.ts     what to change for a new name, and whether that would change what a file means
 
+habits.ts     explains syntax errors that come from habits of other languages
+suggest.ts    what somebody may have meant with a name that does not exist
+
 completions.ts  what can be written at a position
 functions.ts    which function a position is at, and which argument it is in
 brackets.ts     which brackets and quotes are open or belong together, from the tokens
@@ -97,7 +100,8 @@ others while one of them is analyzed is only used for that one, so that the resu
 which file was opened first.
 
 Problems are only reported for parts that are certainly evaluated. An error leaves an unknown value
-behind, so that one mistake is one problem.
+behind, so that one mistake is one problem. For the same reason, `syntax.ts` parses a document with a
+missing quote again as if it were there, because everything after it would be inside out otherwise.
 
 ### Types
 
@@ -187,6 +191,9 @@ all assignments or blocks each time that somebody types, so look at what is chea
 - The details of the built-in types and of `@declare`, and the options of directives, are types
   themselves, in `type-info.ts`. Completion and hover read them like any other type.
 - A problem goes through `Reporter`, which knows whether the statement is evaluated at all.
+- A message starts with what `bconfjs` says. What was probably meant comes after that, and a fix for it is
+  in `fixes`, as text to change. Names are only compared for the document that somebody asks for, and not
+  for its imports. A test applies each kind of fix and checks that the document is valid.
 
 ## The server
 

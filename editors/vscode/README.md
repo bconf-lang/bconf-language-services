@@ -15,6 +15,8 @@ complex configurations. It supports version 0.7 of the spec.
     - modifiers and directives that are neither built in nor declared with `@declare`, and calls that do
       not fit the declaration
     - what is valid but probably a mistake, see [Lint rules](#lint-rules)
+- Quick fixes for typing mistakes in names, and for what is written differently in other languages, such
+  as `port: 80` or `# comment`.
 - Hovering over a key or variable shows its value or type, its description, and where it is set, also in
   imported files. If that is in several places, clicking on it shows all of them. Hovering over a built-in modifier or a declared function shows its
   signature.

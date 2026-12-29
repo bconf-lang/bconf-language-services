@@ -27,6 +27,7 @@ import { complete } from "./completion.ts";
 import { DISK, Folders, toFile } from "./files.ts";
 import { hover, type Load } from "./hover.ts";
 import { definition, documentLinks, highlights, toRange } from "./navigation.ts";
+import { fixActions, wantsFixes } from "./fixes.ts";
 import { prepareRename, toLocations, toWorkspaceEdit } from "./rename.ts";
 import { signatureHelp } from "./signature.ts";
 import { documentSymbols, foldingRanges } from "./structure.ts";
@@ -306,17 +307,16 @@ export function startServer(connection: Connection, { version }: { version: stri
     );
 
     connection.onCodeAction(({ textDocument, context }) =>
-        answer(textDocument.uri, (analysis, document) =>
-            canAllowImports
-                ? codeActions({
-                      analysis,
-                      document,
-                      diagnostics: context.diagnostics,
-                      remote,
-                      analyze,
-                  })
-                : [],
-        ),
+        answer(textDocument.uri, async (analysis, document) => {
+            if (!wantsFixes(context)) {
+                return [];
+            }
+            const { diagnostics } = context;
+            const allowed = canAllowImports
+                ? await codeActions({ analysis, document, diagnostics, remote, analyze })
+                : [];
+            return [...fixActions(analysis, document, context), ...allowed];
+        }),
     );
 
     documents.onDidChangeContent(({ document }) =>

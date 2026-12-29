@@ -425,7 +425,8 @@ export const LINT_RULES: Readonly<Record<LintCode, LintRule>> = {
         description:
             "A branch that is never used, because one before it has no condition, or has the same one.",
         check: (analysis) =>
-            analysis.resolvers.flatMap(({ node: { branches }, isReached }) => {
+            analysis.resolvers.flatMap(({ node: { branches, start }, isReached }) => {
+                const { documentProblems } = analysis;
                 const [first, second] = branches;
                 const last = branches.at(-1);
                 // Most have one condition and one other branch, where nothing can be wrong.
@@ -440,7 +441,14 @@ export const LINT_RULES: Readonly<Record<LintCode, LintRule>> = {
                 const fallback = branches.findIndex(({ condition }) => condition === undefined);
                 const findings: Finding[] = [];
                 const after = fallback === -1 ? undefined : branches[fallback + 1];
-                if (after !== undefined) {
+                // The rest of a condition can be missing, such as in `$a == 1 => 2`.
+                const isBroken = documentProblems.some(
+                    ({ code, range }) =>
+                        code === "syntax.unexpected" &&
+                        range.from >= start &&
+                        range.from <= (last.end ?? start),
+                );
+                if (after !== undefined && !isBroken) {
                     findings.push({
                         reason: "This is never used, because the branch before it has no condition",
                         range: { from: after.start, to: rangeOf(last).to },
@@ -600,7 +608,9 @@ function findUnused(analysis: Analysis): Variable[] {
     /** The ones that something wanted to use, where it could not. */
     const wanted = new Set(
         analysis.documentProblems.flatMap(({ code, related }) =>
-            code === "eval.undefined-variable" ? related.map(({ range }) => range.from) : [],
+            code === "eval.undefined-variable" || code === "syntax.unexpected"
+                ? related.map(({ range }) => range.from)
+                : [],
         ),
     );
     const found = variables.filter(

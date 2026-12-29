@@ -41,6 +41,15 @@ export type Problem = {
     /** Empty if there is no text to point at, such as at the end of the source. */
     range: Range;
     related: RelatedPlace[];
+    /** What could be written instead, with the most likely one first. */
+    fixes?: Fix[];
+};
+
+/** A change that would solve a problem. It is a guess, so a person has to choose it. */
+export type Fix = {
+    /** Plain text in one line. */
+    title: string;
+    edits: TextEdit[];
 };
 
 /** Another place that helps to understand a problem, such as the bracket that is never closed. */

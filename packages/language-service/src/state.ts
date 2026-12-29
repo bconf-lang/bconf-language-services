@@ -87,7 +87,13 @@ export type VariableRecord = Variable & {
 export type BlockRecord = Omit<Block, "value"> & { container: Container };
 
 /** A problem about names that do not exist, which text that is not valid could explain. */
-export type UndefinedName = { problem: Problem; names: string[]; scope: Scope };
+export type UndefinedName = {
+    problem: Problem;
+    names: string[];
+    scope: Scope;
+    /** The part of the path that does not exist, and what does not have it. */
+    missing: { view: View; segment: Segment | undefined } | undefined;
+};
 
 /** An import, and the file if the status is `loaded`. */
 export type ImportRecord = Omit<Import, "status"> & {

@@ -79,7 +79,7 @@ test("the bundled server reports problems, also about imported files", async () 
     });
     expect((await published).params).toMatchObject({
         diagnostics: [
-            { source: "bconf", message: "Undefined key `https`" },
+            { source: "bconf", message: "Undefined key `https`. Did you mean `http`?" },
             { source: "bconf", code: "syntax.unexpected" },
         ],
     });

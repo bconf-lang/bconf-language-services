@@ -45,6 +45,7 @@ import {
     namesIn,
     placeIn,
     type PathPart,
+    type ReadValue,
     type Result,
     type StoredValue,
     type Write,
@@ -633,7 +634,20 @@ export class Evaluation {
                 (_, index) => this.state.exists(root, parts, segments.slice(0, index + 1)) === "no",
             );
             const place = (hasPlace ? nodes[missing] : arg) ?? node;
-            this.reporter.undefinedName(frame, "eval.undefined-key", text, place, segments);
+            let inside: ReadValue = this.state.view(root);
+            for (const segment of segments.slice(0, missing)) {
+                inside = inside instanceof View ? lookup(inside, segment).value : ANYTHING;
+            }
+            this.reporter.undefinedName(
+                frame,
+                "eval.undefined-key",
+                text,
+                place,
+                segments,
+                hasPlace && inside instanceof View
+                    ? { view: inside, segment: segments[missing] }
+                    : undefined,
+            );
             return { value: ANYTHING };
         }
         return result;
@@ -659,7 +673,14 @@ export class Evaluation {
         if (isStatement && result !== undefined) {
             const produced = describe(result.value);
             const reason = `Directive ${quote(node.name)} must produce no result as a statement but produced ${produced}`;
-            this.reporter.report(frame, "eval.function-failed", reason, node);
+            const problem = this.reporter.report(frame, "eval.function-failed", reason, node);
+            if (problem !== undefined && node.name === "@import") {
+                problem.reason += ". `...@import` adds the keys of the file to this block";
+                const range = { from: node.start, to: node.start };
+                problem.fixes = [
+                    { title: "Change to ...@import", edits: [{ range, text: "..." }] },
+                ];
+            }
         }
         return result ?? { value: null };
     }

@@ -13,6 +13,9 @@ It reports problems while you write:
   fit the declaration
 - what is valid but probably a mistake, see [Lint rules](#lint-rules)
 
+If it can tell what you meant, such as `$port` instead of `$prot` or `port = 80` instead of `port: 80`, the
+problem says so and has a quick fix.
+
 It also has:
 
 - hover, with the value of a key or variable, where it comes from, its type and the `desc` of that, and

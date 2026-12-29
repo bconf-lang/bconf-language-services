@@ -185,7 +185,9 @@ describe("the server", () => {
         const ports = "file:///ports.bconf";
         await open("@export { $http = 80 }", ports);
         const source = '$ports = @import "ports.bconf"\nport = $ports.$https';
-        expect(reasons(await open(source))).toEqual(["Undefined variable `$https`"]);
+        expect(reasons(await open(source))).toEqual([
+            "Undefined variable `$https`. Did you mean `$http`?",
+        ]);
 
         const checked = nextDiagnostics();
         await connection.sendNotification(DidChangeTextDocumentNotification.type, {
@@ -222,7 +224,9 @@ describe("the server", () => {
         test("reads what a document imports", async () => {
             await writeFile(join(folder, "ports.bconf"), "http = 80");
             const source = '$ports = @import "ports.bconf"\na = $ports.http\nb = $ports.https';
-            expect(reasons(await open(source, main))).toEqual(["Undefined key `https`"]);
+            expect(reasons(await open(source, main))).toEqual([
+                "Undefined key `https`. Did you mean `http`?",
+            ]);
         });
 
         test("prefers the text of an open document, until it is closed", async () => {
@@ -230,7 +234,9 @@ describe("the server", () => {
             await writeFile(join(folder, "ports.bconf"), "http = 80");
             await open("https = 443", ports);
             const source = '$ports = @import "ports.bconf"\na = $ports.http';
-            expect(reasons(await open(source, main))).toEqual(["Undefined key `http`"]);
+            expect(reasons(await open(source, main))).toEqual([
+                "Undefined key `http`. Did you mean `https`?",
+            ]);
 
             const checked = nextDiagnostics(main);
             await connection.sendNotification(DidCloseTextDocumentNotification.type, {

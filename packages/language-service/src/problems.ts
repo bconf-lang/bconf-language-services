@@ -5,7 +5,7 @@ import { FloatValue } from "bconfjs";
 import type { Expression, KeyComponent, Severity, WordNode } from "bconfjs/tooling";
 import { checkCalls, declarationKey } from "./declarations.ts";
 import { checkSchemas } from "./schema.ts";
-import type { Frame, ImportRecord, Module, Scope, UndefinedName } from "./state.ts";
+import type { Frame, ImportRecord, Module, UndefinedName } from "./state.ts";
 import { quote, rangeOf, shorten } from "./syntax.ts";
 import type { Existence, Kind, Occurrence, Problem, ProblemCode, Range, Segment } from "./types.ts";
 import { KINDS } from "./type-info.ts";
@@ -68,6 +68,7 @@ export class Reporter {
      * Reports a name that does not exist, unless a later check finds that it can.
      *
      * @param path What it is in, or only the name itself
+     * @param missing The part of the path that does not exist, and what does not have it
      */
     undefinedName(
         frame: Frame,
@@ -75,12 +76,13 @@ export class Reporter {
         name: string,
         node: { start: number },
         path: readonly Segment[],
+        missing: UndefinedName["missing"],
     ): void {
         const kind = code === "eval.undefined-variable" ? "variable" : "key";
         const problem = this.report(frame, code, `Undefined ${kind} ${quote(name)}`, node);
         if (problem !== undefined) {
             const names = path.flatMap((segment) => (segment.type === "index" ? [] : segment.name));
-            this.#module.undefinedNames.push({ problem, names, scope: frame.scope });
+            this.#module.undefinedNames.push({ problem, names, scope: frame.scope, missing });
         }
     }
 
@@ -92,7 +94,7 @@ export class Reporter {
             return;
         }
         const code = segment.type === "variable" ? "eval.undefined-variable" : "eval.undefined-key";
-        this.undefinedName(frame, code, segment.name, node, [segment]);
+        this.undefinedName(frame, code, segment.name, node, [segment], { view, segment });
     }
 
     /** Reports that something cannot be read from a value. */
@@ -259,13 +261,10 @@ function checkNames(module: Module, imported: ReadonlySet<Module>): readonly Pro
         broken.some((other) => other.syntax.countMentions(name) > 0) || hasOtherReads(name);
 
     const uncertain = new Set<Problem>();
-    for (const undefinedName of undefinedNames) {
-        const { names, problem } = undefinedName;
+    for (const { names, problem } of undefinedNames) {
         // Only a part of the name could be there, such as in `$ho+st`.
         if (syntax.isInterrupted({ end: problem.range.to }) || names.some(mayExist)) {
             uncertain.add(problem);
-        } else {
-            explain(undefinedName);
         }
     }
     return problems.filter((problem) => !uncertain.has(problem));
@@ -291,23 +290,6 @@ export function findHidden(
         }
     }
     return (name) => syntax.countMentions(name) > (counts.get(name) ?? 0);
-}
-
-/** Adds where a variable is declared, if it is only too late. */
-function explain({ problem, names: [name = ""], scope }: UndefinedName): void {
-    if (problem.code !== "eval.undefined-variable") {
-        return;
-    }
-    let current: Scope | undefined = scope;
-    while (current !== undefined) {
-        const variable = current.container.variables.get(name)?.variable;
-        if (variable !== undefined && variable.range.from >= problem.range.from) {
-            const reason = `${quote(name)} is only declared here`;
-            problem.related.push({ reason, range: variable.range });
-            return;
-        }
-        current = current.parent;
-    }
 }
 
 function checkCircular(

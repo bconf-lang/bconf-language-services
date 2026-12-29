@@ -8,6 +8,7 @@ import { findBlockTypes, findDirective, findTypes, typesOfArgument } from "./exp
 import { findCall, findFunction } from "./functions.ts";
 import { findIgnoreComments, lint } from "./lint.ts";
 import { collectImports, findHidden } from "./problems.ts";
+import { explainNames } from "./suggest.ts";
 import { OccurrenceRecord, ViewInfo, find, present } from "./present.ts";
 import { findOccurrences } from "./references.ts";
 import type { Module, Scope } from "./state.ts";
@@ -53,6 +54,7 @@ export class FileAnalysis implements Analysis {
     #occurrences: readonly OccurrenceRecord[] | undefined;
     #blocks: readonly Block[] | undefined;
     #problems: readonly Problem[] | undefined;
+    #documentProblems: readonly Problem[] | undefined;
     #isHidden: ((name: string) => boolean) | undefined;
     #lintOptions: LintOptions;
     #tracer = new Tracer();
@@ -121,10 +123,13 @@ export class FileAnalysis implements Analysis {
     }
 
     get documentProblems(): readonly Problem[] {
-        const { problems } = this.module;
-        return problems.some(isDeprecation)
-            ? problems.filter((problem) => !isDeprecation(problem))
-            : problems;
+        if (this.#documentProblems === undefined) {
+            const problems = explainNames(this.module);
+            this.#documentProblems = problems.some(isDeprecation)
+                ? problems.filter((problem) => !isDeprecation(problem))
+                : problems;
+        }
+        return this.#documentProblems;
     }
 
     get ignoreComments(): readonly IgnoreComment[] {
