@@ -209,7 +209,12 @@ export type Parameter = {
     isVariadic?: boolean;
 };
 
-export type Signature = { parameters: readonly Parameter[]; returns: readonly Kind[] };
+export type Signature = {
+    parameters: readonly Parameter[];
+    returns: readonly Kind[];
+    /** What it does, in a sentence or two of Markdown. */
+    description: string;
+};
 
 // --- Tracing
 

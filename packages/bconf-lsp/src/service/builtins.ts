@@ -40,68 +40,153 @@ function parameter(
     return { name, kinds, ...opts };
 }
 
-/** The parameters and results of the built-in modifiers, by name. */
+/** The parameters, results and descriptions of the built-in modifiers, by name. */
 export const BUILTIN_MODIFIERS: ReadonlyMap<string, Signature> = new Map(
     Object.entries({
-        ref: { parameters: [parameter("key", ["string"])], returns: KINDS },
-        defined: { parameters: [parameter("key", ["string"])], returns: ["boolean"] },
+        ref: {
+            description:
+                "A copy of the value at a key path, which starts at the root of the document. Fails if there is none.",
+            parameters: [parameter("key", ["string"])],
+            returns: KINDS,
+        },
+        defined: {
+            description: "Whether there is a value at a key path. `null` counts as one.",
+            parameters: [parameter("key", ["string"])],
+            returns: ["boolean"],
+        },
         env: {
+            description:
+                "An environment variable, or `fallback` if it is not set. Fails if it is not set and there is no fallback.",
             parameters: [
                 parameter("name", ["string"]),
                 parameter("fallback", ["string"], { isOptional: true }),
             ],
             returns: ["string"],
         },
-        string: { parameters: [parameter("arg", PRIMITIVES)], returns: ["string"] },
+        string: {
+            description: "The argument as a string.",
+            parameters: [parameter("arg", PRIMITIVES)],
+            returns: ["string"],
+        },
         number: {
+            description:
+                "The argument as a number. A string has to be written like a number in bconf, which decides the type. `true` is `1` and `false` is `0`.",
             parameters: [parameter("arg", ["string", "int", "float", "boolean"])],
             returns: NUMBER,
         },
         int: {
+            description:
+                "The argument as an integer. A float is truncated toward zero, and a string has to be written like an integer.",
             parameters: [parameter("arg", ["string", "int", "float", "boolean"])],
             returns: ["int"],
         },
         float: {
+            description:
+                "The argument as a float. A string has to be written like a number in bconf.",
             parameters: [parameter("arg", ["string", "int", "float", "boolean"])],
             returns: ["float"],
         },
-        bool: { parameters: [parameter("arg", PRIMITIVES)], returns: ["boolean"] },
-        eq: { parameters: [parameter("a", KINDS), parameter("b", KINDS)], returns: ["boolean"] },
-        lt: { parameters: [parameter("a", NUMBER), parameter("b", NUMBER)], returns: ["boolean"] },
-        gt: { parameters: [parameter("a", NUMBER), parameter("b", NUMBER)], returns: ["boolean"] },
-        not: { parameters: [parameter("arg", ["boolean"])], returns: ["boolean"] },
+        bool: {
+            description:
+                'The argument as a boolean. A string has to be `"true"` or `"false"`, `0` and `null` are `false`, and other numbers are `true`.',
+            parameters: [parameter("arg", PRIMITIVES)],
+            returns: ["boolean"],
+        },
+        eq: {
+            description:
+                "Whether the two are equal. An int and a float are compared by value, and blocks and arrays are never equal.",
+            parameters: [parameter("a", KINDS), parameter("b", KINDS)],
+            returns: ["boolean"],
+        },
+        lt: {
+            description: "Whether `a` is less than `b`.",
+            parameters: [parameter("a", NUMBER), parameter("b", NUMBER)],
+            returns: ["boolean"],
+        },
+        gt: {
+            description: "Whether `a` is greater than `b`.",
+            parameters: [parameter("a", NUMBER), parameter("b", NUMBER)],
+            returns: ["boolean"],
+        },
+        not: {
+            description: "`true` if the argument is `false`, and the other way around.",
+            parameters: [parameter("arg", ["boolean"])],
+            returns: ["boolean"],
+        },
         all: {
+            description: "Whether every argument is `true`.",
             parameters: [parameter("args", ["boolean"], { isVariadic: true })],
             returns: ["boolean"],
         },
         some: {
+            description: "Whether at least one argument is `true`.",
             parameters: [parameter("args", ["boolean"], { isVariadic: true })],
             returns: ["boolean"],
         },
         coalesce: {
+            description: "The first argument that is not `null`. Fails if all of them are.",
             parameters: [parameter("args", KINDS, { isVariadic: true })],
             returns: KINDS.filter((kind) => kind !== "null"),
         },
         contains: {
+            description:
+                "Whether a string contains another one, or an array has an item that is equal to `value`.",
             parameters: [parameter("source", ["string", "array"]), parameter("value", KINDS)],
             returns: ["boolean"],
         },
-        len: { parameters: [parameter("source", ["string", "array"])], returns: ["int"] },
-        keys: { parameters: [parameter("arg", ["block"])], returns: ["array"] },
-        values: { parameters: [parameter("arg", ["block"])], returns: ["array"] },
-        entries: { parameters: [parameter("arg", ["block"])], returns: ["array"] },
+        len: {
+            description:
+                "The number of code points in a string, or the number of items in an array.",
+            parameters: [parameter("source", ["string", "array"])],
+            returns: ["int"],
+        },
+        keys: {
+            description: "The keys of a block, sorted. It has no variables.",
+            parameters: [parameter("arg", ["block"])],
+            returns: ["array"],
+        },
+        values: {
+            description: "The values of a block, in the order of `keys()`.",
+            parameters: [parameter("arg", ["block"])],
+            returns: ["array"],
+        },
+        entries: {
+            description:
+                "A `[key, value]` array for each key of a block, in the order of `keys()`.",
+            parameters: [parameter("arg", ["block"])],
+            returns: ["array"],
+        },
         trim: {
+            description:
+                'The string without whitespace at its ends. `side` is `"start"`, `"end"` or `"both"`, which is the default.',
             parameters: [
                 parameter("arg", ["string"]),
                 parameter("side", ["string"], { isOptional: true }),
             ],
             returns: ["string"],
         },
-        lower: { parameters: [parameter("arg", ["string"])], returns: ["string"] },
-        upper: { parameters: [parameter("arg", ["string"])], returns: ["string"] },
-        min: { parameters: [parameter("args", NUMBER, { isVariadic: true })], returns: NUMBER },
-        max: { parameters: [parameter("args", NUMBER, { isVariadic: true })], returns: NUMBER },
+        lower: {
+            description: "The string in lowercase.",
+            parameters: [parameter("arg", ["string"])],
+            returns: ["string"],
+        },
+        upper: {
+            description: "The string in uppercase.",
+            parameters: [parameter("arg", ["string"])],
+            returns: ["string"],
+        },
+        min: {
+            description: "The lowest argument, which keeps its type.",
+            parameters: [parameter("args", NUMBER, { isVariadic: true })],
+            returns: NUMBER,
+        },
+        max: {
+            description: "The highest argument, which keeps its type.",
+            parameters: [parameter("args", NUMBER, { isVariadic: true })],
+            returns: NUMBER,
+        },
         clamp: {
+            description: "`value`, but not below `min` and not above `max`.",
             parameters: [
                 parameter("value", NUMBER),
                 parameter("min", NUMBER),
