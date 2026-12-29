@@ -276,6 +276,20 @@ describe("arguments of built-in directives", () => {
         expect(found[0]).toMatch(new RegExp(`^error (${code}) `));
     });
 
+    test.each([
+        ['$o = { optional = true }\n...@import "./nope.bconf" $o', []],
+        ['$o = { optional = false }\n...@import "./nope.bconf" $o', ["eval.file-load-failed"]],
+        ['$o = { bad = true }\n...@import "./x.bconf" $o', ["eval.invalid-argument"]],
+        ['...@import "./nope.bconf" x()', []],
+        ['...@import "./nope.bconf" { optional = x() }', []],
+        ['$o = { version = "99.0" }\n@bconf { ...$o }', ["eval.unsupported-version"]],
+        ["@bconf x()", []],
+    ])("reads the options in %j", async (source, codes) => {
+        const { problems: found } = await analyze(source, { "x.bconf": "" });
+        const errors = found.filter(({ severity }) => severity === "error");
+        expect(errors.map(({ code }) => code)).toEqual(codes);
+    });
+
     // The argument of @export has to be a literal block.
     test("reports @export with a variable", async () => {
         const found = await problems("$a = {}\n@export $a");
