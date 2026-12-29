@@ -37,6 +37,13 @@ export function lint(analysis: Analysis, options: LintOptions = {}): Problem[] {
 }
 
 export const LINT_RULES: Readonly<Record<LintCode, LintRule>> = {
+    "lint.deprecated": {
+        severity: "hint",
+        description:
+            "A key, value or function that its type or declaration says should no longer be used.",
+        check: (analysis) => analysis.deprecations,
+    },
+
     "lint.unused-variable": {
         severity: "hint",
         description: "A variable that is never read or exported.",

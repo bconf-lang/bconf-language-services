@@ -11,19 +11,24 @@ complex configurations. It supports version 0.7 of the spec.
     - variables and keys that do not exist
     - values of the wrong type, and wrong arguments of the built-in modifiers and directives
     - imports of files that do not exist, or that import each other
-    - modifiers and directives that are neither built in nor declared with `@declare`
+    - values that do not match a `@schema`, also from imported files, and mistakes in types
+    - modifiers and directives that are neither built in nor declared with `@declare`, and calls that do
+      not fit the declaration
     - what is valid but probably a mistake, see [Lint rules](#lint-rules)
-- Hovering over a key or variable shows its value and where that comes from, also from imported files.
-  Hovering over a built-in modifier shows its signature.
+- Hovering over a key or variable shows its value, its type and description, and where the value comes
+  from, also from imported files. Hovering over a built-in modifier or a declared function shows its
+  signature.
 - Go to definition, also in imported files, and links on the paths of imports.
-- Completion of variables, of keys after a dot and in `ref()`, and of the built-in modifiers and
-  directives, with help for the arguments of a modifier.
+- Completion of variables, of keys after a dot and in `ref()`, of the keys and values that a schema
+  allows, of types and their details, and of built-in and declared functions, with help for their
+  arguments.
 - Highlighting every use of a variable or key, an outline, and folding.
 - Toggling comments, matching and closing brackets and quotes, and indentation.
 
-Documents are not checked against `@type` and `@schema` yet. Environment variables are never read, and
-custom modifiers and directives are never run. What depends on them is not known, and is never reported
-as a problem. To check imports, the files that a document imports are read from your disk.
+Environment variables are never read, and custom modifiers and directives are never run. What depends on
+them is not known, and is never an error. If an `@declare` says what a function returns, it is a warning
+to use the result as something else. To check imports, the files that a document imports are read from
+your disk.
 
 ## Lint rules
 

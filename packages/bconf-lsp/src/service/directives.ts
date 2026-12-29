@@ -4,12 +4,15 @@
 // The ones in `bconfjs` need values that are completely known, and wait for each of them. These check
 // their arguments in the same way, as far as they are known.
 
-import type { DirectiveNode, Expression, Statement, WordNode } from "bconfjs/tooling";
+import type { DirectiveNode, Statement } from "bconfjs/tooling";
+import { addDeclarations, readDeclaration } from "./declarations.ts";
 import type { Evaluation } from "./evaluate.ts";
 import { checkImport, isRemote, resolveImport } from "./imports.ts";
-import { describe, wrongCount } from "./problems.ts";
+import { describe, describeNode, wrongCount } from "./problems.ts";
 import type { Frame, ImportRecord } from "./state.ts";
-import { quote, rangeOf } from "./syntax.ts";
+import { quote, rangeOf, shorten } from "./syntax.ts";
+import { hasOpenSelf, typeOfType } from "./type-data.ts";
+import { readType } from "./type-reader.ts";
 import type { Existence, Kind, ProblemCode, Segment } from "./types.ts";
 import {
     ANYTHING,
@@ -54,30 +57,34 @@ const checkOptions: DirectiveFn = (evaluation, node, frame) => {
     return undefined;
 };
 
-const createType: DirectiveFn = (evaluation, node, frame) => {
-    evaluation.evaluateAll(node.args, { ...frame, isType: true });
-    return { value: UNKNOWN_BLOCK };
-};
+const createType: DirectiveFn = (evaluation, node, frame) =>
+    readType(evaluation, node.args, node, { ...frame, isType: true });
 
 const checkSchema: DirectiveFn = (evaluation, node, frame) => {
-    evaluation.evaluateAll(node.args, { ...frame, isType: true });
+    const { module, reporter } = evaluation;
+    const type = typeOfType(
+        readType(evaluation, node.args, node, { ...frame, isType: true }).value,
+    );
+    if (hasOpenSelf(type.data)) {
+        const reason = "Expected `self` inside a block type but found it outside one";
+        reporter.report(frame, "eval.invalid-type", reason, node.args[0] ?? node);
+        return undefined;
+    }
+    if (frame.isDeclaration) {
+        return undefined;
+    }
+    // Blocks are checked as they are at the end of the file.
+    module.schemas.push({
+        container: frame.scope.container,
+        type,
+        range: shorten(node, module.syntax.source),
+        isReached: frame.isReached === "yes",
+    });
     return undefined;
 };
 
 const declareFunction: DirectiveFn = (evaluation, node, frame) => {
-    const { module } = evaluation;
-    const [kind, name] = node.args;
-    if (
-        frame.isReached !== "no" &&
-        kind?.type === "word" &&
-        (kind.text === "modifier" || kind.text === "directive") &&
-        name?.type === "word"
-    ) {
-        module.declarations.push({ type: kind.text, name: name.text, file: module.file, node });
-    }
-    // It is for tools, so nothing in it can make the document invalid.
-    const isReached = both(frame.isReached, "maybe");
-    evaluation.evaluateAll(node.args, { ...frame, isType: true, isReached });
+    readDeclaration(evaluation, node, frame);
     return undefined;
 };
 
@@ -184,6 +191,9 @@ const importFile: DirectiveFn = (evaluation, node, frame) => {
         isOptional,
         isReached: frame.isReached,
     } satisfies ImportRecord);
+    if (loaded?.module !== undefined) {
+        addDeclarations(module, loaded.module, frame.isReached);
+    }
 
     if (status === "not-found" && isOptional === "no") {
         const reason = `File ${quote(specifier)} was not found`;
@@ -338,27 +348,6 @@ function wrongArgument(
     found: string,
 ): string {
     return `${name} argument ${index + 1} must be ${expected} but found ${found}`;
-}
-
-/** Describes an argument by how it is written. */
-function describeNode(node: Expression | WordNode | undefined): string {
-    if (node === undefined) {
-        return "nothing";
-    }
-    switch (node.type) {
-        case "null":
-            return "null";
-        case "word":
-            return `word ${quote(node.text)}`;
-        case "array":
-            return "an array";
-        case "int":
-        case "float":
-        case "boolean":
-            return `${node.type} (${String(node.value)})`;
-        default:
-            return `a ${node.type}`;
-    }
 }
 
 /** By name, without the `@`. */

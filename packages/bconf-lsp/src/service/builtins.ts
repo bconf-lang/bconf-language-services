@@ -7,15 +7,17 @@ import type { ModifierNode } from "bconfjs/tooling";
 import type { Evaluation } from "./evaluate.ts";
 import { describe, describeKinds, wrongCount } from "./problems.ts";
 import type { Frame } from "./state.ts";
+import { KINDS } from "./type-info.ts";
 import type { Kind, Parameter, Signature } from "./types.ts";
 import {
     ANYTHING,
     Container,
-    KINDS,
     PRIMITIVES,
     Unknown,
     View,
     canBe,
+    isDeclared,
+    shouldBe,
     createArray,
     isComplete,
     isPrimitive,
@@ -263,7 +265,10 @@ export function callModifier(
 
     try {
         if (!isKnown) {
-            checkArguments(name, signature, values, args.isComplete, ctx);
+            const warn = (reason: string): void => {
+                reporter.report(frame, "eval.type-mismatch", reason, node, "warning");
+            };
+            checkArguments(name, signature, values, args.isComplete, ctx, warn);
         }
         if (args.isComplete) {
             const { statement } = frame;
@@ -311,6 +316,7 @@ function run(name: string, values: readonly StoredValue[], ctx: Context): Primit
  * Checks arguments that are not all known, in the same way as `bconfjs`.
  *
  * @param hasAll Whether there are no other arguments
+ * @param warn Called with what is only wrong if a declaration is right
  */
 function checkArguments(
     name: string,
@@ -318,6 +324,7 @@ function checkArguments(
     values: readonly StoredValue[],
     hasAll: boolean,
     ctx: Context,
+    warn: (reason: string) => void,
 ): void {
     const min = parameters.filter(({ isOptional = false }) => !isOptional).length;
     const max = parameters.at(-1)?.isVariadic ? Infinity : parameters.length;
@@ -328,11 +335,13 @@ function checkArguments(
     }
     for (const [index, value] of values.entries()) {
         const { kinds } = (parameters[index] ?? parameters.at(-1)) as Parameter;
-        if (!canBe(value, kinds)) {
-            ctx.fail(
-                `${name}() argument ${index + 1} must be ${describeKinds(kinds)} but found ${describe(value)}`,
-                { code: "eval.type-mismatch" },
-            );
+        if (!shouldBe(value, kinds)) {
+            const reason = `${name}() argument ${index + 1} must be ${describeKinds(kinds)} but found ${describe(value)}`;
+            if (isDeclared(value)) {
+                warn(reason);
+            } else {
+                ctx.fail(reason, { code: "eval.type-mismatch" });
+            }
         }
     }
 }
@@ -431,7 +440,9 @@ function coalesce(args: readonly Result[]): Result | undefined {
         const { value } = arg;
         if (canBe(value, returns)) {
             const kinds =
-                value instanceof Unknown && value.kinds.filter((k) => returns.includes(k));
+                value instanceof Unknown &&
+                !isDeclared(value) &&
+                value.kinds.filter((k) => returns.includes(k));
             candidates.push(kinds ? { ...arg, value: new Unknown(kinds) } : arg);
         }
         if (!canBe(value, ["null"])) {
@@ -461,7 +472,7 @@ function contains(array: View, item: StoredValue): boolean | Unknown {
 }
 
 /** @returns The names in the order that `keys()` has, which is not the one that JavaScript has */
-function sortNames(names: readonly string[]): string[] {
+export function sortNames(names: readonly string[]): string[] {
     const block = new BlockValue(names.map((name) => [name, null]));
     return core.keys([block], NO_CONTEXT) as string[];
 }

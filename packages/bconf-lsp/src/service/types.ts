@@ -1,4 +1,4 @@
-import type { FloatValue } from "bconfjs";
+import type { BlockValue, FloatValue, Value as BconfValue } from "bconfjs";
 import type {
     BlockLiteralNode,
     DirectiveNode,
@@ -41,11 +41,18 @@ export type Problem = {
 };
 
 /** Another place that helps to understand a problem, such as the bracket that is never closed. */
-export type RelatedPlace = { reason: string; range: Range };
+export type RelatedPlace = {
+    reason: string;
+    range: Range;
+    /** Only if it is in another file. */
+    file?: string;
+};
 
 // --- Lint rules
 
 export type LintCode =
+    /** A key, value or function that its type or declaration says should no longer be used. */
+    | "lint.deprecated"
     | "lint.unused-variable"
     | "lint.type-change"
     | "lint.variables-only"
@@ -54,12 +61,15 @@ export type LintCode =
 /** What the problems of a rule are reported as, for each rule that should not have its default. */
 export type LintOptions = Partial<Record<LintCode, Severity | "off">>;
 
+/** What a rule reports, without what the options decide. */
+export type Finding = Pick<Problem, "reason" | "range" | "related">;
+
 export type LintRule = {
     /** What its problems are reported as by default. */
     severity: Severity;
     /** What it reports, in a sentence or two of Markdown. */
     description: string;
-    check(analysis: Analysis): Omit<Problem, "severity" | "code">[];
+    check(analysis: Analysis): readonly Finding[];
 };
 
 // --- Files
@@ -110,6 +120,8 @@ export type UnknownValue = {
     kind: "unknown";
     /** What it can be. Has every kind if nothing is known about it. */
     kinds: readonly Kind[];
+    /** The types that it matches, if a declaration has them. */
+    types: readonly TypeInfo[];
 };
 
 /** Parts of it are only read when they are asked for, because values can be very large. */
@@ -117,6 +129,8 @@ export interface BlockInfo {
     readonly kind: "block";
     /** Whether it has no other keys than these. */
     readonly isComplete: boolean;
+    /** What it describes, if it is a type that `@type` made. */
+    readonly type: TypeInfo | undefined;
     /** In the order in which they were added. */
     keys(): string[];
     /** The variables that are declared in it. A copy of a block does not have them. */
@@ -134,6 +148,67 @@ export interface ArrayInfo {
 }
 
 export type Entry = { exists: Existence; value: Value };
+
+// --- Types
+
+export type TypeKind =
+    | "any"
+    | "string"
+    | "number"
+    | "int"
+    | "float"
+    | "boolean"
+    | "array"
+    | "block"
+    | "literal"
+    | "union"
+    | "type"
+    | "self"
+    | "word"
+    | "void";
+
+/** What is known about a type, such as the result of `@type`. */
+export interface TypeInfo {
+    readonly kind: TypeKind;
+    /**
+     * The type as plain data, which `findMismatches` from `bconfjs/tooling` can check values with.
+     * What is not known is left out, so that it matches at least everything that the type does.
+     */
+    readonly data: BlockValue;
+    /** Whether everything about the type is known. */
+    readonly isComplete: boolean;
+    /** The kinds of the values that can match it. */
+    readonly kinds: readonly Kind[];
+    /** Its `desc`. */
+    readonly description: string | undefined;
+    readonly isDeprecated: boolean;
+    /** What the application uses if there is no value. */
+    readonly default: BconfValue | undefined;
+    /** The only primitives that match, or `undefined` if there is no list of them. */
+    readonly values: readonly Exclude<BconfValue, BlockValue | BconfValue[]>[] | undefined;
+    /** The types of a union, and nothing for the others. */
+    readonly branches: readonly TypeInfo[];
+    /** The keys that a block type lists by name. */
+    readonly keys: readonly TypeKey[];
+    /** The types that the value of a key has to match, which are none if it is not described. */
+    typesOf(key: string): readonly TypeInfo[];
+    /** The type of an item, or `undefined` if there cannot be one or it is not an array type. */
+    itemType(index: number): TypeInfo | undefined;
+    /** Writes it like the arguments of `@type`, without what is only for people. */
+    toString(): string;
+}
+
+export type TypeKey = { name: string; isOptional: boolean; type: TypeInfo };
+
+/** A type that can be written by its name. */
+export type BuiltinType = {
+    /** What it matches, in a sentence or two of Markdown. */
+    description: string;
+    /** A type for its details. */
+    details: TypeInfo;
+    /** Whether it can have contents, as in `array :: string`. */
+    hasContents: boolean;
+};
 
 // --- Names
 
@@ -253,6 +328,21 @@ export interface Call {
     readonly name: string | undefined;
 }
 
+/** A directive whose arguments are being written. */
+export type OpenDirective = {
+    /** With its `@`. */
+    name: string;
+    /** The offset of the name. */
+    start: number;
+    /** The arguments before the position, as they are written. */
+    args: readonly string[];
+    /**
+     * What the next argument of `@type`, `@schema` or `@declare` is for. The `kind` and the `name`
+     * are the ones of a declaration.
+     */
+    role: "kind" | "name" | "type" | "details" | "separator" | undefined;
+};
+
 /** An `@declare` in the document or in a file it imports. */
 export type FunctionDeclaration = {
     type: "modifier" | "directive";
@@ -260,12 +350,20 @@ export type FunctionDeclaration = {
     name: string;
     file: string;
     node: DirectiveNode;
+    signature: Signature;
+    /** Whether a directive can be used as a statement even if it has a result. */
+    isDiscardable: boolean;
+    /** Whether everything in it is known. */
+    isComplete: boolean;
 };
 
-/** A parameter of a built-in modifier. */
+/** A parameter of a modifier or directive. */
 export type Parameter = {
     name: string;
+    /** The kinds of the values that it takes. A word that is an argument has none. */
     kinds: readonly Kind[];
+    /** Missing for the built-in functions. */
+    type?: TypeInfo;
     isOptional?: boolean;
     /** The last parameter, which any number of arguments can be for. */
     isVariadic?: boolean;
@@ -274,8 +372,11 @@ export type Parameter = {
 export type Signature = {
     parameters: readonly Parameter[];
     returns: readonly Kind[];
-    /** What it does, in a sentence or two of Markdown. */
+    /** Missing for the built-in functions. */
+    returnType?: TypeInfo;
+    /** What it does, in a sentence or two of Markdown. The one of a declaration is plain text. */
     description: string;
+    isDeprecated?: boolean;
 };
 
 // --- Tracing
@@ -327,6 +428,8 @@ export interface Analysis {
     readonly tokens: readonly Token[];
     /** In source order. Has the ones of the lint rules that are not off. */
     readonly problems: readonly Problem[];
+    /** Where something is used that its type or declaration says should no longer be. */
+    readonly deprecations: readonly Finding[];
     /** Whether the parser left out a part of the file, or had to guess where a block ends. */
     readonly hasSyntaxErrors: boolean;
     /** Every variable that is declared in the file, in the order in which they are evaluated. */
@@ -380,6 +483,25 @@ export interface Analysis {
 
     /** Reads a path from the root of the file, after everything in it was evaluated. */
     get(path: readonly Segment[]): Entry;
+
+    /**
+     * What a name has to match: the types that a schema or the details of a type have for a key
+     * that is set, or the ones that a declaration has for a value that is read. The branches of a
+     * union are left out if the other keys do not fit them. Empty if nothing describes it.
+     */
+    typesOf(occurrence: Occurrence): readonly TypeInfo[];
+
+    /** The types of the keys that can be written in the block around an offset. */
+    blockTypesAt(offset: number): readonly TypeInfo[];
+
+    /** The types that a value at an offset has to match, also if it is not written yet. */
+    valueTypesAt(offset: number): readonly TypeInfo[];
+
+    /** The directive that an argument at an offset would be for, also if it is not written yet. */
+    directiveAt(offset: number): OpenDirective | undefined;
+
+    /** The signature of a function that is built in or declared. The name has no `@`. */
+    signatureOf(type: "modifier" | "directive", name: string): Signature | undefined;
 
     /** Where a value comes from: one at a path from the root of the file, or one in the document. */
     trace(target: readonly Segment[] | Occurrence): Trace;

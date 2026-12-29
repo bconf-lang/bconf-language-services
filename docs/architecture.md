@@ -23,9 +23,9 @@ other tool gets the same features.
 - **Unknown is never a problem.** When only an evaluation could tell whether something is wrong, it
   reports nothing.
 - **It reuses `bconfjs`** for everything that does not depend on this: the parser, the built-in
-  modifiers, and reading and checking types. The built-in directives are written again, because the
-  ones in `bconfjs` are asynchronous and need values that are completely known. A test compares what
-  both say about wrong arguments.
+  modifiers, and comparing values with types. The built-in directives are written again, because the
+  ones in `bconfjs` are asynchronous and need values that are completely known. Tests compare what both
+  say about wrong arguments and types.
 
 What the service says a value is has to be what `bconfjs` evaluates it to. A test compares both for
 every example in the spec, wherever the service claims to know the value, and checks that there is no
@@ -40,11 +40,19 @@ imports changes. Then only that file and the ones that import it are evaluated a
 workspace.ts  which files there are, and what is kept
   └─ source ─ syntax.ts ─ evaluate.ts ─ problems.ts ─ analysis.ts
                                │                          ├─ trace.ts
-                               │                          └─ lint.ts    the lint rules
-                               ├─ directives.ts  @import, @export, ...
-                               ├─ builtins.ts    ref(), len(), ...
-                               ├─ state.ts       what is kept about a file, and how statements change it
-                               └─ values.ts      blocks and arrays, and reading them at any time
+                               │                          └─ lint.ts      the lint rules
+                               ├─ directives.ts    @import, @export, ...
+                               ├─ type-reader.ts   the arguments of @type and @schema
+                               ├─ declarations.ts  @declare, and calls of what it declares
+                               ├─ builtins.ts      ref(), len(), ...
+                               ├─ state.ts         what is kept about a file, and how statements change it
+                               └─ values.ts        blocks and arrays, and reading them at any time
+
+type-info.ts  what a type is, the built-in ones, and writing them
+type-data.ts  turns values into data for bconfjs, and types into data and back
+schema.ts     compares values with types
+locate.ts     finds the text that a part of a value comes from
+expected.ts   which types there are for a position, for completion and hover
 
 remote.ts     downloads the remote files that were allowed, for a tool that wants that
 ```
@@ -75,6 +83,26 @@ which file was opened first.
 Problems are only reported for parts that are certainly evaluated. An error leaves an unknown value
 behind, so that one mistake is one problem.
 
+### Types
+
+A type is a block like any other, as in `bconfjs`, which also has the **data** of the type. The data is
+what `findMismatches` in `bconfjs` compares values with. The parts of a type that are not known are left
+out of it, so that it matches everything that the type could match, and `isComplete` says whether there
+are any. This is why a schema with an unknown part can still find mistakes in the rest.
+
+Schemas are compared once everything in a file was evaluated, with the blocks as they are at the end.
+A value is turned into data for that, in which the parts that are not known are marked, and
+`findMismatches` leaves them out. Where only the kind is known, such as for `env()`, only the kind is
+compared. Each mismatch has a path, and `locate.ts` follows the writes along the path to the text that
+set the value. If that is in another file, the import is marked, and the place in the other file is
+related to it. While a bracket or quote is open, nothing is compared, because the rest of the document
+is in the wrong block.
+
+`@declare` does not change what a document evaluates to, so mistakes in it and in the calls of what it
+declares are only warnings. The result of a call is unknown, and has the declared type. The function can
+still return something else, so using the result in a way that does not fit is a warning as well, and no
+other value is worked out from it.
+
 ### Lint rules
 
 `lint.ts` has the rules for what is valid, but probably not what somebody meant. They run when somebody
@@ -95,14 +123,18 @@ all assignments or blocks each time that somebody types, so look at what is chea
 
 ### What the service cannot know
 
-- The results of `env()`, of custom modifiers and directives, and of `@type`. A custom function can also
-  export variables, so it is not known which ones a file with one does not have.
+- The results of `env()` and of custom modifiers and directives, other than their declared types. A
+  custom function can also export variables, so it is not known which ones a file with one does not have.
+- Which part of an unknown value does not match a type. Only its kind is compared, also when its declared
+  type has more details.
+- Whether the application changes a value or fills in the `default` of a type before it uses it.
 - What is in a file that could not be loaded.
 - A statement with a syntax error, and the values that depend on it. While one is being written, a name
   that is mentioned in it is not reported as undefined or unused.
 - Items counted from the end of an array whose length is not known.
 - What goes beyond a limit, because a few lines can build values of any size. `Budget` in `values.ts`
-  limits the work for the values of one file, and `trace.ts` has limits for one trace.
+  limits the work for the values of one file, and `trace.ts` has limits for one trace. Unions and arrays
+  in types have a limit of their own.
 
 ### Adding to it
 
@@ -116,6 +148,8 @@ all assignments or blocks each time that somebody types, so look at what is chea
 - Most of the work is done for every key and value of a document, each time that somebody types.
   `pnpm bench` shows how long that takes, so run it before and after a change to it.
 - Something that copies or compares whole blocks and arrays has to ask the `Budget` first.
+- The details of the built-in types and of `@declare`, and the options of directives, are types
+  themselves, in `type-info.ts`. Completion and hover read them like any other type.
 - A problem goes through `Reporter`, which knows whether the statement is evaluated at all.
 
 ## The server
@@ -128,8 +162,8 @@ also reads the others again. What was found out about them is only thrown away i
 For everything else, such as hover and completion, it asks the `Analysis` of the text that the
 document has at that moment. If the text changes before the answer is ready, there is none, because the
 positions would not fit anymore. Completion and argument help read the tokens as well, because text that
-is being written often has no useful syntax tree. What the server shows of a document is always in code,
-so that a viewer of Markdown does not load an image that a file names.
+is being written often has no useful syntax tree. What the server shows of a document is in code or
+escaped, so that a viewer of Markdown does not load an image that a file names.
 
 ## Safety
 

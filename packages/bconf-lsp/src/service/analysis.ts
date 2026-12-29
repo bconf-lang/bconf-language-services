@@ -2,11 +2,14 @@
 
 import { FloatValue } from "bconfjs";
 import type { DocumentNode, Node, Token } from "bconfjs/tooling";
+import { BUILTIN_MODIFIERS } from "./builtins.ts";
+import { findBlockTypes, findDirective, findTypes, typesOfArgument } from "./expected.ts";
 import { lint } from "./lint.ts";
 import { collectImports, findHidden } from "./problems.ts";
 import type { Module, OccurrenceRecord, Scope } from "./state.ts";
 import { rangeOf } from "./syntax.ts";
 import { Tracer } from "./trace.ts";
+import { TypeData } from "./type-info.ts";
 import type {
     Analysis,
     ArrayInfo,
@@ -15,16 +18,20 @@ import type {
     BlockInfo,
     Call,
     Entry,
+    Finding,
     FunctionDeclaration,
     Import,
     LintOptions,
     Location,
     Occurrence,
+    OpenDirective,
     Problem,
     Range,
     Segment,
+    Signature,
     SyntaxNode,
     Trace,
+    TypeInfo,
     Value,
     Variable,
     VisibleVariable,
@@ -107,7 +114,12 @@ export class FileAnalysis implements Analysis {
 
     get problems(): readonly Problem[] {
         if (this.#problems === undefined) {
-            const { problems } = this.module;
+            const { deprecations, module } = this;
+            // The rule for these can be off.
+            const problems =
+                deprecations.length === 0
+                    ? module.problems
+                    : module.problems.filter(({ code }) => code !== "lint.deprecated");
             const found = lint(this, this.#lintOptions);
             this.#problems =
                 found.length === 0
@@ -117,6 +129,10 @@ export class FileAnalysis implements Analysis {
                       );
         }
         return this.#problems;
+    }
+
+    get deprecations(): readonly Finding[] {
+        return this.module.problems.filter(({ code }) => code === "lint.deprecated");
     }
 
     get hasSyntaxErrors(): boolean {
@@ -224,8 +240,14 @@ export class FileAnalysis implements Analysis {
                 return present(new FloatValue(node.value));
             case "null":
                 return present(null);
-            case "word":
+            case "word": {
+                // One that is the name of a type stands for the type.
+                const known = this.module.results.get(node);
+                if (known !== undefined) {
+                    return present(known.value, known.time);
+                }
                 return node.value === null ? undefined : this.valueOf(node.value);
+            }
             default: {
                 const known = this.module.results.get(node);
                 return known && present(known.value, known.time);
@@ -246,6 +268,40 @@ export class FileAnalysis implements Analysis {
         return place === undefined || place.path.length === 0
             ? { steps: [], isComplete: true }
             : this.#tracer.trace(place);
+    }
+
+    typesOf({ role, range, entry }: Occurrence): readonly TypeInfo[] {
+        if (role === "read" || role === "export") {
+            return entry.value.kind === "unknown" ? entry.value.types : [];
+        }
+        const nodes = this.nodesAt(range.from);
+        return findTypes(this.module, nodes, range.from);
+    }
+
+    blockTypesAt(offset: number): readonly TypeInfo[] {
+        const nodes = this.nodesAt(offset);
+        const { node } = this.#scopeAt(offset).scope;
+        return findBlockTypes(this.module, nodes.slice(0, nodes.indexOf(node) + 1), offset);
+    }
+
+    valueTypesAt(offset: number): readonly TypeInfo[] {
+        const directive = this.directiveAt(offset);
+        if (directive === undefined) {
+            return findTypes(this.module, this.nodesAt(offset), offset);
+        }
+        const node = this.nodesAt(directive.start).findLast(({ type }) => type === "directive");
+        return node?.type === "directive"
+            ? typesOfArgument(this.module, node, directive.args.length)
+            : [];
+    }
+
+    directiveAt(offset: number): OpenDirective | undefined {
+        return findDirective(this.module.syntax, offset);
+    }
+
+    signatureOf(type: "modifier" | "directive", name: string): Signature | undefined {
+        const builtin = type === "modifier" ? BUILTIN_MODIFIERS.get(name) : undefined;
+        return builtin ?? this.module.declared.get(`${type} ${name}`)?.signature;
     }
 
     /** @returns The innermost block around an offset, and the time before the statement there */
@@ -322,6 +378,11 @@ class ViewInfo implements BlockInfo {
         return isComplete(this.#view);
     }
 
+    get type(): TypeInfo | undefined {
+        const { type } = this.#view.container;
+        return type && new TypeData(type.data, type.isComplete);
+    }
+
     keys(): string[] {
         return namesIn(this.#view, "key");
     }
@@ -355,7 +416,7 @@ class ArrayViewInfo implements ArrayInfo {
 /** @param time When to read a block or array that is not a view yet */
 function present(value: StoredValue, time: number = Infinity): Value {
     if (value instanceof Unknown) {
-        return { kind: "unknown", kinds: value.kinds };
+        return { kind: "unknown", kinds: value.kinds, types: value.types };
     }
     if (value instanceof Container) {
         return present(new View(value, time));

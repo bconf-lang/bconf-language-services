@@ -2,7 +2,9 @@
 // it is evaluated, and the ones that are only clear afterwards. The lint rules are in `lint.ts`.
 
 import { FloatValue } from "bconfjs";
-import type { KeyComponent, Severity } from "bconfjs/tooling";
+import type { Expression, KeyComponent, Severity, WordNode } from "bconfjs/tooling";
+import { checkCalls, declarationKey } from "./declarations.ts";
+import { checkSchemas } from "./schema.ts";
 import type {
     Frame,
     ImportRecord,
@@ -11,22 +13,21 @@ import type {
     Scope,
     UndefinedName,
 } from "./state.ts";
-import { quote, rangeOf } from "./syntax.ts";
+import { quote, rangeOf, shorten } from "./syntax.ts";
 import type { Existence, Kind, Problem, ProblemCode, Range, Segment } from "./types.ts";
+import { KINDS } from "./type-info.ts";
 import {
-    KINDS,
     both,
+    isDeclared,
     isPrimitive,
     kindsOf,
+    type Budget,
     type PathPart,
     type StoredValue,
     type View,
 } from "./values.ts";
 
 // --- While it is evaluated
-
-/** The problems that mean the same in a type as they do elsewhere. */
-const NAME_PROBLEMS = new Set(["eval.undefined-variable", "eval.undefined-key"]);
 
 export class Reporter {
     #module: Module;
@@ -43,29 +44,31 @@ export class Reporter {
         node: { start: number },
         severity: Severity = "error",
     ): Problem | undefined {
-        if (frame.isReached !== "yes" || (frame.isType && !NAME_PROBLEMS.has(code))) {
+        const range = shorten(node, this.#module.syntax.source);
+        return this.reportAt(frame, code, reason, range, severity);
+    }
+
+    /** Reports a problem at a range that is already short enough. */
+    reportAt(
+        { isReached, isDeclaration }: Frame,
+        code: ProblemCode,
+        reason: string,
+        range: Range,
+        severity: Severity = "error",
+    ): Problem | undefined {
+        if (isReached !== "yes") {
             return undefined;
         }
         const problem: Problem = {
-            severity,
+            // Declarations are for tools, so nothing in one can make the document invalid.
+            severity: isDeclaration && severity === "error" ? "warning" : severity,
             code,
             reason,
-            range: this.#shorten(node),
+            range,
             related: [],
         };
         this.#module.problems.push(problem);
         return problem;
-    }
-
-    /** The part of a node to mark, because one that has many lines hides everything else in it. */
-    #shorten(node: { start: number; end?: number }): Range {
-        const { from, to } = rangeOf(node);
-        const { type, name = "" } = node as { type?: string; name?: string };
-        if (type === "modifier" || type === "directive") {
-            return { from, to: from + name.length };
-        }
-        const [line = ""] = this.#module.syntax.source.slice(from, to).split(/\r?\n/, 1);
-        return { from, to: from + line.length };
     }
 
     /**
@@ -120,7 +123,8 @@ export class Reporter {
         frame: Frame,
     ): void {
         const reason = `${subject} must be ${expected} but found ${describe(actual)}`;
-        this.report(frame, "eval.type-mismatch", reason, node);
+        const severity = isDeclared(actual) ? "warning" : "error";
+        this.report(frame, "eval.type-mismatch", reason, node, severity);
     }
 }
 
@@ -155,6 +159,27 @@ export function describe(value: StoredValue): string {
     return `${kindsOf(value)[0]} (${value instanceof FloatValue ? value.value : value})`;
 }
 
+/** Describes an argument by how it is written. */
+export function describeNode(node: Expression | WordNode | undefined): string {
+    if (node === undefined) {
+        return "nothing";
+    }
+    switch (node.type) {
+        case "null":
+            return "null";
+        case "word":
+            return `word ${quote(node.text)}`;
+        case "array":
+            return "an array";
+        case "int":
+        case "float":
+        case "boolean":
+            return `${node.type} (${String(node.value)})`;
+        default:
+            return `a ${node.type}`;
+    }
+}
+
 /** The rest of a message that starts with the name of a function. */
 export function wrongCount(count: number, min: number, max: number): string {
     const range = max === Infinity ? `at least ${min}` : min === max ? min : `${min}-${max}`;
@@ -164,13 +189,19 @@ export function wrongCount(count: number, min: number, max: number): string {
 // --- After it was evaluated
 
 /** @param isCircular Whether an imported file imports the one it is imported in, directly or not */
-export function findProblems(module: Module, isCircular: (file: string) => Existence): void {
+export function findProblems(
+    module: Module,
+    budget: Budget,
+    isCircular: (file: string) => Existence,
+): void {
     const imported = collectImports(module);
     module.problems = [
         ...module.syntax.problems,
         ...checkNames(module, imported.modules),
         ...module.imports.flatMap((record) => checkCircular(record, module, isCircular)),
-        ...(imported.isComplete ? findUnknownFunctions(module, imported.modules) : []),
+        ...(imported.isComplete ? findUnknownFunctions(module) : []),
+        ...checkCalls(module, budget),
+        ...findMismatched(module, imported.modules, budget),
     ].toSorted((left, right) => left.range.from - right.range.from);
 }
 
@@ -192,6 +223,28 @@ export function collectImports(module: Module): { modules: Set<Module>; isComple
         }
     }
     return { modules, isComplete };
+}
+
+/** @returns What does not match a schema, unless text that is not valid could be why */
+function findMismatched(
+    module: Module,
+    imported: ReadonlySet<Module>,
+    budget: Budget,
+): readonly Problem[] {
+    // A bracket that is not closed can move every key after it to another block.
+    if (
+        module.schemas.length === 0 ||
+        [module, ...imported].some(({ syntax }) => syntax.isUnclosed)
+    ) {
+        return [];
+    }
+    const broken = [...imported].filter(({ syntax }) => syntax.hasErrors);
+    const isHidden = findHidden(module, ["declare", "write", "read", "export"]);
+    return checkSchemas(
+        module,
+        budget,
+        (name) => isHidden(name) || broken.some(({ syntax }) => syntax.countMentions(name) > 0),
+    );
 }
 
 /** @returns The problems that were found so far, without the names that may exist after all */
@@ -290,21 +343,11 @@ function checkCircular(
     ];
 }
 
-function findUnknownFunctions(
-    { calls, declarations }: Module,
-    imported: ReadonlySet<Module>,
-): Problem[] {
+function findUnknownFunctions({ calls, declared }: Module): Problem[] {
     const unknown = calls.filter(({ isBuiltin, isReached }) => !isBuiltin && isReached !== "no");
-    if (unknown.length === 0) {
-        return [];
-    }
-    const declared = new Set(
-        [...declarations, ...[...imported].flatMap((other) => other.declarations)].map(
-            ({ type, name }) => `${type} ${name}`,
-        ),
-    );
-    return unknown.flatMap(({ node: { type, name, start } }) =>
-        declared.has(`${type} ${type === "directive" ? name.slice(1) : name}`)
+    return unknown.flatMap(({ node }) => {
+        const { type, name, start } = node;
+        return declared.has(declarationKey(node))
             ? []
             : {
                   severity: "warning",
@@ -312,6 +355,6 @@ function findUnknownFunctions(
                   reason: `Unknown ${type} ${quote(name)}. If your application provides it, describe it with \`@declare\``,
                   range: { from: start, to: start + name.length },
                   related: [],
-              },
-    );
+              };
+    });
 }

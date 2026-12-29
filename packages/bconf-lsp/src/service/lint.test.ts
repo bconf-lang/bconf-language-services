@@ -251,7 +251,13 @@ async function list(workspace: Workspace): Promise<string[]> {
 }
 
 describe("the options", () => {
-    const source = "$u = 1\na = { $b = 1; c = $b }\na = 1\na ?= 2\nd = { $e = 1 }";
+    const source = `$u = 1
+a = { $b = 1; c = $b }
+a = 1
+a ?= 2
+d = { $e = 1 }
+@declare modifier f : { deprecated = true }
+f = f()`;
     const open = (lint?: LintOptions): Workspace => {
         const workspace = new Workspace(createHost({}), { lint });
         workspace.open(APP, source);

@@ -96,6 +96,18 @@
                     "scope": "window",
                     "additionalProperties": false,
                     "properties": {
+                        "lint.deprecated": {
+                            "type": "string",
+                            "enum": [
+                                "off",
+                                "hint",
+                                "info",
+                                "warning",
+                                "error"
+                            ],
+                            "default": "hint",
+                            "markdownDescription": "A key, value or function that its type or declaration says should no longer be used."
+                        },
                         "lint.type-change": {
                             "type": "string",
                             "enum": [
@@ -146,6 +158,7 @@
                         }
                     },
                     "default": {
+                        "lint.deprecated": "hint",
                         "lint.type-change": "warning",
                         "lint.unused-default": "hint",
                         "lint.unused-variable": "hint",

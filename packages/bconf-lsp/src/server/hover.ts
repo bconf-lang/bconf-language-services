@@ -2,17 +2,28 @@
 import type { TextDocument } from "vscode-languageserver-textdocument";
 import { MarkupKind, type Hover } from "vscode-languageserver/node";
 import {
-    BUILTIN_MODIFIERS,
+    BUILTIN_TYPES,
     listStatements,
     type Analysis,
     type Occurrence,
     type TracedStatement,
+    type TypeInfo,
 } from "../service/index.ts";
-import { codeBlock, codeSpan, describeEntry, escapeMarkdown, link } from "./format.ts";
-import { writeSignature } from "./signature.ts";
+import {
+    codeBlock,
+    codeSpan,
+    describeEntry,
+    describeForPeople,
+    describeType,
+    escapeMarkdown,
+    link,
+} from "./format.ts";
+import { hoverFunction } from "./signature.ts";
 
 /** How many of the statements that a value comes from are listed. */
 const MAX_STATEMENTS = 8;
+/** How many types a name is shown with, which are more than one if there are several schemas. */
+const MAX_TYPES = 4;
 
 const STATUSES: Record<TracedStatement["status"], string> = {
     used: "Set by",
@@ -31,30 +42,35 @@ export async function hover(
     offset: number,
     load: Load,
 ): Promise<Hover | null> {
-    return hoverModifier(analysis, document, offset) ?? hoverName(analysis, document, offset, load);
+    return (
+        hoverFunction(analysis, document, offset) ??
+        hoverType(analysis, document, offset) ??
+        hoverName(analysis, document, offset, load)
+    );
 }
 
-/** Shows the signature of a built-in modifier on its name. */
-function hoverModifier(analysis: Analysis, document: TextDocument, offset: number): Hover | null {
-    const node = analysis.nodesAt(offset).findLast(({ type }) => type === "modifier");
-    if (node?.type !== "modifier" || offset >= node.start + node.name.length) {
+/** Explains a type on its name, such as `int` in `@type int`. */
+function hoverType(analysis: Analysis, document: TextDocument, offset: number): Hover | null {
+    const word = analysis.nodesAt(offset).at(-1);
+    if (word?.type !== "word" || analysis.directiveAt(word.start)?.role !== "type") {
         return null;
     }
-    const signature = BUILTIN_MODIFIERS.get(node.name);
-    if (signature === undefined) {
-        return null;
-    }
-    const code = codeBlock(writeSignature(node.name, signature).label);
-    return {
-        contents: { kind: MarkupKind.Markdown, value: `${code}\n\n${signature.description}` },
-        range: {
-            start: document.positionAt(node.start),
-            end: document.positionAt(node.start + node.name.length),
-        },
-    };
+    const type = BUILTIN_TYPES.get(word.text);
+    return type === undefined
+        ? null
+        : {
+              contents: {
+                  kind: MarkupKind.Markdown,
+                  value: `${codeBlock(`@type ${word.text}`)}\n\n${type.description}`,
+              },
+              range: {
+                  start: document.positionAt(word.start),
+                  end: document.positionAt(word.start + word.text.length),
+              },
+          };
 }
 
-/** Shows the value of a key or variable, and where it comes from. */
+/** Shows the value of a key or variable, what it has to match, and where it comes from. */
 async function hoverName(
     analysis: Analysis,
     document: TextDocument,
@@ -70,7 +86,13 @@ async function hoverName(
         return null;
     }
 
-    const parts = [describeEntry(writtenPath(analysis, occurrence), entry)];
+    const parts = [
+        describeEntry(writtenPath(analysis, occurrence), entry),
+        ...(entry.value.kind === "block" && entry.value.type !== undefined
+            ? describeForPeople(entry.value.type)
+            : []),
+        ...typesFor(analysis, occurrence).map(describeType),
+    ];
     const origin = await describeOrigin(analysis, occurrence, load);
     if (origin !== undefined) {
         parts.push(origin);
@@ -79,6 +101,14 @@ async function hoverName(
         contents: { kind: MarkupKind.Markdown, value: parts.join("\n\n") },
         range: { start: document.positionAt(range.from), end: document.positionAt(range.to) },
     };
+}
+
+/** @returns What the name has to match, and what its value does if that is all there is to know */
+function typesFor(analysis: Analysis, occurrence: Occurrence): TypeInfo[] {
+    const { value } = occurrence.entry;
+    const known = value.kind === "unknown" ? value.types : [];
+    const types = [...analysis.typesOf(occurrence), ...known];
+    return [...new Map(types.map((type) => [type.data, type])).values()].slice(0, MAX_TYPES);
 }
 
 /** @returns The path up to the occurrence, as it is written in the document */

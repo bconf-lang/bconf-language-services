@@ -78,7 +78,7 @@ export function startServer(connection: Connection, { version }: { version: stri
                 foldingRangeProvider: true,
                 documentLinkProvider: {},
                 completionProvider: { triggerCharacters: [".", "$", "@", '"', "'"] },
-                signatureHelpProvider: { triggerCharacters: ["(", ","] },
+                signatureHelpProvider: { triggerCharacters: ["(", ",", " "] },
                 codeLensProvider: {},
                 codeActionProvider: { codeActionKinds: [CodeActionKind.QuickFix] },
                 executeCommandProvider: { commands: [RELOAD_COMMAND] },
@@ -103,16 +103,23 @@ export function startServer(connection: Connection, { version }: { version: stri
                 analysis?.source === document.getText() &&
                 documents.get(document.uri) === document
             ) {
-                await connection.sendDiagnostics({
-                    uri: document.uri,
-                    version: document.version,
-                    diagnostics: analysis.problems.map((problem) =>
+                const { version: checked } = document;
+                const diagnostics = await Promise.all(
+                    analysis.problems.map((problem) =>
                         toDiagnostic(
                             { ...problem, reason: explainProblem(analysis, problem, remote) },
                             document,
+                            load,
                         ),
                     ),
-                });
+                );
+                if (document.version === checked) {
+                    await connection.sendDiagnostics({
+                        uri: document.uri,
+                        version: checked,
+                        diagnostics,
+                    });
+                }
             }
         } catch (error) {
             connection.console.error(`Could not check ${document.uri}: ${describe(error)}`);
@@ -300,22 +307,36 @@ function describe(error: unknown): string {
     return error instanceof Error ? (error.stack ?? error.message) : String(error);
 }
 
-function toDiagnostic(
+const TAGS: Partial<Record<Problem["code"], DiagnosticTag>> = {
+    "lint.deprecated": DiagnosticTag.Deprecated,
+    "lint.unused-variable": DiagnosticTag.Unnecessary,
+    "lint.unused-default": DiagnosticTag.Unnecessary,
+};
+
+async function toDiagnostic(
     { severity, code, reason, range, related }: Problem,
     document: TextDocument,
-): Diagnostic {
+    load: Load,
+): Promise<Diagnostic> {
+    const tag = TAGS[code];
+    const places = await Promise.all(
+        related.map(async (place) => {
+            const target = place.file === undefined ? document : await load(place.file);
+            return target === undefined
+                ? []
+                : {
+                      message: place.reason,
+                      location: { uri: target.uri, range: toRange(place.range, target) },
+                  };
+        }),
+    );
     return {
         severity: SEVERITIES[severity],
         source: "bconf",
         code,
         message: reason,
         range: toRange(range, document),
-        ...((code === "lint.unused-variable" || code === "lint.unused-default") && {
-            tags: [DiagnosticTag.Unnecessary],
-        }),
-        relatedInformation: related.map((place) => ({
-            message: place.reason,
-            location: { uri: document.uri, range: toRange(place.range, document) },
-        })),
+        ...(tag !== undefined && { tags: [tag] }),
+        relatedInformation: places.flat(),
     };
 }

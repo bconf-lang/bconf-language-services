@@ -108,7 +108,7 @@ export type Comparison = {
 };
 
 const NO_VARIABLES: ReadonlyMap<string, ActualValue> = new Map();
-const MISSING: Entry = { exists: "no", value: { kind: "unknown", kinds: [] } };
+const MISSING: Entry = { exists: "no", value: { kind: "unknown", kinds: [], types: [] } };
 
 /** Checks everything that is claimed about what a document evaluates to, and what it exports. */
 export function compare({ root, exports }: Analysis, actual: Actual): Comparison {
