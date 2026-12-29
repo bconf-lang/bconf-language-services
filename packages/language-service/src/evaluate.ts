@@ -219,11 +219,11 @@ export class Evaluation {
         // The first check is not about the names, which already take long to find.
         const names = view instanceof View && this.budget.take(1) ? namesIn(view, "key") : [];
         if (!(view instanceof View) || !this.budget.take(names.length)) {
-            this.state.writeUnclear(container, frame.statement);
+            this.state.writeUnclear(container, frame.statement, view);
             return;
         }
         if (!isComplete(view)) {
-            this.state.writeUnclear(container, frame.statement);
+            this.state.writeUnclear(container, frame.statement, view);
         }
         for (const name of names) {
             const segment: Segment = { type: "key", name };
@@ -236,6 +236,7 @@ export class Evaluation {
                 },
                 isDirect: place === undefined,
                 definition: found.slot?.definition,
+                source: view,
             });
         }
     }

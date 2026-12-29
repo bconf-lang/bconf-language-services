@@ -50,10 +50,17 @@ export class Unknown {
     kinds: readonly Kind[];
     /** Every type that it matches, as far as a declaration says so. */
     types: readonly TypeInfo[];
+    /** Blocks and arrays that it can be. There can be others. */
+    candidates: readonly (Container | View)[];
 
-    constructor(kinds: readonly Kind[], types: readonly TypeInfo[] = []) {
+    constructor(
+        kinds: readonly Kind[],
+        types: readonly TypeInfo[] = [],
+        candidates: readonly (Container | View)[] = [],
+    ) {
         this.kinds = kinds;
         this.types = types;
+        this.candidates = candidates;
     }
 
     /** @returns What is known about a value that matches the types */
@@ -118,7 +125,43 @@ export function join(results: readonly Result[]): Result {
         return { value: ANYTHING };
     }
     const kinds = new Set(results.flatMap(({ value }) => kindsOf(value)));
-    return { value: new Unknown(KINDS.filter((kind) => kinds.has(kind))) };
+    return {
+        value: new Unknown(
+            KINDS.filter((kind) => kinds.has(kind)),
+            [],
+            findCandidates(results),
+        ),
+    };
+}
+
+/** How many blocks and arrays an unknown value keeps. */
+const MAX_CANDIDATES = 100;
+
+function findCandidates(results: readonly Result[]): (Container | View)[] {
+    const candidates: (Container | View)[] = [];
+    for (const { value } of results) {
+        const added =
+            value instanceof Unknown ? value.candidates : isPrimitive(value) ? [] : [value];
+        for (const candidate of added) {
+            if (candidates.length === MAX_CANDIDATES) {
+                return candidates;
+            }
+            if (!candidates.some((other) => isSameContainer(other, candidate))) {
+                candidates.push(candidate);
+            }
+        }
+    }
+    return candidates;
+}
+
+function isSameContainer(left: Container | View, right: Container | View): boolean {
+    return (
+        left === right ||
+        (left instanceof View &&
+            right instanceof View &&
+            left.container === right.container &&
+            left.time === right.time)
+    );
 }
 
 function isSame(left: StoredValue, right: StoredValue): boolean {
@@ -167,6 +210,8 @@ export type Write = {
     // What the slot has after it.
     value: StoredValue;
     exists: "yes" | "maybe";
+    /** The key that the value is from, or the block that a spread copied it from. */
+    key?: Location | View | undefined;
 };
 
 /** Everything that was written to one key, variable or item. */
@@ -176,6 +221,8 @@ export class Slot {
     variable: VariableRecord | undefined;
     /** Where its key was written first, also if it was copied since. */
     definition: Location | undefined;
+    /** Where a statement in this block sets it first, and not only a part of it that it copied. */
+    key: Location | undefined;
 
     constructor(write: Write) {
         // Most have only one, and an array that grows reserves space for many more.
@@ -196,6 +243,8 @@ export class Container {
     unclear: Write[] = [];
     /** Has every key and item that is not in `slots`. */
     base: View | undefined;
+    /** The unknown value that it was before a part of it was set. */
+    unknownBase: Unknown | undefined;
     /** Has every variable that is not in `variables`. */
     variableBase: View | undefined;
     /** The statement that brought `base` here. */
@@ -216,11 +265,13 @@ export class Container {
     /**
      * Creates what a copy or unknown value becomes once a part of it is changed.
      *
-     * @param base `undefined` for an unknown value
+     * @param value What it was, which is unknown if it is something else
      */
-    static from(kind: "block" | "array", base: View | undefined): Container {
+    static from(kind: "block" | "array", value?: StoredValue): Container {
         const container = new Container(kind);
+        const base = value instanceof View && value.kind === kind ? value : undefined;
         container.base = base;
+        container.unknownBase = value instanceof Unknown ? value : undefined;
         container.variableBase = base?.isCopy ? undefined : base;
         container.isOpen = base === undefined;
         container.length = base?.container.length;
@@ -378,6 +429,118 @@ export function resolvePlace({ view, path }: Place): Found {
         }
     }
     return exists === last.exists ? last : { ...last, exists };
+}
+
+/** How many blocks and arrays are looked at to find where one name is defined. */
+const MAX_DEFINITION_WORK = 1000;
+
+/**
+ * Finds the keys or variables that the end of a path stands for, which are the ones that its value
+ * comes from. There can be more than one if a part of the path is only known to be one of a few
+ * values, such as the result of a resolver.
+ */
+export function findDefinitions({ view, path }: Place): Location[] {
+    const finder = new DefinitionFinder();
+    let values: StoredValue[] = [view];
+    for (const segment of path) {
+        finder.definitions.clear();
+        values = values.flatMap((value) => finder.read(value, segment));
+    }
+    return [...finder.definitions.values()];
+}
+
+/** @returns The key that a statement assigns to at the end of a path, which it may have added */
+export function findAssigned({ view, path }: Place): Location | undefined {
+    const segment = path.at(-1);
+    const { value } = resolvePlace({ view, path: path.slice(0, -1) });
+    const slot =
+        segment !== undefined && value instanceof View
+            ? value.container.slotOf(segment)
+            : undefined;
+    const write = slot && lastUntil(slot.writes, view.time);
+    // One that only changes a part of the value uses the key that is already there.
+    return write?.time === view.time && write.type === "whole" ? slot?.key : undefined;
+}
+
+class DefinitionFinder {
+    /** By place, because the same one can be found on several ways. */
+    definitions = new Map<string, Location>();
+    #work = MAX_DEFINITION_WORK;
+
+    /** Adds what a key, variable or item of a value stands for, and returns what it can be. */
+    read(value: StoredValue, segment: Segment): StoredValue[] {
+        this.#work -= 1;
+        if (this.#work < 0 || isPrimitive(value)) {
+            return [];
+        }
+        if (value instanceof Unknown) {
+            return value.candidates.flatMap((candidate) => this.read(candidate, segment));
+        }
+        const view = value instanceof Container ? new View(value, Infinity) : value;
+        const target = fits(segment, view) ? normalizeIndex(view, segment) : undefined;
+        return target === undefined ? [] : this.#readView(view, target);
+    }
+
+    #readView(view: View, segment: Segment): StoredValue[] {
+        const { container, time, isCopy } = view;
+        const isVariable = segment.type === "variable";
+        if (isVariable && isCopy) {
+            return [];
+        }
+        const slot = container.slotOf(segment);
+        const count = slot === undefined ? 0 : countUntil(slot.writes, time);
+        const write = slot?.writes[count - 1];
+        const unclear = isVariable
+            ? []
+            : container.unclear
+                  .filter((other) => other.time <= time && other.time > (write?.time ?? -1))
+                  .flatMap(({ assigned }) => this.read(assigned?.value ?? ANYTHING, segment));
+        if (slot === undefined || write === undefined) {
+            return [...unclear, ...this.#readBase(view, segment)];
+        }
+        if (slot.variable !== undefined) {
+            this.#add(slot.variable);
+        } else {
+            this.#addKeys(slot, count - 1, view, segment);
+        }
+        return [...unclear, readStored(write.value, time, isCopy)];
+    }
+
+    #readBase({ container, isCopy }: View, segment: Segment): StoredValue[] {
+        const { base, unknownBase, variableBase } = container;
+        const before = segment.type === "variable" ? variableBase : base;
+        return [
+            ...(unknownBase === undefined ? [] : this.read(unknownBase, segment)),
+            ...(before === undefined ? [] : this.read(isCopy ? asCopy(before) : before, segment)),
+        ];
+    }
+
+    /** Adds the keys that the value after a write is from. */
+    #addKeys(slot: Slot, last: number, view: View, segment: Segment): void {
+        for (let index = last; index >= 0; index -= 1) {
+            const { key, type, status } = slot.writes[index] as Write;
+            if (type === "whole" && status !== "skipped") {
+                if (key instanceof View) {
+                    this.read(key, segment);
+                } else if (key !== undefined) {
+                    this.#add(key);
+                }
+                if (status === "used") {
+                    return;
+                }
+            }
+        }
+        const { size } = this.definitions;
+        this.#readBase(view, segment);
+        // A path such as `server.port` also adds `server`.
+        if (this.definitions.size === size && slot.key !== undefined) {
+            this.#add(slot.key);
+        }
+    }
+
+    #add({ file, range }: Location): void {
+        this.definitions.set(`${file} ${range.from}`, { file, range });
+    }
 }
 
 /**

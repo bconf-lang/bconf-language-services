@@ -24,9 +24,10 @@ import {
 } from "@bconf/language-service";
 import { RELOAD_COMMAND, codeActions, codeLenses, explainProblem } from "./allow.ts";
 import { complete } from "./completion.ts";
-import { DISK, toFile } from "./files.ts";
+import { DISK, Folders, toFile } from "./files.ts";
 import { hover, type Load } from "./hover.ts";
 import { definition, documentLinks, highlights, toRange } from "./navigation.ts";
+import { prepareRename, toLocations, toWorkspaceEdit } from "./rename.ts";
 import { signatureHelp } from "./signature.ts";
 import { documentSymbols, foldingRanges } from "./structure.ts";
 
@@ -44,10 +45,17 @@ const SEVERITIES = {
 export function startServer(connection: Connection, { version }: { version: string }): void {
     const documents = new TextDocuments(TextDocument);
     const remote = new RemoteFiles({ userAgent: "bconf-lsp" });
+    const folders = new Folders();
     const workspace = new Workspace({
         read: (file): FileResult | Promise<FileResult> =>
             /^https?:/i.test(file) ? remote.read(file) : DISK.read(file),
+        list: (): Promise<string[]> => folders.list(),
+        // Without a folder, the project is what is open.
+        isInProject: (file): boolean =>
+            folders.isEmpty ? findOpen(file) !== undefined : folders.has(file),
     });
+    let canChangeFolders = false;
+    let hasDocumentChanges = false;
     let canWatchFiles = false;
     let hasSnippets = false;
     let canRefreshLenses = false;
@@ -62,6 +70,13 @@ export function startServer(connection: Connection, { version }: { version: stri
         canAllowImports = options?.canAllowImports === true;
         canRefreshLenses = capabilities.workspace?.codeLens?.refreshSupport ?? false;
         canWatchFiles = capabilities.workspace?.didChangeWatchedFiles?.dynamicRegistration ?? false;
+        canChangeFolders = capabilities.workspace?.workspaceFolders ?? false;
+        hasDocumentChanges = capabilities.workspace?.workspaceEdit?.documentChanges ?? false;
+        // Some editors only send the older `rootUri`.
+        const root = params.rootUri === null ? [] : [params.rootUri];
+        for (const uri of params.workspaceFolders?.map((folder) => folder.uri) ?? root) {
+            folders.add(uri);
+        }
         hasSnippets =
             capabilities.textDocument?.completion?.completionItem?.snippetSupport ?? false;
         return {
@@ -74,6 +89,11 @@ export function startServer(connection: Connection, { version }: { version: stri
                 hoverProvider: true,
                 definitionProvider: true,
                 documentHighlightProvider: true,
+                referencesProvider: true,
+                renameProvider:
+                    capabilities.textDocument?.rename?.prepareSupport === true
+                        ? { prepareProvider: true }
+                        : true,
                 documentSymbolProvider: true,
                 foldingRangeProvider: true,
                 documentLinkProvider: {},
@@ -82,12 +102,19 @@ export function startServer(connection: Connection, { version }: { version: stri
                 codeLensProvider: {},
                 codeActionProvider: { codeActionKinds: [CodeActionKind.QuickFix] },
                 executeCommandProvider: { commands: [RELOAD_COMMAND] },
+                workspace: { workspaceFolders: { supported: true, changeNotifications: true } },
             },
             serverInfo: { name: "bconf-lsp", version },
         };
     });
 
     connection.onInitialized(async () => {
+        if (canChangeFolders) {
+            connection.workspace.onDidChangeWorkspaceFolders(({ added, removed }) => {
+                removed.forEach(({ uri }) => folders.delete(uri));
+                added.forEach(({ uri }) => folders.add(uri));
+            });
+        }
         if (canWatchFiles) {
             await connection.client.register(DidChangeWatchedFilesNotification.type, {
                 watchers: [{ globPattern: "**/*.bconf" }],
@@ -182,9 +209,14 @@ export function startServer(connection: Connection, { version }: { version: stri
         return document.version === asked ? result : null;
     }
 
+    /** @returns The document that the editor has open for a file */
+    function findOpen(file: string): TextDocument | undefined {
+        return documents.all().find(({ uri }) => toFile(uri) === file);
+    }
+
     /** @returns The address that the editor knows a file by */
     function toUri(file: string): string {
-        return documents.all().find(({ uri }) => toFile(uri) === file)?.uri ?? file;
+        return findOpen(file)?.uri ?? file;
     }
 
     const load: Load = async (file) => {
@@ -209,6 +241,32 @@ export function startServer(connection: Connection, { version }: { version: stri
         answer(textDocument.uri, (analysis, document) =>
             highlights(analysis, document, document.offsetAt(position)),
         ),
+    );
+
+    connection.onReferences(({ textDocument, position, context }) =>
+        answer(textDocument.uri, async (analysis, document) => {
+            const offset = document.offsetAt(position);
+            const references = await workspace.references(analysis.file, offset);
+            return references && toLocations(references, context.includeDeclaration, load);
+        }),
+    );
+
+    connection.onPrepareRename(({ textDocument, position }) =>
+        answer(textDocument.uri, (analysis, document) =>
+            prepareRename(analysis, document, document.offsetAt(position)),
+        ),
+    );
+
+    connection.onRenameRequest(({ textDocument, position, newName }) =>
+        answer(textDocument.uri, async (analysis, document) => {
+            const offset = document.offsetAt(position);
+            const result = await workspace.rename(analysis.file, offset, newName);
+            return toWorkspaceEdit(result, {
+                load,
+                open: findOpen,
+                hasVersions: hasDocumentChanges,
+            });
+        }),
     );
 
     connection.onDocumentSymbol(({ textDocument }) => answer(textDocument.uri, documentSymbols));

@@ -59,6 +59,9 @@ schema.ts     compares values with types
 locate.ts     finds the text that a part of a value comes from
 expected.ts   which types there are for a position, for completion and hover
 
+references.ts finds every use of a name, in one file or in the whole project
+rename.ts     what to change for a new name, and whether that would change what a file means
+
 completions.ts  what can be written at a position
 functions.ts    which function a position is at, and which argument it is in
 brackets.ts     which brackets and quotes are open or belong together, from the tokens
@@ -116,6 +119,25 @@ declares are only warnings. The result of a call is unknown, and has the declare
 still return something else, so using the result in a way that does not fit is a warning as well, and no
 other value is worked out from it.
 
+### Names in all files
+
+A key belongs to the block that it is written in, also if a spread or import brings one with the same name.
+Each write has the key that its value is from, so the `definitions` of a key that is read are the ones that
+give it its value. `definition` is simpler: it is where the name was written first, for going there.
+
+There can be more than one of the `definitions`, because a resolver can result in one of a few blocks, which
+an unknown value has as its `candidates`. `NameGroups` puts them together, and everything in one group is the
+same name.
+
+`Workspace.references()` and `rename()` use a `Snapshot`, which has its own workspace that reads every file
+once and is thrown away afterwards. So nothing can change on the way, and the files of a large project are
+not kept. `FileHost.list()` says which files there are. Only the ones with an `@import` are evaluated, and
+none if no other file can use the name.
+
+A rename evaluates the files again with the new name. It is refused if a renamed name is then in the same
+group as one that had the new name before. What only an evaluation could tell is left alone, because
+somebody who renames something has to check that anyway.
+
 ### Lint rules
 
 `lint.ts` has the rules for what is valid, but probably not what somebody meant. They run when somebody
@@ -155,11 +177,8 @@ all assignments or blocks each time that somebody types, so look at what is chea
 
 ### Adding to it
 
-- Something that needs names or values, such as finding references or completion, only needs
-  `Analysis`. Its `occurrences` are every part of every path in the document, with the variable, the
-  definition and the value of each one. A key has the same definition in every copy, spread and import
-  of its block, so this is how to find it in other files. `Workspace.importersOf()` has the files to
-  look in.
+- Something that needs names or values, such as completion, only needs `Analysis`. Its `occurrences` are
+  every part of every path in the document, with the variable, the definitions and the value of each one.
 - Directives are in the `DIRECTIVES` map in `directives.ts`. A directive gets its unevaluated
   arguments, and returns its result. `DirectiveCall` evaluates and checks them.
 - Most of the work is done for every key and value of a document, each time that somebody types.

@@ -655,6 +655,7 @@ export class SyntaxReader {
                 status: "used",
                 assigned: type,
                 definition,
+                assignedKey: definition,
             });
             block.optional.set(segment.name, statement.op === "?=" ? "yes" : "no");
             const role = exists === "no" ? "declare" : "write";
@@ -711,6 +712,7 @@ export class SyntaxReader {
                     place: { view: type, path: [{ type: "key", name: "keys" }, segment] },
                 },
                 definition: slot?.definition,
+                source: keys.value as View,
             });
             block.optional.set(name, isOptional(name));
         }
@@ -821,6 +823,7 @@ export class SyntaxReader {
                 isDirect: assigned.place !== undefined,
                 exists,
                 definition,
+                source: definition,
             });
         }
 

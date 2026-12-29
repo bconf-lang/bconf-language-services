@@ -108,7 +108,42 @@ export type IgnoreComment = {
 export type FileHost = {
     /** An error that it throws is the same as `not-found`. */
     read(file: string): FileResult | Promise<FileResult>;
+    /**
+     * Every file of the project, which is where `Workspace.references()` and `rename()` look for
+     * uses. Without it, they only know the files that are open and what those import.
+     */
+    list?(): readonly string[] | Promise<readonly string[]>;
+    /**
+     * Whether a file belongs to the project, so that a rename can change it. Without it, only files
+     * that are listed or open do.
+     */
+    isInProject?(file: string): boolean;
 };
+
+// --- References
+
+/** A use of a name in one of the files. */
+export type Reference = Location & {
+    role: Occurrence["role"];
+    /** Whether it is one of the places that define it. */
+    isDefinition: boolean;
+};
+
+export type TextEdit = { range: Range; text: string };
+
+/** What a rename changes in one file. */
+export type FileEdit = {
+    file: string;
+    /** The text that the edits are for. */
+    source: string;
+    /** In source order. */
+    edits: TextEdit[];
+};
+
+export type RenameResult =
+    | { status: "renamed"; files: FileEdit[] }
+    /** `place` is the name that is in the way, if that is the reason. */
+    | { status: "refused"; reason: string; place?: Location };
 
 export type FileResult =
     /**
@@ -282,6 +317,13 @@ export interface Occurrence {
      * Missing for items, and for names that are not known to exist.
      */
     readonly definition: Location | undefined;
+    /**
+     * The keys or variables that it stands for, which `Workspace.rename()` changes together. A key
+     * belongs to the block that it is written in, so in `{ ...$base; port = 80 }` it is not the
+     * same one as the `port` of `$base`, although that is its `definition`. One that is read is the
+     * key that its value comes from. There are more if that depends on a condition.
+     */
+    readonly definitions: readonly Location[];
     /** The value that it read, or that it has after the statement that sets it. */
     readonly entry: Entry;
     /** The value before the statement that sets it. The same as `entry` if it is only read. */
@@ -559,8 +601,11 @@ export interface Analysis {
      */
     isInInvalidText(name: string): boolean;
 
-    /** Every use in the file of a variable, or of a key by its definition, also from another file. */
-    occurrencesOf(target: Variable | Location): Occurrence[];
+    /**
+     * Every use in the file of a variable, or of a key by its definition, also from another file.
+     * `Workspace.references()` finds the ones in all files.
+     */
+    occurrencesOf(target: Variable | Location | Occurrence): Occurrence[];
 
     /** The variables that can be used at an offset, by name. */
     variablesAt(offset: number): Map<string, VisibleVariable>;

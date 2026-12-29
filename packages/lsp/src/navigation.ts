@@ -85,11 +85,11 @@ export function highlights(
     offset: number,
 ): DocumentHighlight[] | null {
     const occurrence = analysis.occurrenceAt(offset);
-    const target = occurrence?.variable ?? occurrence?.definition;
-    if (target === undefined) {
+    const uses = occurrence === undefined ? [] : analysis.occurrencesOf(occurrence);
+    if (uses.length === 0) {
         return null;
     }
-    return analysis.occurrencesOf(target).map(({ range, role }) => ({
+    return uses.map(({ range, role }) => ({
         range: toRange(range, document),
         kind:
             role === "declare" || role === "write"

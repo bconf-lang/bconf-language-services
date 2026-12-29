@@ -16,7 +16,7 @@ A workspace holds the files that are open, and asks its host for the ones that t
 named by their URL.
 
 ```js
-import { Workspace } from "@bconf/language-service";
+import { Workspace, applyEdits } from "@bconf/language-service";
 
 const workspace = new Workspace({
     // Can also return a promise, or `{ status: "not-allowed" }`. `source` can also be the bytes of
@@ -72,6 +72,14 @@ const occurrence = analysis.occurrenceAt(41);
 occurrence.role; // "read"
 analysis.occurrencesOf(occurrence.variable); // Where the variable is declared and used
 analysis.variablesAt(41); // Everything that can be used there
+
+// Names in every file. A host can have `list()`, which returns the files of a project to look in.
+await workspace.references("file:///app/main.bconf", 41);
+const result = await workspace.rename("file:///app/main.bconf", 41, "$config");
+result.status; // "renamed", or "refused" with a `reason`
+for (const { source, edits } of result.files) {
+    applyEdits(source, edits); // The new text. The workspace changes nothing itself.
+}
 
 // Statements. The ones that assign a value also say what was there before.
 analysis.assignments.filter(({ target }) => target?.before.exists === "yes");

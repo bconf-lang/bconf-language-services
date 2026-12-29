@@ -4,7 +4,8 @@ import { BconfError, type DirectiveDefinition, type ModifierFn } from "bconfjs/c
 import { Parser } from "bconfjs/tooling";
 import { describe, expect, test } from "vitest";
 import { compare, evaluate, type Actual } from "./compare.ts";
-import { analyze, listProblems } from "./helpers.ts";
+import { Workspace, applyEdits, type Analysis } from "@bconf/language-service";
+import { APP, analyze, createHost, listProblems, show } from "./helpers.ts";
 
 type Example = { name: string; source: string; files: Record<string, string> };
 
@@ -107,4 +108,52 @@ describe("the examples of the spec", () => {
             expect.stringContaining("Environment variable `INVALID_NAME` is not set"),
         ]);
     });
+});
+
+const writeInteger = (_: string, value: unknown): unknown =>
+    typeof value === "bigint" ? String(value) : value;
+
+/** What a file evaluates to, with another name for one of its variables. */
+function showKeys({ root }: Analysis, from: string, to: string): string {
+    const entries = root.keys().map((name) => [name, show(root.get({ type: "key", name }).value)]);
+    return JSON.stringify(entries, writeInteger).replaceAll(`"${from}"`, `"${to}"`);
+}
+
+test("renaming a variable of an example does not change what it means", async () => {
+    let count = 0;
+    for (const { source, files } of ["spec.md", "builtins.md", "types.md"].flatMap(readExamples)) {
+        const workspace = new Workspace({
+            ...createHost(files),
+            list: (): string[] => Object.keys(files).map((name) => `file:///${name}`),
+        });
+        workspace.open(APP, source);
+        const before = (await workspace.analyze(APP))!;
+        for (const { segment, range, definitions } of before.occurrences) {
+            if (segment.type !== "variable" || definitions.length === 0) {
+                continue;
+            }
+            const result = await workspace.rename(APP, range.from, "$renamed");
+            if (result.status === "refused") {
+                throw new Error(`${result.reason}\n${source}`);
+            }
+            const edits = result.files.find(({ file }) => file === APP)?.edits ?? [];
+            const after = await analyze(applyEdits(source, edits), {
+                ...files,
+                ...Object.fromEntries(
+                    result.files.map((changed) => [
+                        changed.file.slice("file:///".length),
+                        applyEdits(changed.source, changed.edits),
+                    ]),
+                ),
+            });
+            const actual = showKeys(after, "$renamed", segment.name);
+            expect(actual, source).toBe(showKeys(before, "$renamed", segment.name));
+            expect(
+                after.documentProblems.map(({ code }) => code),
+                source,
+            ).toEqual(before.documentProblems.map(({ code }) => code));
+            count += 1;
+        }
+    }
+    expect(count).toBeGreaterThan(200);
 });

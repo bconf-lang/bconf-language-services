@@ -194,12 +194,16 @@ export class State {
                         status,
                         assigned,
                         exists: "yes",
+                        assignedKey: { file: this.#module.file, range },
                     });
                 } else {
                     child = this.#openChild(view, target, before, node, next, status, frame);
                 }
                 const slot = target && container.slotOf(target);
                 if (slot !== undefined) {
+                    if (before.exists === "no") {
+                        slot.key ??= { file: this.#module.file, range };
+                    }
                     slot.definition ??= before.slot?.definition ?? {
                         file: this.#module.file,
                         range,
@@ -268,8 +272,7 @@ export class State {
             child = value;
         } else {
             const base = value instanceof Container ? this.view(value) : value;
-            const isCopied = base instanceof View && base.kind === kind;
-            child = Container.from(kind, isCopied ? base : undefined);
+            child = Container.from(kind, base);
         }
 
         view.container.write(segment, {
@@ -296,12 +299,18 @@ export class State {
             isDirect = false,
             exists,
             definition,
+            assignedKey,
+            source,
         }: {
             status: Write["status"];
             assigned: Result;
             isDirect?: boolean;
             exists?: Write["exists"];
             definition?: Location | undefined;
+            /** The key in the statement, if it has one for this. */
+            assignedKey?: Location | undefined;
+            /** The block that it was copied from by a spread, or the key that it was read from. */
+            source?: View | Location | undefined;
         },
     ): Slot {
         let { value } = assigned;
@@ -327,17 +336,26 @@ export class State {
             exists: existence,
         });
         slot.definition ??= definition;
+        if (assignedKey !== undefined) {
+            slot.key ??= assignedKey;
+        }
+        const write = slot.writes.at(-1) as Write;
+        write.key = source ?? slot.key;
         return slot;
     }
 
-    /** Adds a write that can be of any key. */
-    writeUnclear(container: Container, statement: StatementRef): void {
+    /**
+     * Adds a write that can be of any key.
+     *
+     * @param source The block that the keys are from, if that is what is not known
+     */
+    writeUnclear(container: Container, statement: StatementRef, source?: StoredValue): void {
         container.unclear.push({
             time: this.time,
             statement,
             type: "whole",
             status: "possible",
-            assigned: { value: ANYTHING },
+            assigned: { value: source ?? ANYTHING },
             isDirect: false,
             value: ANYTHING,
             exists: "maybe",
