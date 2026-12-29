@@ -74,7 +74,7 @@ describe("hover", () => {
     test("shows the value of a variable, and where it was set", async () => {
         const result = await hover("$port = 80\nport = $po|rt");
         expect(result).toContain("```bconf\n$port = 80\n```");
-        expect(result).toContain("- Set by `$port = 80` ([line 1](");
+        expect(result).toContain("Set on [line 1](");
         expect(result).toContain(".bconf#L1)");
     });
 
@@ -82,12 +82,16 @@ describe("hover", () => {
         expect(await hover("po|rt = 80")).toBe("```bconf\nport = 80\n```");
     });
 
+    test("says in how many places a value is set", async () => {
+        const source = '$a = 1\n$a = 2\n$a ?= 3\nb = $a\nc = ref("|b")';
+        // Other editors than the extension cannot do anything with a link.
+        expect(await hover(source)).toBe("```bconf\nb = 2\n```\n\nSet in 2 places");
+    });
+
     test("follows a value into an imported file", async () => {
         const result = await hover('$base = @import "./base.bconf"\nx = $base.server.po|rt');
         expect(result).toContain("```bconf\n$base.server.port = 8080\n```");
-        expect(result).toContain("Set by `$port = 8080` ([base\\.bconf:1](");
-        expect(result).toContain("Through `port = $port` ([base\\.bconf:3](");
-        expect(result).toContain('Through `$base = @import "./base.bconf"`');
+        expect(result).toContain("Set in [base\\.bconf:1](");
     });
 
     test("writes blocks and arrays out", async () => {
@@ -98,13 +102,13 @@ describe("hover", () => {
 
     test("says that a value is unknown, and never shows an environment variable", async () => {
         const value = await hover('a = env("BCONF_SECRET")\nb = ref("|a")');
-        expect(value).toContain("Unknown value: a string.");
+        expect(value).toContain("```bconf\na: string\n```");
         expect(value).not.toContain("do-not-show");
     });
 
     test("says when a value may not exist", async () => {
         const source = '$a = (bool(env("X")) => { b = 1 } | {})\nx = $a.‸b';
-        expect(await hover(source)).toContain("It may not exist.");
+        expect(await hover(source)).toContain("$a.b?: any");
     });
 
     test("shows the signature of a built-in modifier", async () => {
@@ -117,9 +121,8 @@ describe("hover", () => {
     test("keeps text from a document in code", async () => {
         const text = "![x](http://localhost/a) ``` ````";
         const value = await hover(`$a = "${text}"\nb = |$a`);
-        const [fence, ticks] = ["`".repeat(5), "`".repeat(5)];
+        const fence = "`".repeat(5);
         expect(value).toContain(`${fence}bconf\n$a = "${text}"\n${fence}\n`);
-        expect(value).toContain(`- Set by ${ticks}$a = "${text}"${ticks}`);
     });
 
     test("has nothing for what has no value", async () => {

@@ -301,6 +301,20 @@ function listFrom(steps: readonly TraceStep[], depth: number): TracedStatement[]
     return statements;
 }
 
+/**
+ * Lists the statements that set the value or a part of it, also if a later one replaced it. This
+ * leaves out what only passed it on, and a `?=` that did nothing.
+ */
+export function listPlaces(steps: readonly TraceStep[]): TracedLocation[] {
+    const places = new Map<string, TracedLocation>();
+    for (const { status, location } of steps) {
+        if (status !== "skipped") {
+            places.set(`${location.range.from} ${location.file}`, location);
+        }
+    }
+    return [...places.values()];
+}
+
 /** How many times a value was changed after it was first set. */
 export function countChanges(steps: readonly TraceStep[]): number {
     const applied = groupByLink(

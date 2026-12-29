@@ -3,12 +3,13 @@ import {
     findPairs,
     summarizeType,
     summarizeValue,
+    writeEntry,
     writeSignature,
     writeValue,
     type Analysis,
     type Completion,
 } from "@bconf/language-service";
-import { analyze } from "../test/helpers.ts";
+import { analyze, readPath } from "../test/helpers.ts";
 
 /** Analyzes a document in which `‸` marks a position. */
 async function at(marked: string): Promise<{ analysis: Analysis; offset: number }> {
@@ -185,7 +186,7 @@ test("writes values and types", async () => {
             "{",
             "    a = {",
             "        b = [ ... ]",
-            "        c = <unknown string>",
+            "        c: string",
             "    }",
             "    t = @type array :: string",
             "}",
@@ -196,6 +197,28 @@ test("writes values and types", async () => {
     const type = analysis.get([{ type: "key", name: "t" }]).value;
     expect(summarizeValue(type)).toBe("@type array :: string");
     expect(type.kind === "block" && type.type && summarizeType(type.type)).toBe("array :: string");
+});
+
+test("writes what is not known", async () => {
+    const analysis = await analyze(
+        'a = { ...x(); b = 1 }\nc = [env("X"), 2]\nd = x()\n$e = (x() => { f = 1 } | {})',
+    );
+    expect(writeValue(analysis.root)).toBe(
+        [
+            "{",
+            "    a = {",
+            "        b = 1",
+            "        ...",
+            "    }",
+            "    c = [<string>, 2]",
+            "    d: any",
+            "    $e: block",
+            "}",
+        ].join("\n"),
+    );
+    expect(writeEntry("$e.f", { exists: "maybe", value: analysis.get(readPath("d")).value })).toBe(
+        "$e.f?: any",
+    );
 });
 
 test("finds the pairs of brackets", async () => {

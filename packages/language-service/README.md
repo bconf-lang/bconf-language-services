@@ -146,7 +146,9 @@ writeSignature(call.name, call.signature).text; // env(name: string, fallback?: 
 A completion for a key of a type also has its `type`, `isRequired`, `isDeprecated` and `description`. A
 description is Markdown if `isBuiltin` is `true`. Otherwise it is text from a document, so escape it
 before you show it as anything else. `functionAt()`, `builtinTypeAt()` and `importAt()` say what is at an
-offset. `writeValue()`, `summarizeValue()` and `summarizeType()` write what the service finds as bconf.
+offset. `writeEntry()`, `writeValue()`, `summarizeValue()` and `summarizeType()` write what the service finds
+as bconf, such as `port = 80`, or `host?: string` for a value that is not known and may not exist. `listPlaces()`
+has the statements of a trace that set the value.
 
 `BUILTIN_TYPES`, `detailsOf()`, `DECLARATION_DETAILS` and `DIRECTIVE_OPTIONS` describe what the language
 itself has, and `alternatives()` lists the types in a union. The `data` of a type is what

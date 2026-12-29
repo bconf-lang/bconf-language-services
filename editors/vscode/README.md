@@ -15,8 +15,8 @@ complex configurations. It supports version 0.7 of the spec.
     - modifiers and directives that are neither built in nor declared with `@declare`, and calls that do
       not fit the declaration
     - what is valid but probably a mistake, see [Lint rules](#lint-rules)
-- Hovering over a key or variable shows its value, its type and description, and where the value comes
-  from, also from imported files. Hovering over a built-in modifier or a declared function shows its
+- Hovering over a key or variable shows its value or type, its description, and where it is set, also in
+  imported files. If that is in several places, clicking on it shows all of them. Hovering over a built-in modifier or a declared function shows its
   signature.
 - Go to definition, also in imported files, and links on the paths of imports.
 - Completion of variables, of keys after a dot and in `ref()`, of the keys and values that a schema

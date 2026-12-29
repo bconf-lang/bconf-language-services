@@ -158,7 +158,7 @@ describe("hover", () => {
             "```bconf\nbuild(options: block): int : { min = 0 }\n```\n\nBuilds \\<it\\>",
         );
         expect(await hover("@l‸og now")).toContain("@log(when: word)");
-        expect(await hover("$‸n = build({ fast = true })")).toContain("@type int : { min = 0 }");
+        expect(await hover("$‸n = build({ fast = true })")).toContain("$n: int : { min = 0 }");
     });
 });
 

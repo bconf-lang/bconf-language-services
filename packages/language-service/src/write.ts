@@ -2,7 +2,16 @@
 
 import { formatPath } from "./syntax.ts";
 import { KINDS, writeData } from "./type-info.ts";
-import type { Kind, Parameter, Range, Segment, Signature, TypeInfo, Value } from "./types.ts";
+import type {
+    Entry,
+    Kind,
+    Parameter,
+    Range,
+    Segment,
+    Signature,
+    TypeInfo,
+    Value,
+} from "./types.ts";
 
 /** Longer types are written as their kind where there is only room for one line. */
 const MAX_TYPE = 80;
@@ -11,11 +20,11 @@ const MAX_ENTRIES = 20;
 /** How deeply blocks and arrays are written out. */
 const MAX_NESTING = 2;
 
-/** @returns A value in a few words */
+/** @returns A value in a few words, or its type if it is not known */
 export function summarizeValue(value: Value): string {
     switch (value.kind) {
         case "unknown":
-            return `unknown ${describeUnknown(value)}`.trimEnd();
+            return writeUnknown(value);
         case "block":
             return value.type === undefined ? "block" : `@type ${summarizeType(value.type)}`;
         case "array":
@@ -25,8 +34,9 @@ export function summarizeValue(value: Value): string {
     }
 }
 
-function describeUnknown({ kinds, types: [type] }: Extract<Value, { kind: "unknown" }>): string {
-    return type === undefined ? (kinds.length === 1 && kinds[0]) || "" : summarizeType(type);
+/** @returns What a value can be, such as `string` or `int | float` */
+function writeUnknown({ kinds, types: [type] }: Extract<Value, { kind: "unknown" }>): string {
+    return writeTypeOrKinds(type, kinds);
 }
 
 /** @returns A type in one line */
@@ -36,13 +46,32 @@ export function summarizeType(type: TypeInfo): string {
 }
 
 /**
- * Writes a value like bconf does. What is not known is in angle brackets, and a comment says what
- * may be missing or left out.
+ * Writes a name with its value, such as `port = 80`. If the value is not known, it has what it can
+ * be instead, as in `host: string`. A `?` is after a name that may not exist.
  */
-export function writeValue(value: Value, depth = 0): string {
+export function writeEntry(name: string, entry: Entry): string {
+    return writeEntryAt(name, entry, 0);
+}
+
+function writeEntryAt(name: string, { exists, value }: Entry, depth: number): string {
+    const optional = exists === "yes" ? "" : "?";
+    return value.kind === "unknown"
+        ? `${name}${optional}: ${writeUnknown(value)}`
+        : `${name}${optional} = ${writeValueAt(value, depth)}`;
+}
+
+/**
+ * Writes a value like bconf does. Where it is not known, it has what it can be in angle brackets,
+ * and `...` stands for other keys or items that there may be.
+ */
+export function writeValue(value: Value): string {
+    return writeValueAt(value, 0);
+}
+
+function writeValueAt(value: Value, depth: number): string {
     switch (value.kind) {
         case "unknown":
-            return value.kinds.length === 1 ? `<unknown ${value.kinds[0]}>` : "<unknown>";
+            return `<${writeUnknown(value)}>`;
         case "block": {
             if (value.type !== undefined) {
                 const { type } = value;
@@ -53,21 +82,21 @@ export function writeValue(value: Value, depth = 0): string {
                 ...value.variables().map((name): Segment => ({ type: "variable", name })),
             ];
             if (segments.length === 0) {
-                return value.isComplete ? "{}" : "{ <unknown> }";
+                return value.isComplete ? "{}" : "{ ... }";
             }
             if (depth >= MAX_NESTING) {
                 return "{ ... }";
             }
-            const lines = segments.slice(0, MAX_ENTRIES).map((segment) => {
-                const entry = value.get(segment);
-                const note = entry.exists === "yes" ? "" : " // may not exist";
-                return `${formatPath([segment])} = ${writeValue(entry.value, depth + 1)}${note}`;
-            });
+            const lines = segments
+                .slice(0, MAX_ENTRIES)
+                .map((segment) =>
+                    writeEntryAt(formatPath([segment]), value.get(segment), depth + 1),
+                );
             if (segments.length > MAX_ENTRIES) {
                 lines.push(`// and ${segments.length - MAX_ENTRIES} more`);
             }
             if (!value.isComplete) {
-                lines.push("// and maybe more");
+                lines.push("...");
             }
             return `{\n${indent(lines.join("\n"))}\n}`;
         }
@@ -78,7 +107,7 @@ export function writeValue(value: Value, depth = 0): string {
             }
             const count = Math.min(length, MAX_ENTRIES);
             const items = Array.from({ length: count }, (_, index) =>
-                writeValue(value.get(index).value, depth + 1),
+                writeValueAt(value.get(index).value, depth + 1),
             );
             if (length > MAX_ENTRIES) {
                 items.push(`// and ${length - MAX_ENTRIES} more`);

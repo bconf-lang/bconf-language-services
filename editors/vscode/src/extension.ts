@@ -4,12 +4,18 @@ import {
     LanguageClient,
     State,
     TransportKind,
+    type Location,
+    type Position,
     type ServerOptions,
 } from "vscode-languageclient/node";
 import { allowImport, allowedImports, watchPermissions } from "./permissions.ts";
+import { showPlaces } from "./places.ts";
 
 // Everything about the language comes from the server, which tells the client what it can do. New
 // features of the server therefore work here without changes.
+
+/** The only command that a hover can link to. */
+const SHOW_PLACES = "bconf.showPlaces";
 
 let client: LanguageClient | undefined;
 
@@ -32,6 +38,11 @@ export function activate(context: vscode.ExtensionContext): Promise<void> {
         vscode.commands.registerCommand("bconf.restartServer", restart),
         vscode.commands.registerCommand("bconf.allowImport", (entry: unknown) =>
             allowImport(vscode, entry),
+        ),
+        vscode.commands.registerCommand(
+            SHOW_PLACES,
+            (uri: string, position: Position, locations: Location[]) =>
+                showPlaces(vscode, uri, position, locations),
         ),
         ...watchPermissions(vscode, sendSettings),
         vscode.workspace.onDidChangeConfiguration(async (event) => {
@@ -103,10 +114,12 @@ function createClient(
             { scheme: "untitled", language: "bconf" },
         ],
         outputChannel,
+        markdown: { isTrusted: { enabledCommands: [SHOW_PLACES] } },
         // Read again every time the server starts.
         initializationOptions: () => ({
             ...serverSettings(),
             canAllowImports: true,
+            canShowPlaces: true,
         }),
     });
 }

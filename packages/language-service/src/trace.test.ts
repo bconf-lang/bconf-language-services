@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import {
     countChanges,
     formatPath,
+    listPlaces,
     listStatements,
     type Analysis,
     type Trace,
@@ -255,6 +256,11 @@ describe("listStatements", () => {
         );
         expect(statements.at(-1)).toContain(source);
     });
+});
+
+test("listPlaces has what set the value, and not what passed it on", async () => {
+    const { steps } = await traceValue("$a = 1\nb = $a\nb = 2\nb ?= 3", "b");
+    expect(listPlaces(steps).map(({ source }) => source)).toEqual(["$a = 1", "b = 2"]);
 });
 
 describe("countChanges", () => {

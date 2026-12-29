@@ -200,6 +200,10 @@ document has at that moment. If the text changes before the answer is ready, the
 positions would not fit anymore. What the server shows of a document is in code or
 escaped, so that a viewer of Markdown does not load an image that a file names.
 
+Where the protocol has nothing for a feature, the editor can say in the initialization options that it runs a
+command, and the server then links to it. `bconf.showPlaces` shows the places where a value is set. The
+extension only trusts this one command in Markdown.
+
 ## Safety
 
 - **Environment variables are never read.** The result of `env()` is unknown, so that a secret cannot

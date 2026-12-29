@@ -61,6 +61,7 @@ export function startServer(connection: Connection, { version }: { version: stri
     let canRefreshLenses = false;
     /** Whether the editor can keep what the user allows. */
     let canAllowImports = false;
+    let canShowPlaces = false;
 
     connection.onInitialize((params: InitializeParams): InitializeResult => {
         const { capabilities } = params;
@@ -68,6 +69,7 @@ export function startServer(connection: Connection, { version }: { version: stri
         remote.allow(toStrings(options?.allowedImports));
         workspace.setLint(toLintOptions(options?.lint));
         canAllowImports = options?.canAllowImports === true;
+        canShowPlaces = options?.canShowPlaces === true;
         canRefreshLenses = capabilities.workspace?.codeLens?.refreshSupport ?? false;
         canWatchFiles = capabilities.workspace?.didChangeWatchedFiles?.dynamicRegistration ?? false;
         canChangeFolders = capabilities.workspace?.workspaceFolders ?? false;
@@ -227,7 +229,13 @@ export function startServer(connection: Connection, { version }: { version: stri
 
     connection.onHover(({ textDocument, position }) =>
         answer(textDocument.uri, (analysis, document) =>
-            hover(analysis, document, document.offsetAt(position), load),
+            hover({
+                analysis,
+                document,
+                offset: document.offsetAt(position),
+                load,
+                canShowPlaces,
+            }),
         ),
     );
 
@@ -344,6 +352,8 @@ type InitializationOptions = {
     lint?: unknown;
     /** Whether the editor runs `bconf.allowImport`, which only its own extension does. */
     canAllowImports?: unknown;
+    /** Whether the editor runs `bconf.showPlaces`, which only its own extension does. */
+    canShowPlaces?: unknown;
 };
 
 function toStrings(value: unknown): string[] {
