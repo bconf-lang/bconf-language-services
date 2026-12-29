@@ -108,7 +108,42 @@ export type IgnoreComment = {
 export type FileHost = {
     /** An error that it throws is the same as `not-found`. */
     read(file: string): FileResult | Promise<FileResult>;
+    /**
+     * Every file of the project, which is where `Workspace.references()` and `rename()` look for
+     * uses. Without it, they only know the files that are open and what those import.
+     */
+    list?(): readonly string[] | Promise<readonly string[]>;
+    /**
+     * Whether a file belongs to the project, so that a rename can change it. Without it, only files
+     * that are listed or open do.
+     */
+    isInProject?(file: string): boolean;
 };
+
+// --- References
+
+/** A use of a name in one of the files. */
+export type Reference = Location & {
+    role: Occurrence["role"];
+    /** Whether it is one of the places that define it. */
+    isDefinition: boolean;
+};
+
+export type TextEdit = { range: Range; text: string };
+
+/** What a rename changes in one file. */
+export type FileEdit = {
+    file: string;
+    /** The text that the edits are for. */
+    source: string;
+    /** In source order. */
+    edits: TextEdit[];
+};
+
+export type RenameResult =
+    | { status: "renamed"; files: FileEdit[] }
+    /** `place` is the name that is in the way, if that is the reason. */
+    | { status: "refused"; reason: string; place?: Location };
 
 export type FileResult =
     /**
@@ -282,6 +317,11 @@ export interface Occurrence {
      * Missing for items, and for names that are not known to exist.
      */
     readonly definition: Location | undefined;
+    /**
+     * Every place that can be the definition, such as one in each branch of a resolver.
+     * `definition` is missing if that is not certain.
+     */
+    readonly definitions: readonly Location[];
     /** The value that it read, or that it has after the statement that sets it. */
     readonly entry: Entry;
     /** The value before the statement that sets it. The same as `entry` if it is only read. */
@@ -326,6 +366,12 @@ export interface Resolver {
     /** Whether it is evaluated. */
     readonly isReached: Existence;
 }
+
+/**
+ * Two definitions of what became the same key or variable. In `{ port = 80; ...$base }`, the `port`
+ * of the block and the one of `$base` are.
+ */
+export type NameLink = readonly [Location, Location];
 
 /** A name that can be used at a position. It may not exist if a condition decides that. */
 export type VisibleVariable = Entry & { variable: Variable };
@@ -486,6 +532,8 @@ export interface Analysis {
     readonly calls: readonly Call[];
     /** Every `@declare` in the file and in the files that it imports. */
     readonly declarations: readonly FunctionDeclaration[];
+    /** Names that have more than one definition because of a statement in the file. */
+    readonly links: readonly NameLink[];
     /**
      * Whether a `ref()` or `defined()` reads a path that is not written in the document as it is.
      * No occurrence shows what it reads.
@@ -506,8 +554,11 @@ export interface Analysis {
      */
     isInInvalidText(name: string): boolean;
 
-    /** Every use in the file of a variable, or of a key by its definition, also from another file. */
-    occurrencesOf(target: Variable | Location): Occurrence[];
+    /**
+     * Every use in the file of a variable, or of a key by its definition, also from another file.
+     * `Workspace.references()` finds the ones in all files.
+     */
+    occurrencesOf(target: Variable | Location | Occurrence): Occurrence[];
 
     /** The variables that can be used at an offset, by name. */
     variablesAt(offset: number): Map<string, VisibleVariable>;

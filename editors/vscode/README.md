@@ -22,6 +22,7 @@ complex configurations. It supports version 0.7 of the spec.
 - Completion of variables, of keys after a dot and in `ref()`, of the keys and values that a schema
   allows, of types and their details, and of built-in and declared functions, with help for their
   arguments.
+- Find all references and rename, for variables and keys in every file of the workspace.
 - Highlighting every use of a variable or key, an outline, and folding.
 - Toggling comments, matching and closing brackets and quotes, and indentation.
 

@@ -7,6 +7,7 @@ import { findBlockTypes, findDirective, findTypes, typesOfArgument } from "./exp
 import { findIgnoreComments, lint } from "./lint.ts";
 import { collectImports, findHidden } from "./problems.ts";
 import { OccurrenceRecord, ViewInfo, find, present } from "./present.ts";
+import { findOccurrences } from "./references.ts";
 import type { Module, Scope } from "./state.ts";
 import { rangeOf } from "./syntax.ts";
 import { Tracer } from "./trace.ts";
@@ -23,6 +24,7 @@ import type {
     Import,
     LintOptions,
     Location,
+    NameLink,
     Occurrence,
     OpenDirective,
     Problem,
@@ -179,13 +181,12 @@ export class FileAnalysis implements Analysis {
         return this.#isHidden(name);
     }
 
-    occurrencesOf({ file, range }: Variable | Location): Occurrence[] {
-        return this.occurrences.filter(
-            ({ definition }) =>
-                definition?.file === file &&
-                definition.range.from === range.from &&
-                definition.range.to === range.to,
-        );
+    get links(): readonly NameLink[] {
+        return this.module.links;
+    }
+
+    occurrencesOf(target: Variable | Location | Occurrence): Occurrence[] {
+        return findOccurrences(this, target);
     }
 
     variablesAt(offset: number): Map<string, VisibleVariable> {

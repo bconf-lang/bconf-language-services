@@ -19,6 +19,7 @@ import {
     Container,
     Unknown,
     View,
+    findDefinitions,
     isComplete,
     namesIn,
     resolvePlace,
@@ -53,6 +54,13 @@ export class OccurrenceRecord implements Occurrence {
         return variable === undefined
             ? resolvePlace(place).slot?.definition
             : { file: variable.file, range: variable.range };
+    }
+
+    get definitions(): Location[] {
+        const { place, variable } = this;
+        return variable === undefined
+            ? findDefinitions(place)
+            : [{ file: variable.file, range: variable.range }];
     }
 
     get entry(): Entry {

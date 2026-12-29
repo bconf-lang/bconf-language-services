@@ -18,6 +18,8 @@ It also has:
 - hover, with the value of a key or variable, where it comes from, its type and the `desc` of that, and
   the signatures of built-in modifiers and declared functions
 - go to definition, also in imported files, and links on the paths of imports
+- find all references and rename, for variables and keys in every file of the project, see
+  [Renaming](#renaming)
 - completion of variables, of keys after a dot and in `ref()`, of the keys and values that a schema
   allows, of types and their details, and of built-in and declared functions, with help for their
   arguments
@@ -75,6 +77,22 @@ Nothing is reported if it depends on something that is not known, such as an imp
 `null` and `false` can be replaced with any other type, and a default for a key that comes from an import
 or a spread is fine.
 
+## Renaming
+
+A name is changed in every `.bconf` file of the folders that are open, other than the ones in hidden folders
+and `node_modules`. This includes the paths in `ref("server.port")` and `defined("server.port")`. If two keys
+become the same one, such as in `{ port = 80; ...$base }`, both are renamed.
+
+These stay as they are, so check them yourself:
+
+- names that depend on something unknown, such as `$config.host` after
+  `$config = @import "./${env("NAME")}.bconf"`
+- names that are put together from values, such as `"${$name}_port"`
+- keys in a `@type` or `@schema` that describe the renamed key
+- comments, and files outside of the open folders
+
+It is refused if the new name is already used for something else in the same place.
+
 ## Remote imports
 
 The server makes no requests unless you allow them, so the values of an import such as
@@ -113,7 +131,7 @@ A workspace holds the files that are open, and asks its host for the ones that t
 named by their URL.
 
 ```js
-import { Workspace } from "bconf-lsp/service";
+import { Workspace, applyEdits } from "bconf-lsp/service";
 
 const workspace = new Workspace({
     // Can also return a promise, or `{ status: "not-allowed" }`. `source` can also be the bytes of
@@ -165,6 +183,14 @@ const occurrence = analysis.occurrenceAt(41);
 occurrence.role; // "read"
 analysis.occurrencesOf(occurrence.variable); // Where the variable is declared and used
 analysis.variablesAt(41); // Everything that can be used there
+
+// Names in every file. A host can have `list()`, which returns the files of a project to look in.
+await workspace.references("file:///app/main.bconf", 41);
+const result = await workspace.rename("file:///app/main.bconf", 41, "$config");
+result.status; // "renamed", or "refused" with a `reason`
+for (const { source, edits } of result.files) {
+    applyEdits(source, edits); // The new text. The workspace changes nothing itself.
+}
 
 // Statements. The ones that assign a value also say what was there before.
 analysis.assignments.filter(({ target }) => target?.before.exists === "yes");

@@ -163,6 +163,9 @@ function exportStatement(
             assigned: { value, place },
             isDirect: true,
         });
+        if (outer.isReached !== "yes") {
+            state.link(slot.variable, variable);
+        }
         // The last export with a name is the one that other files see.
         slot.variable = variable;
     }

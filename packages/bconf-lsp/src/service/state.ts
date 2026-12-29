@@ -19,6 +19,7 @@ import type {
     Existence,
     Import,
     Location,
+    NameLink,
     Problem,
     Range,
     Resolver,
@@ -31,6 +32,8 @@ import {
     View,
     canBe,
     shouldBe,
+    findDefinitions,
+    isSameLocation,
     join,
     lookup,
     normalizeIndex,
@@ -72,6 +75,7 @@ export type Module = {
     /** The calls of functions that are not built in. */
     customCalls: CustomCall[];
     schemas: SchemaRecord[];
+    links: NameLink[];
     /** Whether a `ref()` reads a path that is not known, so that it can be any key or variable. */
     hasUnknownReads: boolean;
 };
@@ -181,6 +185,11 @@ export class State {
                 const target = normalizeIndex(view, segment);
                 const before = lookup(view, segment);
                 role = before.exists === "no" ? "declare" : "write";
+                // Only one of them is kept in the slot.
+                const others =
+                    before.exists === "maybe" || container.unclear.length > 0
+                        ? findDefinitions({ view, path: [segment] })
+                        : [];
                 let child: Container | undefined;
                 if (target === undefined) {
                     if (before.exists === "no") {
@@ -213,6 +222,7 @@ export class State {
                         );
                         ({ variable } = slot);
                     }
+                    others.forEach((other) => this.link(variable ?? slot.definition, other));
                 }
                 container = child;
             }
@@ -256,8 +266,7 @@ export class State {
             child = value;
         } else {
             const base = value instanceof Container ? this.view(value) : value;
-            const isCopied = base instanceof View && base.kind === kind;
-            child = Container.from(kind, isCopied ? base : undefined);
+            child = Container.from(kind, base);
         }
 
         view.container.write(segment, {
@@ -315,17 +324,32 @@ export class State {
             exists: existence,
         });
         slot.definition ??= definition;
+        this.link(slot.definition, definition);
         return slot;
     }
 
-    /** Adds a write that can be of any key. */
-    writeUnclear(container: Container, statement: StatementRef): void {
+    /** Keeps that two names are the same one from now on, although both are defined. */
+    link(left: Location | undefined, right: Location | undefined): void {
+        if (left !== undefined && right !== undefined && !isSameLocation(left, right)) {
+            this.#module.links.push([
+                { file: left.file, range: left.range },
+                { file: right.file, range: right.range },
+            ]);
+        }
+    }
+
+    /**
+     * Adds a write that can be of any key.
+     *
+     * @param source The block that the keys are from, if that is what is not known
+     */
+    writeUnclear(container: Container, statement: StatementRef, source?: StoredValue): void {
         container.unclear.push({
             time: this.time,
             statement,
             type: "whole",
             status: "possible",
-            assigned: { value: ANYTHING },
+            assigned: { value: source ?? ANYTHING },
             isDirect: false,
             value: ANYTHING,
             exists: "maybe",

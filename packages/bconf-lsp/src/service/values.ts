@@ -50,10 +50,17 @@ export class Unknown {
     kinds: readonly Kind[];
     /** Every type that it matches, as far as a declaration says so. */
     types: readonly TypeInfo[];
+    /** Blocks and arrays that it can be. There can be others. */
+    candidates: readonly (Container | View)[];
 
-    constructor(kinds: readonly Kind[], types: readonly TypeInfo[] = []) {
+    constructor(
+        kinds: readonly Kind[],
+        types: readonly TypeInfo[] = [],
+        candidates: readonly (Container | View)[] = [],
+    ) {
         this.kinds = kinds;
         this.types = types;
+        this.candidates = candidates;
     }
 
     /** @returns What is known about a value that matches the types */
@@ -118,7 +125,43 @@ export function join(results: readonly Result[]): Result {
         return { value: ANYTHING };
     }
     const kinds = new Set(results.flatMap(({ value }) => kindsOf(value)));
-    return { value: new Unknown(KINDS.filter((kind) => kinds.has(kind))) };
+    return {
+        value: new Unknown(
+            KINDS.filter((kind) => kinds.has(kind)),
+            [],
+            findCandidates(results),
+        ),
+    };
+}
+
+/** How many blocks and arrays an unknown value keeps. */
+const MAX_CANDIDATES = 100;
+
+function findCandidates(results: readonly Result[]): (Container | View)[] {
+    const candidates: (Container | View)[] = [];
+    for (const { value } of results) {
+        const added =
+            value instanceof Unknown ? value.candidates : isPrimitive(value) ? [] : [value];
+        for (const candidate of added) {
+            if (candidates.length === MAX_CANDIDATES) {
+                return candidates;
+            }
+            if (!candidates.some((other) => isSameContainer(other, candidate))) {
+                candidates.push(candidate);
+            }
+        }
+    }
+    return candidates;
+}
+
+function isSameContainer(left: Container | View, right: Container | View): boolean {
+    return (
+        left === right ||
+        (left instanceof View &&
+            right instanceof View &&
+            left.container === right.container &&
+            left.time === right.time)
+    );
 }
 
 function isSame(left: StoredValue, right: StoredValue): boolean {
@@ -196,6 +239,8 @@ export class Container {
     unclear: Write[] = [];
     /** Has every key and item that is not in `slots`. */
     base: View | undefined;
+    /** The unknown value that it was before a part of it was set. */
+    unknownBase: Unknown | undefined;
     /** Has every variable that is not in `variables`. */
     variableBase: View | undefined;
     /** The statement that brought `base` here. */
@@ -216,11 +261,13 @@ export class Container {
     /**
      * Creates what a copy or unknown value becomes once a part of it is changed.
      *
-     * @param base `undefined` for an unknown value
+     * @param value What it was, which is unknown if it is something else
      */
-    static from(kind: "block" | "array", base: View | undefined): Container {
+    static from(kind: "block" | "array", value?: StoredValue): Container {
         const container = new Container(kind);
+        const base = value instanceof View && value.kind === kind ? value : undefined;
         container.base = base;
+        container.unknownBase = value instanceof Unknown ? value : undefined;
         container.variableBase = base?.isCopy ? undefined : base;
         container.isOpen = base === undefined;
         container.length = base?.container.length;
@@ -378,6 +425,83 @@ export function resolvePlace({ view, path }: Place): Found {
         }
     }
     return exists === last.exists ? last : { ...last, exists };
+}
+
+/** How many blocks and arrays are looked at to find where one name is defined. */
+const MAX_DEFINITION_WORK = 1000;
+
+/**
+ * Finds every place that defines what is at the end of a path. There can be more than one if the
+ * path goes through a value that is only known to be one of a few, such as the result of a
+ * resolver.
+ */
+export function findDefinitions({ view, path }: Place): Location[] {
+    let work = MAX_DEFINITION_WORK;
+    let slots = new Set<Slot>();
+    let values: StoredValue[] = [view];
+
+    const read = (value: StoredValue, segment: Segment, found: StoredValue[]): void => {
+        work -= 1;
+        if (work < 0 || isPrimitive(value)) {
+            return;
+        }
+        if (value instanceof Unknown) {
+            value.candidates.forEach((candidate) => read(candidate, segment, found));
+            return;
+        }
+        const start = value instanceof Container ? new View(value, Infinity) : value;
+        const target = fits(segment, start) ? normalizeIndex(start, segment) : undefined;
+        if (target === undefined) {
+            return;
+        }
+        let isCopy = false;
+        let current: View | undefined = start;
+        while (current !== undefined) {
+            const { container, time }: View = current;
+            isCopy ||= current.isCopy;
+            if (target.type === "variable" && isCopy) {
+                return;
+            }
+            const slot = container.slotOf(target);
+            const write = slot && lastUntil(slot.writes, time);
+            if (target.type !== "variable") {
+                for (const unclear of container.unclear) {
+                    if (unclear.time <= time && unclear.time > (write?.time ?? -1)) {
+                        read(unclear.assigned?.value ?? ANYTHING, segment, found);
+                    }
+                }
+            }
+            if (slot !== undefined && write !== undefined) {
+                slots.add(slot);
+                found.push(readStored(write.value, time, isCopy));
+                return;
+            }
+            if (container.unknownBase !== undefined) {
+                read(container.unknownBase, segment, found);
+            }
+            current = target.type === "variable" ? container.variableBase : container.base;
+        }
+    };
+
+    for (const segment of path) {
+        slots = new Set();
+        const found: StoredValue[] = [];
+        values.forEach((value) => read(value, segment, found));
+        values = found;
+    }
+    return [...slots].flatMap(({ variable, definition }) =>
+        variable === undefined
+            ? (definition ?? [])
+            : { file: variable.file, range: variable.range },
+    );
+}
+
+export function isSameLocation(left: Location, right: Location): boolean {
+    return (
+        left.file === right.file &&
+        left.range.from === right.range.from &&
+        left.range.to === right.range.to
+    );
 }
 
 /**

@@ -1,8 +1,19 @@
 import { FileAnalysis } from "./analysis.ts";
 import { evaluateFile } from "./evaluate.ts";
+import { isRemote } from "./imports.ts";
+import { findUses, toReferences } from "./references.ts";
+import { renameIn } from "./rename.ts";
 import type { Module } from "./state.ts";
 import { Syntax } from "./syntax.ts";
-import type { Analysis, Existence, FileHost, FileResult, LintOptions } from "./types.ts";
+import type {
+    Analysis,
+    Existence,
+    FileHost,
+    FileResult,
+    LintOptions,
+    Reference,
+    RenameResult,
+} from "./types.ts";
 
 /** Loads and analyzes the files that a file imports. */
 export type ImportLoader = {
@@ -179,6 +190,28 @@ export class Workspace {
         const files = this.#findImporters([file]);
         files.delete(file);
         return [...files];
+    }
+
+    /**
+     * Finds every use of the key or variable at an offset, in the files that are open, what they
+     * import, and the files that the host lists. This reads the whole project again, unless it is a
+     * variable that other files cannot use.
+     *
+     * @returns `undefined` if there is no name, or nothing is known about it
+     */
+    async references(file: string, offset: number): Promise<Reference[] | undefined> {
+        const uses = await findUses(new Snapshot(this.#host, this.#open), file, offset);
+        return uses && toReferences(uses);
+    }
+
+    /**
+     * Finds what to change to rename the key or variable at an offset. It changes nothing itself.
+     *
+     * Files outside of the project are left alone, as well as uses that only an evaluation could
+     * tell. It is refused if the new name is not valid, or already means something else.
+     */
+    rename(file: string, offset: number, name: string): Promise<RenameResult> {
+        return renameIn(new Snapshot(this.#host, this.#open), file, offset, name);
     }
 
     /** Resolves to `undefined` if the file cannot be loaded. */
@@ -370,6 +403,92 @@ export class Workspace {
             }
         }
         return found;
+    }
+}
+
+/**
+ * All files as they are at one moment. It is only used for one search, because a project can have
+ * many files that nobody needs afterwards.
+ */
+export class Snapshot {
+    #host: FileHost;
+    #open: ReadonlyMap<string, string>;
+    #results: Map<string, FileResult | Promise<FileResult>>;
+    #workspace: Workspace;
+    #listed: ReadonlySet<string> = new Set();
+
+    constructor(
+        host: FileHost,
+        open: ReadonlyMap<string, string>,
+        results = new Map<string, FileResult | Promise<FileResult>>(),
+    ) {
+        this.#host = host;
+        this.#open = new Map(open);
+        this.#results = results;
+        this.#workspace = new Workspace({
+            read: (file): FileResult | Promise<FileResult> => this.#read(file),
+        });
+        for (const [file, source] of open) {
+            this.#workspace.open(file, source);
+        }
+    }
+
+    analyze(file: string): Promise<Analysis | undefined> {
+        return this.#workspace.analyze(file);
+    }
+
+    /** @returns The files of the project and the ones that are open, with their text */
+    async list(): Promise<[file: string, source: string][]> {
+        let listed: readonly string[] = [];
+        try {
+            listed = (await this.#host.list?.()) ?? [];
+        } catch {}
+        const files = [...new Set([...this.#open.keys(), ...listed])];
+        const sources = await Promise.all(
+            files.map(async (file): Promise<string | undefined> => {
+                const source = this.#open.get(file);
+                if (source !== undefined) {
+                    return source;
+                }
+                const text = decode(await this.#read(file));
+                return text.status === "loaded" ? text.source : undefined;
+            }),
+        );
+        this.#listed = new Set(listed);
+        return files.flatMap((file, index) => {
+            const source = sources[index];
+            return source === undefined ? [] : [[file, source]];
+        });
+    }
+
+    /** Whether a rename can change it. */
+    isEditable(file: string): boolean {
+        return (
+            !isRemote(file) &&
+            (this.#host.isInProject?.(file) ?? (this.#listed.has(file) || this.#open.has(file)))
+        );
+    }
+
+    /** @returns The same files, but with another text for some of them */
+    with(sources: ReadonlyMap<string, string>): Snapshot {
+        return new Snapshot(this.#host, new Map([...this.#open, ...sources]), this.#results);
+    }
+
+    /** Reads each file only once, so that it cannot change on the way. */
+    #read(file: string): FileResult | Promise<FileResult> {
+        let result = this.#results.get(file);
+        if (result === undefined) {
+            try {
+                result = this.#host.read(file);
+            } catch {
+                result = NOT_FOUND;
+            }
+            if (result instanceof Promise) {
+                result = result.catch(() => NOT_FOUND);
+            }
+            this.#results.set(file, result);
+        }
+        return result;
     }
 }
 
