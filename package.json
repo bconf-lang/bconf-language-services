@@ -12,6 +12,7 @@
     "scripts": {
         "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.browser.json",
         "test": "vitest run",
+        "bench": "vitest bench --run --reporter=default",
         "lint": "oxlint",
         "format": "oxfmt"
     },

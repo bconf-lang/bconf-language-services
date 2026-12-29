@@ -11,6 +11,9 @@ pnpm lint
 pnpm format
 ```
 
+`pnpm bench` measures how fast the service is. Compare its numbers before and after a change on the same
+machine.
+
 ## Conventions
 
 - `packages/` has what is published to npm, and `editors/` has the editor extensions.
