@@ -10,6 +10,15 @@ It reports problems while you write:
 - imports of files that do not exist, or that import each other
 - modifiers and directives that are neither built in nor declared with `@declare`
 
+It also has:
+
+- hover, with the value of a key or variable and where it comes from, and the signatures of the
+  built-in modifiers
+- go to definition, also in imported files, and links on the paths of imports
+- completion of variables, of keys after a dot and in `ref()`, and of the built-in modifiers and
+  directives, with help for the arguments of a modifier
+- highlighting of every use of a variable or key, an outline, and folding ranges
+
 It never reads environment variables, makes a request, or runs custom modifiers and directives. What
 depends on them is not known, and is never reported as a problem. Documents are not checked against
 `@type` and `@schema` yet.

@@ -12,6 +12,12 @@ complex configurations. It supports version 0.7 of the spec.
     - values of the wrong type, and wrong arguments of the built-in modifiers and directives
     - imports of files that do not exist, or that import each other
     - modifiers and directives that are neither built in nor declared with `@declare`
+- Hovering over a key or variable shows its value and where that comes from, also from imported files.
+  Hovering over a built-in modifier shows its signature.
+- Go to definition, also in imported files, and links on the paths of imports.
+- Completion of variables, of keys after a dot and in `ref()`, and of the built-in modifiers and
+  directives, with help for the arguments of a modifier.
+- Highlighting every use of a variable or key, an outline, and folding.
 - Toggling comments, matching and closing brackets and quotes, and indentation.
 
 Documents are not checked against `@type` and `@schema` yet. Environment variables are never read, no

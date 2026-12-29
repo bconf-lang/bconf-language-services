@@ -104,6 +104,12 @@ is used instead of the file on the disk. When a file changes, every open documen
 checked again. Editors that can watch files say when one changes on the disk, and saving a document
 also reads the others again. What was found out about them is only thrown away if they are different.
 
+For everything else, such as hover and completion, it asks the `Analysis` of the text that the
+document has at that moment. If the text changes before the answer is ready, there is none, because the
+positions would not fit anymore. Completion and argument help read the tokens as well, because text that
+is being written often has no useful syntax tree. What the server shows of a document is always in code,
+so that a viewer of Markdown does not load an image that a file names.
+
 ## Safety
 
 - **Environment variables are never read.** The result of `env()` is unknown, so that a secret cannot

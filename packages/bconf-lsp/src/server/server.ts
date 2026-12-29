@@ -9,17 +9,14 @@ import {
     type Diagnostic,
     type InitializeParams,
     type InitializeResult,
-    type Range,
 } from "vscode-languageserver/node";
-import {
-    Workspace,
-    type Analysis,
-    type Problem,
-    type Range as ServiceRange,
-} from "../service/index.ts";
+import { Workspace, type Analysis, type Problem } from "../service/index.ts";
 import { complete } from "./completion.ts";
 import { DISK, toFile } from "./files.ts";
+import { hover, type Load } from "./hover.ts";
+import { definition, documentLinks, highlights, toRange } from "./navigation.ts";
 import { signatureHelp } from "./signature.ts";
+import { documentSymbols, foldingRanges } from "./structure.ts";
 
 const SEVERITIES = {
     error: DiagnosticSeverity.Error,
@@ -49,6 +46,12 @@ export function startServer(connection: Connection, { version }: { version: stri
                     change: TextDocumentSyncKind.Incremental,
                     save: true,
                 },
+                hoverProvider: true,
+                definitionProvider: true,
+                documentHighlightProvider: true,
+                documentSymbolProvider: true,
+                foldingRangeProvider: true,
+                documentLinkProvider: {},
                 completionProvider: { triggerCharacters: [".", "$", "@", '"', "'"] },
                 signatureHelpProvider: { triggerCharacters: ["(", ","] },
             },
@@ -116,6 +119,43 @@ export function startServer(connection: Connection, { version }: { version: stri
         return document.version === asked ? result : null;
     }
 
+    /** @returns The address that the editor knows a file by */
+    function toUri(file: string): string {
+        return documents.all().find(({ uri }) => toFile(uri) === file)?.uri ?? file;
+    }
+
+    const load: Load = async (file) => {
+        const uri = toUri(file);
+        const source = documents.get(uri)?.getText() ?? (await workspace.analyze(file))?.source;
+        return source === undefined ? undefined : TextDocument.create(uri, "bconf", 0, source);
+    };
+
+    connection.onHover(({ textDocument, position }) =>
+        answer(textDocument.uri, (analysis, document) =>
+            hover(analysis, document, document.offsetAt(position), load),
+        ),
+    );
+
+    connection.onDefinition(({ textDocument, position }) =>
+        answer(textDocument.uri, (analysis, document) =>
+            definition(analysis, document.offsetAt(position), load),
+        ),
+    );
+
+    connection.onDocumentHighlight(({ textDocument, position }) =>
+        answer(textDocument.uri, (analysis, document) =>
+            highlights(analysis, document, document.offsetAt(position)),
+        ),
+    );
+
+    connection.onDocumentSymbol(({ textDocument }) => answer(textDocument.uri, documentSymbols));
+
+    connection.onFoldingRanges(({ textDocument }) => answer(textDocument.uri, foldingRanges));
+
+    connection.onDocumentLinks(({ textDocument }) =>
+        answer(textDocument.uri, (analysis, document) => documentLinks(analysis, document, toUri)),
+    );
+
     connection.onCompletion(({ textDocument, position }) =>
         answer(textDocument.uri, (analysis, document) =>
             complete({ analysis, document, offset: document.offsetAt(position), hasSnippets }),
@@ -170,8 +210,4 @@ function toDiagnostic(
             location: { uri: document.uri, range: toRange(place.range, document) },
         })),
     };
-}
-
-function toRange({ from, to }: ServiceRange, document: TextDocument): Range {
-    return { start: document.positionAt(from), end: document.positionAt(to) };
 }
