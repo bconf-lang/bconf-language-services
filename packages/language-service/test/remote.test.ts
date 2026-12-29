@@ -336,4 +336,45 @@ describe("downloading", () => {
         await remote.read(url);
         expect(remote.explain(url).reason).toBe("ECONNREFUSED");
     });
+
+    test("only names itself if it is told to", async () => {
+        const url = `${site.origin}/a.bconf`;
+        await files([url]).read(url);
+        await files([url], { userAgent: "my-tool" }).read(url);
+        expect(site.requests.map(({ headers }) => headers["user-agent"])).toEqual([
+            "node",
+            "my-tool",
+        ]);
+    });
+
+    test("calls fetch the way that browsers need", async () => {
+        const url = "https://example.com/a.bconf";
+        const calls: unknown[] = [];
+        const remote = files([url], {
+            async fetch(this: unknown, _url, init) {
+                calls.push(this, init?.headers);
+                return new Response("a = 1");
+            },
+        });
+        expect(await remote.read(url)).toMatchObject({ status: "loaded" });
+        // Another header can need the permission of the server.
+        expect(calls).toEqual([undefined, {}]);
+    });
+
+    test("does not follow a redirect that a browser says nothing about", async () => {
+        const url = "https://example.com/a.bconf";
+        const request = vi.fn<typeof fetch>(async () =>
+            Object.defineProperties(new Response(null), {
+                type: { value: "opaqueredirect" },
+                status: { value: 0 },
+                ok: { value: false },
+            }),
+        );
+        const remote = files([url], { fetch: request });
+        expect(await remote.read(url)).toEqual({ status: "not-found" });
+        expect(remote.explain(url).reason).toBe(
+            "it redirects, and a browser does not say where to",
+        );
+        expect(request).toHaveBeenCalledOnce();
+    });
 });

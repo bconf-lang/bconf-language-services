@@ -43,7 +43,7 @@ const SEVERITIES = {
  */
 export function startServer(connection: Connection, { version }: { version: string }): void {
     const documents = new TextDocuments(TextDocument);
-    const remote = new RemoteFiles();
+    const remote = new RemoteFiles({ userAgent: "bconf-lsp" });
     const workspace = new Workspace({
         read: (file): FileResult | Promise<FileResult> =>
             /^https?:/i.test(file) ? remote.read(file) : DISK.read(file),

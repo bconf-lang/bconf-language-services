@@ -51,6 +51,10 @@ const workspace = new Workspace({
 });
 ```
 
+This also works in browsers, with what they let a page do. The server of a file has to allow requests from
+other pages (CORS), and a URL that redirects cannot be loaded, because a browser does not say where the
+redirect leads before it follows it. `explain()` says why a URL has no file.
+
 An analysis is about one version of a file, and never changes. `open()`, `close()` and `refresh()`
 return the files that have to be analyzed again.
 

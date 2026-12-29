@@ -196,6 +196,9 @@ code that makes requests:
   is not trusted.
 - Redirects are followed one at a time, and each URL has to be allowed before it is requested. What a
   remote file imports needs permission like any other import.
+- A browser does not tell a page where a redirect leads. It could only follow it before anyone allowed the
+  URL, so a file that redirects cannot be loaded there. The server of a file also has to allow requests from
+  other pages (CORS).
 - A request is a `GET` without cookies or credentials, with a timeout. Its body is only read up to the
   same size as a file on the disk.
 - Downloads are kept in memory until the server stops, or `bconf.reloadRemoteImports` is run. What was

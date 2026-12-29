@@ -23,6 +23,11 @@ export type RemoteOptions = {
     timeout?: number;
     /** Bytes of one file. */
     maxSize?: number;
+    /**
+     * What a request says is making it. Leave it out in a browser, which has a name of its own, and
+     * could need the permission of the server to send another one.
+     */
+    userAgent?: string;
     fetch?: typeof fetch;
 };
 
@@ -63,7 +68,9 @@ export function urlEntry(url: string): string | undefined {
 
 export class RemoteFiles {
     #allowed: ReadonlySet<string> = new Set();
-    #options: Required<RemoteOptions>;
+    #options: Required<Omit<RemoteOptions, "userAgent" | "fetch">>;
+    #fetch: typeof fetch;
+    #headers: Record<string, string>;
     /** By the URL that was asked for. */
     #downloads = new Map<string, Download>();
     #pending = new Map<string, Promise<void>>();
@@ -73,8 +80,16 @@ export class RemoteFiles {
     #running = 0;
     #waiting: (() => void)[] = [];
 
-    constructor(options: RemoteOptions = {}) {
-        this.#options = { timeout: TIMEOUT, maxSize: MAX_SIZE, fetch, ...options };
+    constructor({
+        timeout = TIMEOUT,
+        maxSize = MAX_SIZE,
+        userAgent,
+        fetch: request = fetch,
+    }: RemoteOptions = {}) {
+        this.#options = { timeout, maxSize };
+        // Browsers reject a call of `fetch` as a method of something else.
+        this.#fetch = async (...args): Promise<Response> => request(...args);
+        this.#headers = userAgent === undefined ? {} : { "user-agent": userAgent };
     }
 
     /**
@@ -196,14 +211,19 @@ export class RemoteFiles {
                     return { ...failed("not-allowed", requested), blocked: next };
                 }
                 requested.push(next);
-                const response = await this.#options.fetch(target.href, {
+                const response = await this.#fetch(target.href, {
                     method: "GET",
                     // Redirects are followed here, so that each one is checked first.
                     redirect: "manual",
                     credentials: "omit",
-                    headers: { "user-agent": "bconf-lsp" },
+                    headers: this.#headers,
                     signal,
                 });
+                // In a browser, following it is the only way to find out where it leads.
+                if (response.type === "opaqueredirect") {
+                    const reason = "it redirects, and a browser does not say where to";
+                    return failed("not-found", requested, reason);
+                }
                 // Each layer costs time to remove, and no server needs more than one.
                 if (response.headers.get("content-encoding")?.includes(",")) {
                     await response.body?.cancel();
@@ -241,10 +261,16 @@ export class RemoteFiles {
         const { maxSize } = this.#options;
         const chunks: Uint8Array[] = [];
         let size = 0;
-        for await (const chunk of (response.body ?? []) as AsyncIterable<Uint8Array>) {
+        // Not every browser can go through a body with a loop.
+        const reader = (response.body as ReadableStream<Uint8Array> | null)?.getReader();
+        for (;;) {
+            const chunk = (await reader?.read())?.value;
+            if (chunk === undefined) {
+                break;
+            }
             size += chunk.byteLength;
             if (size > maxSize) {
-                // Leaving the loop cancels the rest of the download.
+                await reader?.cancel();
                 const reason = `it is larger than ${maxSize / 1_000_000} MB`;
                 return failed("not-allowed", requested, reason);
             }
