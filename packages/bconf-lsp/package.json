@@ -34,7 +34,7 @@
         }
     },
     "dependencies": {
-        "bconfjs": "^0.3.0",
+        "bconfjs": "^0.4.0",
         "vscode-languageserver": "^11.0.2",
         "vscode-languageserver-textdocument": "^1.0.16"
     },

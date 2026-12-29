@@ -1,3 +1,7 @@
 packages:
     - packages/*
     - editors/*
+
+# pnpm waits a day before it installs a new version. This one comes from the same people.
+minimumReleaseAgeExclude:
+    - bconfjs
