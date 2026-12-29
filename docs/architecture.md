@@ -113,9 +113,3 @@ also reads the others again. What was found out about them is only thrown away i
   that are far too large.
 - **Custom functions are never run.** They are described with `@declare`. A call to one that is not
   declared is a warning and not an error, because the application may still provide it.
-
-## Why this is not part of bconfjs
-
-`bconfjs` is one implementation of bconf for applications, and stays small. This repository is for
-people who write bconf in an editor, whichever language their application uses. It is released on its
-own schedule, and has dependencies that applications do not need.
