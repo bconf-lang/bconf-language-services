@@ -101,6 +101,15 @@ describe("with the extension", () => {
         expect(site.requests).toEqual([]);
     });
 
+    test("reports a file that is not UTF-8, and offers to load it again", async () => {
+        const url = `${site.origin}/a.bconf`;
+        site.routes.set("/a.bconf", text(Uint8Array.of(0xff, 0xfe, 0x61, 0)));
+        const opened = await open(`$a = @import "${url}"\nx = $a.po|rt`);
+        await allow(url);
+        await expectProblems(opened, [{ message: `File \`${url}\` is not valid UTF-8` }]);
+        expect(await titles(opened)).toEqual(["Load again"]);
+    });
+
     test("loads an import once it is allowed, until that is taken back", async () => {
         const url = `${site.origin}/a.bconf`;
         const opened = await open(`$a = @import "${url}"\nx = $a.po|rt`);

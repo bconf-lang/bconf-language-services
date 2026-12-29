@@ -111,12 +111,11 @@ export async function codeLenses({
             lenses.push(...allowCommands(imported, urls).map((command) => ({ range, command })));
         }
         const { file, status } = imported;
-        const hasFailed = status === "not-found" || status === "not-allowed";
+        const isMissing = status === "not-found" || status === "not-allowed";
         if (
-            hasFailed &&
             file !== undefined &&
             remote.isAllowed(file) &&
-            remote.explain(file).reason !== undefined
+            (status === "invalid" || (isMissing && remote.explain(file).reason !== undefined))
         ) {
             lenses.push({ range, command: { title: "Load again", command: RELOAD_COMMAND } });
         }

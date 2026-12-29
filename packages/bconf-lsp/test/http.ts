@@ -17,7 +17,7 @@ export type Site = {
     close(): Promise<void>;
 };
 
-export function text(body: string): Handler {
+export function text(body: string | Uint8Array): Handler {
     return (response) => {
         response.end(body);
     };

@@ -232,16 +232,14 @@ export class RemoteFiles {
         }
     }
 
-    /** Reads the text of a response, and stops as soon as it is too large. */
+    /** Reads the bytes of a response, and stops as soon as it is too large. */
     async #readBody(
         response: Response,
         url: string,
         requested: readonly string[],
     ): Promise<Download> {
         const { maxSize } = this.#options;
-        // Without a byte order mark, like `fetch` itself reads text.
-        const decoder = new TextDecoder();
-        let source = "";
+        const chunks: Uint8Array[] = [];
         let size = 0;
         for await (const chunk of (response.body ?? []) as AsyncIterable<Uint8Array>) {
             size += chunk.byteLength;
@@ -250,9 +248,14 @@ export class RemoteFiles {
                 const reason = `it is larger than ${maxSize / 1_000_000} MB`;
                 return failed("not-allowed", requested, reason);
             }
-            source += decoder.decode(chunk, { stream: true });
+            chunks.push(chunk);
         }
-        source += decoder.decode();
+        const source = new Uint8Array(size);
+        let offset = 0;
+        for (const chunk of chunks) {
+            source.set(chunk, offset);
+            offset += chunk.byteLength;
+        }
         const result: FileResult = {
             status: "loaded",
             source,

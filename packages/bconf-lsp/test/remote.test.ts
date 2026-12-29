@@ -12,6 +12,10 @@ function files(entries: string[], options?: RemoteOptions): RemoteFiles {
     return remote;
 }
 
+function bytes(source: string): Uint8Array {
+    return new TextEncoder().encode(source);
+}
+
 describe("what an entry allows", () => {
     test("is one URL", () => {
         const remote = files(["https://example.com/a.bconf"]);
@@ -103,7 +107,7 @@ describe("downloading", () => {
         const remote = files([`${site.origin}/moved`, `${site.origin}/a.bconf`]);
         expect(await remote.read(`${site.origin}/moved`)).toEqual({
             status: "loaded",
-            source: "a = 1",
+            source: bytes("a = 1"),
             file: `${site.origin}/a.bconf`,
         });
         expect(site.requests.map(({ method, url }) => `${method} ${url}`)).toEqual([
@@ -122,12 +126,12 @@ describe("downloading", () => {
         const url = `${site.origin}/a.bconf`;
         const remote = files([url]);
         await Promise.all([remote.read(url), remote.read(url)]);
-        expect(await remote.read(url)).toEqual({ status: "loaded", source: "a = 1" });
+        expect(await remote.read(url)).toEqual({ status: "loaded", source: bytes("a = 1") });
         expect(site.requests).toHaveLength(1);
 
         site.routes.set("/a.bconf", text("a = 2"));
         remote.reload();
-        expect(await remote.read(url)).toEqual({ status: "loaded", source: "a = 2" });
+        expect(await remote.read(url)).toEqual({ status: "loaded", source: bytes("a = 2") });
         expect(site.requests).toHaveLength(2);
     });
 
@@ -169,7 +173,11 @@ describe("downloading", () => {
         expect(other.requests).toEqual([]);
 
         remote.allow([url, target]);
-        expect(await remote.read(url)).toEqual({ status: "loaded", source: "b = 2", file: target });
+        expect(await remote.read(url)).toEqual({
+            status: "loaded",
+            source: bytes("b = 2"),
+            file: target,
+        });
 
         // Every URL on the way has to stay allowed.
         remote.allow([target]);
