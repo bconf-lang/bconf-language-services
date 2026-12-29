@@ -1,5 +1,5 @@
 // Reports the problems of a file, with the same messages as `bconfjs`: the ones that are found while
-// it is evaluated, and the ones that are only clear afterwards.
+// it is evaluated, and the ones that are only clear afterwards. The lint rules are in `lint.ts`.
 
 import { FloatValue } from "bconfjs";
 import type { KeyComponent, Severity } from "bconfjs/tooling";
@@ -10,7 +10,6 @@ import type {
     OccurrenceRecord,
     Scope,
     UndefinedName,
-    VariableRecord,
 } from "./state.ts";
 import { quote, rangeOf } from "./syntax.ts";
 import type { Existence, Kind, Problem, ProblemCode, Range, Segment } from "./types.ts";
@@ -172,7 +171,6 @@ export function findProblems(module: Module, isCircular: (file: string) => Exist
         ...checkNames(module, imported.modules),
         ...module.imports.flatMap((record) => checkCircular(record, module, isCircular)),
         ...(imported.isComplete ? findUnknownFunctions(module, imported.modules) : []),
-        ...findUnused(module),
     ].toSorted((left, right) => left.range.from - right.range.from);
 }
 
@@ -229,7 +227,7 @@ function checkNames(module: Module, imported: ReadonlySet<Module>): readonly Pro
  *
  * @returns A function for whether a name is written more often than it occurs in these roles
  */
-function findHidden(
+export function findHidden(
     { occurrences, syntax }: Module,
     roles: readonly OccurrenceRecord["role"][],
 ): (name: string) => boolean {
@@ -316,34 +314,4 @@ function findUnknownFunctions(
                   related: [],
               },
     );
-}
-
-function findUnused(module: Module): Problem[] {
-    const { occurrences, variables, root, hasUnknownReads } = module;
-    const used = new Set<VariableRecord | undefined>();
-    for (const { role, variable } of occurrences) {
-        if (role === "read" || role === "export") {
-            used.add(variable);
-        }
-    }
-    const unused = variables.filter(
-        (variable) =>
-            !used.has(variable) &&
-            !variable.isExported &&
-            !variable.isExposed &&
-            !(hasUnknownReads && variable.container === root),
-    );
-    if (unused.length === 0) {
-        return [];
-    }
-    const isHidden = findHidden(module, ["declare", "write", "read", "export"]);
-    return unused
-        .filter(({ name }) => !isHidden(name))
-        .map(({ name, range }) => ({
-            severity: "hint",
-            code: "lint.unused-variable",
-            reason: `${quote(name)} is never used`,
-            range,
-            related: [],
-        }));
 }

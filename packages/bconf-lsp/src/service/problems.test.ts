@@ -436,59 +436,6 @@ describe("imports", () => {
     });
 });
 
-describe("unused variables", () => {
-    test("are hints at their declaration", async () => {
-        expect(await problems("$a = 1\n$a = 2")).toEqual(["hint lint.unused-variable $a"]);
-    });
-
-    test("are found in a block next to one that uses the same name", async () => {
-        expect(await problems("a = { $v = 1 }\nb = { $v = 2; c = $v }")).toEqual([
-            "hint lint.unused-variable $v",
-        ]);
-    });
-
-    test("are found if a variable is only read by itself", async () => {
-        expect(await problems("$a = 1\nb = { $a = 2 }\nc = $a")).toEqual([
-            "hint lint.unused-variable $a",
-        ]);
-    });
-
-    test.each([
-        "$a = 1\nb = $a",
-        "$a = 1\n@export { $a }",
-        "@export { $a = 1 }",
-        "$a = 1\nb = { c = { d = $a } }",
-        '$a = 1\nb = "x${$a}y"',
-        "$a = 1\nb = x($a)",
-        "$a = 1\n@x $a",
-        "$a = 1\nb = @x { c = $a }",
-        '$a = 1\nb = ref("$a")',
-        '$a = 1\nb = defined("$a")',
-        "$a = { b = 1 }\nc = $a.b",
-        "$a = 1\nb = { $a = $a; c = $a }",
-        "$a = true\nb = ($a => 1 | 2)",
-        '$a = "k"\n"${$a}" = 1',
-        "$a = [1]\nb = [...$a]",
-    ])("are not reported for %j", async (source) => {
-        const found = await problems(source);
-        expect(found.filter((p) => p.startsWith("hint"))).toEqual([]);
-    });
-
-    test("is not reported for a variable that an importing file reads", async () => {
-        const files = { "x.bconf": "$v = 1\n@export { $v }" };
-        const source = '$x = @import "./x.bconf"\na = $x.$v';
-        expect(await problems(source, files)).toEqual([]);
-    });
-
-    test("is not reported for what an imported file does not use", async () => {
-        expect(await problems('...@import "./x.bconf"', { "x.bconf": "$v = 1" })).toEqual([]);
-    });
-
-    test("is reported for a variable that is only written to", async () => {
-        expect(await problems("$a = {}\n$a.b = 1")).toEqual(["hint lint.unused-variable $a"]);
-    });
-});
-
 describe("unknown modifiers and directives", () => {
     test("are warnings at their name", async () => {
         expect(await problems("a = foo(1)\nb = @bar x")).toEqual([
@@ -499,7 +446,9 @@ describe("unknown modifiers and directives", () => {
 
     test("are not reported in a branch that is not taken", async () => {
         expect(await problems("a = (false => foo() | false => @bar | 1)")).toEqual([]);
-        expect(await problems("a = 1\na ?= foo()")).toEqual([]);
+        expect(await problems("a = 1\na ?= foo()")).toEqual([
+            "hint lint.unused-default a ?= foo()",
+        ]);
     });
 
     test("are cleared by a declaration anywhere in the document", async () => {

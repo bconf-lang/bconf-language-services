@@ -13,10 +13,13 @@ import {
     type InitializeResult,
 } from "vscode-languageserver/node";
 import {
+    LINT_RULES,
     RemoteFiles,
     Workspace,
     type Analysis,
     type FileResult,
+    type LintCode,
+    type LintOptions,
     type Problem,
 } from "../service/index.ts";
 import { RELOAD_COMMAND, codeActions, codeLenses, explainProblem } from "./allow.ts";
@@ -55,6 +58,7 @@ export function startServer(connection: Connection, { version }: { version: stri
         const { capabilities } = params;
         const options = params.initializationOptions as InitializationOptions | undefined;
         remote.allow(toStrings(options?.allowedImports));
+        workspace.setLint(toLintOptions(options?.lint));
         canAllowImports = options?.canAllowImports === true;
         canRefreshLenses = capabilities.workspace?.codeLens?.refreshSupport ?? false;
         canWatchFiles = capabilities.workspace?.didChangeWatchedFiles?.dynamicRegistration ?? false;
@@ -138,6 +142,7 @@ export function startServer(connection: Connection, { version }: { version: stri
         // Some editors send this about other things, or without the settings.
         if (bconf !== undefined) {
             remote.allow(toStrings(bconf.allowedImports));
+            workspace.setLint(toLintOptions(bconf.lint));
             await refresh();
         }
     });
@@ -267,12 +272,28 @@ export function startServer(connection: Connection, { version }: { version: stri
 type InitializationOptions = {
     /** The URLs and hosts that may be downloaded, such as `https://example.com/*`. */
     allowedImports?: unknown;
+    /** What to report the problems of each lint rule as, such as `{ "lint.type-change": "off" }`. */
+    lint?: unknown;
     /** Whether the editor runs `bconf.allowImport`, which only its own extension does. */
     canAllowImports?: unknown;
 };
 
 function toStrings(value: unknown): string[] {
     return Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
+}
+
+/** Leaves out what is not a rule, and what its problems cannot be reported as. */
+function toLintOptions(value: unknown): LintOptions {
+    const options: LintOptions = {};
+    for (const [code, level] of Object.entries(value ?? {})) {
+        if (
+            Object.hasOwn(LINT_RULES, code) &&
+            (level === "off" || Object.hasOwn(SEVERITIES, level as string))
+        ) {
+            options[code as LintCode] = level as Problem["severity"] | "off";
+        }
+    }
+    return options;
 }
 
 function describe(error: unknown): string {
@@ -289,7 +310,9 @@ function toDiagnostic(
         code,
         message: reason,
         range: toRange(range, document),
-        ...(code === "lint.unused-variable" && { tags: [DiagnosticTag.Unnecessary] }),
+        ...((code === "lint.unused-variable" || code === "lint.unused-default") && {
+            tags: [DiagnosticTag.Unnecessary],
+        }),
         relatedInformation: related.map((place) => ({
             message: place.reason,
             location: { uri: document.uri, range: toRange(place.range, document) },

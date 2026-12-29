@@ -10,6 +10,8 @@ import type {
 import type { Reporter } from "./problems.ts";
 import { rangeOf, type Syntax } from "./syntax.ts";
 import type {
+    Assignment,
+    Block,
     Call,
     Existence,
     FunctionDeclaration,
@@ -52,6 +54,8 @@ export type Module = {
     undefinedNames: UndefinedName[];
     variables: VariableRecord[];
     occurrences: OccurrenceRecord[];
+    assignments: AssignmentRecord[];
+    blocks: BlockRecord[];
     /** By the node of the block. */
     scopes: Map<Node | DocumentNode, Scope>;
     /** The values of expressions. Literals say what they are themselves. */
@@ -65,10 +69,9 @@ export type Module = {
 
 export type VariableRecord = Variable & {
     isExported: boolean;
+    isRead: boolean;
     /** The block that it is declared in. */
     container: Container;
-    /** Whether a function that is not known can read it without this showing in the document. */
-    isExposed: boolean;
 };
 
 export type OccurrenceRecord = {
@@ -78,6 +81,12 @@ export type OccurrenceRecord = {
     place: Place;
     variable: VariableRecord | undefined;
 };
+
+export type AssignmentRecord = Omit<Assignment, "target"> & {
+    target: OccurrenceRecord | undefined;
+};
+
+export type BlockRecord = Omit<Block, "value"> & { container: Container };
 
 /** A problem about names that do not exist, which text that is not valid could explain. */
 export type UndefinedName = { problem: Problem; names: string[]; scope: Scope };
@@ -364,6 +373,7 @@ export class State {
             range,
             path: scope.path && [...scope.path, ...path],
             isExported: false,
+            isRead: false,
             container,
             isExposed: scope.isExposed,
         };

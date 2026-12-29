@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import {
+    DidChangeConfigurationNotification,
     DidChangeTextDocumentNotification,
     DidChangeWatchedFilesNotification,
     DidCloseTextDocumentNotification,
@@ -60,6 +61,11 @@ async function open(text: string, target = uri): Promise<PublishDiagnosticsParam
 
 function reasons({ diagnostics }: PublishDiagnosticsParams): Diagnostic["message"][] {
     return diagnostics.map(({ message }) => message);
+}
+
+/** The problems as `severity code tags`. */
+function list({ diagnostics }: PublishDiagnosticsParams): string[] {
+    return diagnostics.map(({ severity, code, tags = [] }) => `${severity} ${code} ${tags.join()}`);
 }
 
 describe("the server", () => {
@@ -137,6 +143,38 @@ describe("the server", () => {
         expect((await open("$port = 8080")).diagnostics).toMatchObject([
             { severity: 4, code: "lint.unused-variable", tags: [1] },
         ]);
+    });
+
+    test("reports lint rules as the settings say", async () => {
+        const text = "port = 80\nport = { http = 80 }\nport ?= {}\na = { $b = 1; $c = $b }";
+        const change = async (settings: object): Promise<string[]> => {
+            const published = nextDiagnostics();
+            await connection.sendNotification(DidChangeConfigurationNotification.type, {
+                settings,
+            });
+            return list(await published);
+        };
+
+        expect(list(await open(text))).toEqual([
+            "2 lint.type-change ",
+            "4 lint.unused-default 1",
+            "3 lint.variables-only ",
+            "4 lint.unused-variable 1",
+        ]);
+        const lint = {
+            "lint.type-change": "off",
+            "lint.unused-default": "error",
+            "lint.variables-only": "off",
+            // These are ignored.
+            "lint.unused-variable": "loud",
+            "lint.nope": "off",
+            constructor: "off",
+        };
+        expect(await change({ bconf: { lint } })).toEqual([
+            "1 lint.unused-default 1",
+            "4 lint.unused-variable 1",
+        ]);
+        expect(await change({ bconf: { lint: "off" } })).toHaveLength(4);
     });
 
     test("checks a document again when an open one that it imports changes", async () => {

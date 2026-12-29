@@ -1,8 +1,10 @@
 import type { FloatValue } from "bconfjs";
 import type {
+    BlockLiteralNode,
     DirectiveNode,
     DocumentNode,
     ErrorCode,
+    KeyValueNode,
     ModifierNode,
     Node,
     Severity,
@@ -25,7 +27,7 @@ export type ProblemCode =
     | ErrorCode
     /** A file that could not be loaded without permission. What it has is unknown. */
     | "import.not-loaded"
-    | "lint.unused-variable";
+    | LintCode;
 
 /** Something wrong in a document. */
 export type Problem = {
@@ -40,6 +42,25 @@ export type Problem = {
 
 /** Another place that helps to understand a problem, such as the bracket that is never closed. */
 export type RelatedPlace = { reason: string; range: Range };
+
+// --- Lint rules
+
+export type LintCode =
+    | "lint.unused-variable"
+    | "lint.type-change"
+    | "lint.variables-only"
+    | "lint.unused-default";
+
+/** What the problems of a rule are reported as, for each rule that should not have its default. */
+export type LintOptions = Partial<Record<LintCode, Severity | "off">>;
+
+export type LintRule = {
+    /** What its problems are reported as by default. */
+    severity: Severity;
+    /** What it reports, in a sentence or two of Markdown. */
+    description: string;
+    check(analysis: Analysis): Omit<Problem, "severity" | "code">[];
+};
 
 // --- Files
 
@@ -130,6 +151,13 @@ export interface Variable {
      */
     readonly path: readonly Segment[] | undefined;
     readonly isExported: boolean;
+    /** Whether something in its own file reads it. */
+    readonly isRead: boolean;
+    /**
+     * Whether it is in an argument of a function that is not known, which can read it without this
+     * showing in the document.
+     */
+    readonly isExposed: boolean;
 }
 
 /**
@@ -154,6 +182,40 @@ export interface Occurrence {
     readonly definition: Location | undefined;
     /** The value that it read, or that it has after the statement that sets it. */
     readonly entry: Entry;
+    /** The value before the statement that sets it. The same as `entry` if it is only read. */
+    readonly before: Entry;
+}
+
+// --- Statements and blocks
+
+/**
+ * A statement that assigns a value to a path, such as `server.port = 80`. The ones in a type are
+ * not assignments.
+ */
+export interface Assignment {
+    readonly node: KeyValueNode;
+    /** Whether it is evaluated. */
+    readonly isReached: Existence;
+    /** Whether it is a `?=` that does nothing, because there already is a value. */
+    readonly isSkipped: Existence;
+    /** The last part of the path. Missing if a part of the path is not known. */
+    readonly target: Occurrence | undefined;
+}
+
+/** A block that is written in the document as a value, and not as a type or in `@export`. */
+export interface Block {
+    readonly node: BlockLiteralNode;
+    /** From the root of the file. Missing if it is not part of the document, such as an argument. */
+    readonly path: readonly Segment[] | undefined;
+    /** Whether it is evaluated. */
+    readonly isReached: Existence;
+    /** Whether it is in an argument of a function that is not known. */
+    readonly isExposed: boolean;
+    /**
+     * What it has at the end of the file, with everything that was written to it since. `valueOf()`
+     * has what it had at first.
+     */
+    readonly value: BlockInfo;
 }
 
 /** A name that can be used at a position. It may not exist if a condition decides that. */
@@ -263,14 +325,20 @@ export interface Analysis {
     readonly source: string;
     readonly document: DocumentNode;
     readonly tokens: readonly Token[];
-    /** In source order. */
+    /** In source order. Has the ones of the lint rules that are not off. */
     readonly problems: readonly Problem[];
+    /** Whether the parser left out a part of the file, or had to guess where a block ends. */
+    readonly hasSyntaxErrors: boolean;
     /** Every variable that is declared in the file, in the order in which they are evaluated. */
     readonly variables: readonly Variable[];
     /** The variables that a file which imports this one can use, by name. */
     readonly exports: ReadonlyMap<string, VisibleVariable>;
     /** In source order. */
     readonly occurrences: readonly Occurrence[];
+    /** In the order in which they are evaluated. */
+    readonly assignments: readonly Assignment[];
+    /** In the order in which they are evaluated. */
+    readonly blocks: readonly Block[];
     readonly imports: readonly Import[];
     readonly calls: readonly Call[];
     /** Every `@declare` in the file and in the files that it imports. */
@@ -285,6 +353,15 @@ export interface Analysis {
 
     /** The part of a path at an offset, also if the offset is just after it. */
     occurrenceAt(offset: number): Occurrence | undefined;
+
+    /** The parts of paths that start in a range, in source order. */
+    occurrencesIn(range: Range): Occurrence[];
+
+    /**
+     * Whether a name is also written in text that is not valid, or in a comment of a file that has
+     * such text. No occurrence shows that.
+     */
+    isInInvalidText(name: string): boolean;
 
     /** Every use in the file of a variable, or of a key by its definition, also from another file. */
     occurrencesOf(target: Variable | Location): Occurrence[];

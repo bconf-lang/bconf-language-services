@@ -2,17 +2,22 @@
 
 import { FloatValue } from "bconfjs";
 import type { DocumentNode, Node, Token } from "bconfjs/tooling";
-import { collectImports } from "./problems.ts";
+import { lint } from "./lint.ts";
+import { collectImports, findHidden } from "./problems.ts";
 import type { Module, OccurrenceRecord, Scope } from "./state.ts";
+import { rangeOf } from "./syntax.ts";
 import { Tracer } from "./trace.ts";
 import type {
     Analysis,
     ArrayInfo,
+    Assignment,
+    Block,
     BlockInfo,
     Call,
     Entry,
     FunctionDeclaration,
     Import,
+    LintOptions,
     Location,
     Occurrence,
     Problem,
@@ -40,17 +45,48 @@ export class FileAnalysis implements Analysis {
     module: Module;
     /** Only created when somebody asks, because the files that others import do not need them. */
     #occurrences: readonly FileOccurrence[] | undefined;
+    #assignments: readonly Assignment[] | undefined;
+    #blocks: readonly Block[] | undefined;
+    #problems: readonly Problem[] | undefined;
+    #isHidden: ((name: string) => boolean) | undefined;
+    #lintOptions: LintOptions;
     #tracer = new Tracer();
 
-    constructor(module: Module) {
+    constructor(module: Module, lintOptions: LintOptions) {
         this.module = module;
+        this.#lintOptions = lintOptions;
     }
 
     get occurrences(): readonly Occurrence[] {
         this.#occurrences ??= this.module.occurrences
-            .map((record) => new FileOccurrence(record))
-            .toSorted((left, right) => left.range.from - right.range.from);
+            .toSorted((left, right) => left.range.from - right.range.from)
+            .map((record) => new FileOccurrence(record));
         return this.#occurrences;
+    }
+
+    get assignments(): readonly Assignment[] {
+        this.#assignments ??= this.module.assignments.map(
+            ({ node, isReached, isSkipped, target }) => ({
+                node,
+                isReached,
+                isSkipped,
+                target: target && new FileOccurrence(target),
+            }),
+        );
+        return this.#assignments;
+    }
+
+    get blocks(): readonly Block[] {
+        this.#blocks ??= this.module.blocks.map(
+            ({ node, path, isReached, isExposed, container }) => ({
+                node,
+                path,
+                isReached,
+                isExposed,
+                value: new ViewInfo(new View(container, this.module.end)),
+            }),
+        );
+        return this.#blocks;
     }
 
     get file(): string {
@@ -70,7 +106,21 @@ export class FileAnalysis implements Analysis {
     }
 
     get problems(): readonly Problem[] {
-        return this.module.problems;
+        if (this.#problems === undefined) {
+            const { problems } = this.module;
+            const found = lint(this, this.#lintOptions);
+            this.#problems =
+                found.length === 0
+                    ? problems
+                    : [...problems, ...found].toSorted(
+                          (left, right) => left.range.from - right.range.from,
+                      );
+        }
+        return this.#problems;
+    }
+
+    get hasSyntaxErrors(): boolean {
+        return this.module.syntax.hasErrors;
     }
 
     get variables(): readonly Variable[] {
@@ -110,6 +160,17 @@ export class FileAnalysis implements Analysis {
         return this.occurrences.findLast(({ range }) => contains(range, offset));
     }
 
+    occurrencesIn({ from, to }: Range): Occurrence[] {
+        const countBefore = (offset: number): number =>
+            countWhile(this.occurrences, ({ range }) => range.from < offset);
+        return this.occurrences.slice(countBefore(from), countBefore(to));
+    }
+
+    isInInvalidText(name: string): boolean {
+        this.#isHidden ??= findHidden(this.module, ["declare", "write", "read", "export"]);
+        return this.#isHidden(name);
+    }
+
     occurrencesOf({ file, range }: Variable | Location): Occurrence[] {
         return this.occurrences.filter(
             ({ definition }) =>
@@ -144,9 +205,12 @@ export class FileAnalysis implements Analysis {
         let current: SyntaxNode | undefined = this.document;
         while (current !== undefined) {
             nodes.push(current);
-            current = childrenOf(current).findLast(({ start, end = start }) =>
-                contains({ from: start, to: end }, offset),
-            );
+            const children = childrenOf(current);
+            // They are in source order, so only the last one that starts before it can be around it.
+            current = children[countWhile(children, ({ start }) => start <= offset) - 1];
+            if (current !== undefined && !contains(rangeOf(current), offset)) {
+                break;
+            }
         }
         return nodes;
     }
@@ -233,6 +297,16 @@ class FileOccurrence implements Occurrence {
 
     get entry(): Entry {
         return find(this.#record.place);
+    }
+
+    get before(): Entry {
+        const { role, place } = this.#record;
+        if (role === "read" || role === "export") {
+            return this.entry;
+        }
+        // Every statement has a time of its own.
+        const { container, time } = place.view;
+        return find({ view: new View(container, time - 1), path: place.path });
     }
 }
 
@@ -327,6 +401,24 @@ function isPath(target: readonly Segment[] | Occurrence): target is readonly Seg
 
 function contains({ from, to }: Range, offset: number): boolean {
     return from <= offset && offset <= to;
+}
+
+/**
+ * @param isEarly Has to be true for some of the first items, and for none after those
+ * @returns How many items it is true for
+ */
+function countWhile<T>(items: readonly T[], isEarly: (item: T) => boolean): number {
+    let low = 0;
+    let high = items.length;
+    while (low < high) {
+        const middle = (low + high) >> 1;
+        if (isEarly(items[middle] as T)) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+    return low;
 }
 
 /** @returns Whether an offset is between the braces of a block */

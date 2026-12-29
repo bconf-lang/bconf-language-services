@@ -2,7 +2,7 @@
 // on the same machine. `speed.test.ts` has the documents that could take forever.
 
 import { test } from "vitest";
-import { Workspace, findSyntaxProblems, type FileHost } from "bconf-lsp/service";
+import { Workspace, findSyntaxProblems, type FileHost, type Problem } from "bconf-lsp/service";
 import { APP, createHost } from "./helpers.ts";
 
 const SERVICES = Array.from(
@@ -48,6 +48,11 @@ const PROJECT = Object.keys(FILES)
 /** Different every time, so that nothing which was kept from the last run fits. */
 let edit = 0;
 
+/** What happens each time that somebody types. */
+async function findProblems(workspace: Workspace): Promise<readonly Problem[] | undefined> {
+    return (await workspace.analyze(APP))?.problems;
+}
+
 function openProject(host = createHost(FILES)): Workspace {
     const workspace = new Workspace(host);
     workspace.open(APP, PROJECT);
@@ -65,7 +70,7 @@ test(`a document with ${CONFIG.split("\n").length} lines`, async ({ bench }) => 
         }),
         bench("analyze after an edit", async () => {
             workspace.open(APP, `${CONFIG}\nedit = ${(edit += 1)}`);
-            await workspace.analyze(APP);
+            await findProblems(workspace);
         }),
         bench("list the variables for a completion", () => {
             analysis.variablesAt(CONFIG.length / 2);
@@ -84,18 +89,18 @@ test(`a project with ${Object.keys(FILES).length + 1} files`, async ({ bench }) 
 
     await bench.compare(
         bench("open", async () => {
-            await openProject().analyze(APP);
+            await findProblems(openProject());
         }),
         bench("open with a host that is async", async () => {
-            await openProject(slowHost).analyze(APP);
+            await findProblems(openProject(slowHost));
         }),
         bench("edit the file that all others import", async () => {
             kept.open("file:///shared.bconf", `${SHARED}\nedit = ${(edit += 1)}`);
-            await kept.analyze(APP);
+            await findProblems(kept);
         }),
         bench("save without a change", async () => {
             kept.refresh();
-            await kept.analyze(APP);
+            await findProblems(kept);
         }),
     );
 });

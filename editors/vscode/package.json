@@ -91,6 +91,68 @@
                     "scope": "application",
                     "markdownDescription": "The remote files that may be downloaded for `@import`: URLs such as `https://example.com/app.bconf`. Nothing is downloaded in a workspace that is not trusted."
                 },
+                "bconf.lint": {
+                    "type": "object",
+                    "scope": "window",
+                    "additionalProperties": false,
+                    "properties": {
+                        "lint.type-change": {
+                            "type": "string",
+                            "enum": [
+                                "off",
+                                "hint",
+                                "info",
+                                "warning",
+                                "error"
+                            ],
+                            "default": "warning",
+                            "markdownDescription": "A key or variable that is assigned a value of a different type, such as `port = 80` and later `port = { http = 80 }`."
+                        },
+                        "lint.unused-default": {
+                            "type": "string",
+                            "enum": [
+                                "off",
+                                "hint",
+                                "info",
+                                "warning",
+                                "error"
+                            ],
+                            "default": "hint",
+                            "markdownDescription": "A `?=` that never does anything, because its key is always set before it, such as `port = 80` and later `port ?= 8080`. A default for a key that comes from an import or a spread is fine."
+                        },
+                        "lint.unused-variable": {
+                            "type": "string",
+                            "enum": [
+                                "off",
+                                "hint",
+                                "info",
+                                "warning",
+                                "error"
+                            ],
+                            "default": "hint",
+                            "markdownDescription": "A variable that is never read or exported."
+                        },
+                        "lint.variables-only": {
+                            "type": "string",
+                            "enum": [
+                                "off",
+                                "hint",
+                                "info",
+                                "warning",
+                                "error"
+                            ],
+                            "default": "info",
+                            "markdownDescription": "A block that has variables but no keys, so that its value is an empty block. Variables that are read from outside of it, as in `$ports.$http`, are fine."
+                        }
+                    },
+                    "default": {
+                        "lint.type-change": "warning",
+                        "lint.unused-default": "hint",
+                        "lint.unused-variable": "hint",
+                        "lint.variables-only": "info"
+                    },
+                    "markdownDescription": "What to report the problems of each lint rule as, or `off` to not look for them."
+                },
                 "bconf.server.path": {
                     "type": "string",
                     "default": "",

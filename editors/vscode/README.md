@@ -8,10 +8,11 @@ complex configurations. It supports version 0.7 of the spec.
 - Highlighting of `.bconf` files.
 - Problems while you type:
     - every syntax error, not only the first one
-    - variables and keys that do not exist, and variables that are never used
+    - variables and keys that do not exist
     - values of the wrong type, and wrong arguments of the built-in modifiers and directives
     - imports of files that do not exist, or that import each other
     - modifiers and directives that are neither built in nor declared with `@declare`
+    - what is valid but probably a mistake, see [Lint rules](#lint-rules)
 - Hovering over a key or variable shows its value and where that comes from, also from imported files.
   Hovering over a built-in modifier shows its signature.
 - Go to definition, also in imported files, and links on the paths of imports.
@@ -23,6 +24,21 @@ complex configurations. It supports version 0.7 of the spec.
 Documents are not checked against `@type` and `@schema` yet. Environment variables are never read, and
 custom modifiers and directives are never run. What depends on them is not known, and is never reported
 as a problem. To check imports, the files that a document imports are read from your disk.
+
+## Lint rules
+
+| Rule                   | Reported as | What it reports                                                                                                      |
+| ---------------------- | ----------- | -------------------------------------------------------------------------------------------------------------------- |
+| `lint.type-change`     | `warning`   | A key or variable that is assigned a value of a different type, such as `port = 80` and later `port = { http = 80 }` |
+| `lint.variables-only`  | `info`      | A block that has variables but no keys, so that its value is an empty block                                          |
+| `lint.unused-default`  | `hint`      | A `?=` that never does anything, because its key is always set before it                                             |
+| `lint.unused-variable` | `hint`      | A variable that is never read or exported                                                                            |
+
+The `bconf.lint` setting changes what the problems of a rule are reported as, or turns it `off`:
+
+```json
+"bconf.lint": { "lint.type-change": "error", "lint.variables-only": "off" }
+```
 
 ## Remote imports
 
@@ -51,6 +67,7 @@ so there is nothing else to install. It needs VS Code 1.101 or newer.
 | Setting                | What it does                                                                                                                                              |
 | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `bconf.allowedImports` | The URLs that may be downloaded, see [Remote imports](#remote-imports).                                                                                   |
+| `bconf.lint`           | What to report the problems of each lint rule as, see [Lint rules](#lint-rules).                                                                          |
 | `bconf.server.path`    | Another language server to use: an absolute path, or the name of a command on the `PATH`. A `.js` file runs with the Node.js of VS Code.                  |
 | `bconf.trace.server`   | How much of the communication with the server to log. It is written to the `bconf` output while its log level is `Trace` (`Developer: Set Log Level...`). |
 

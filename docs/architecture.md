@@ -39,7 +39,8 @@ imports changes. Then only that file and the ones that import it are evaluated a
 ```
 workspace.ts  which files there are, and what is kept
   └─ source ─ syntax.ts ─ evaluate.ts ─ problems.ts ─ analysis.ts
-                               │                          └─ trace.ts
+                               │                          ├─ trace.ts
+                               │                          └─ lint.ts    the lint rules
                                ├─ directives.ts  @import, @export, ...
                                ├─ builtins.ts    ref(), len(), ...
                                ├─ state.ts       what is kept about a file, and how statements change it
@@ -73,6 +74,24 @@ which file was opened first.
 
 Problems are only reported for parts that are certainly evaluated. An error leaves an unknown value
 behind, so that one mistake is one problem.
+
+### Lint rules
+
+`lint.ts` has the rules for what is valid, but probably not what somebody meant. They run when somebody
+asks for the problems of a file, so they cost nothing for the files that it imports.
+
+- **A rule only uses `Analysis`**, so that a rule outside of this repository can do the same. If one needs
+  something that only the evaluation knows, add it to `Analysis` first.
+- **No warning is better than a wrong one.** A rule reports what is certain: a statement whose
+  `isReached` is `yes`, and a value that is known. The rules that compare statements report nothing
+  in a file with a syntax error, because a bracket that is missing moves statements to another block.
+- **A rule can be turned off**, or reported as something else, with `LintOptions`. There is no comment for
+  it in a document.
+
+To add a rule, add its code to `LintCode` in `types.ts` and the rule to `LINT_RULES` in `lint.ts`. The
+`bconf.lint` setting of the extension also lists every rule, which a test checks. Every rule goes through
+all assignments or blocks each time that somebody types, so look at what is cheap first, and only read
+`occurrences` or `nodesAt()` for what is left.
 
 ### What the service cannot know
 

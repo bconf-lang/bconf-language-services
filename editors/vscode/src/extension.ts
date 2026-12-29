@@ -33,10 +33,13 @@ export function activate(context: vscode.ExtensionContext): Promise<void> {
         vscode.commands.registerCommand("bconf.allowImport", (entry: unknown) =>
             allowImport(vscode, entry),
         ),
-        ...watchPermissions(vscode, sendPermissions),
+        ...watchPermissions(vscode, sendSettings),
         vscode.workspace.onDidChangeConfiguration(async (event) => {
             if (event.affectsConfiguration("bconf.server.path")) {
                 await restart();
+            }
+            if (event.affectsConfiguration("bconf.lint")) {
+                await sendSettings();
             }
         }),
     );
@@ -54,16 +57,23 @@ function enqueue(task: () => Promise<void>): Promise<void> {
     return queue;
 }
 
-/** Tells the running server what may be downloaded now. */
-function sendPermissions(): Promise<void> {
+/** What the server is told, when it starts and whenever it changes. */
+function serverSettings(): object {
+    return {
+        allowedImports: allowedImports(vscode),
+        lint: vscode.workspace.getConfiguration("bconf").get("lint"),
+    };
+}
+
+function sendSettings(): Promise<void> {
     return enqueue(async () => {
-        // A server that is restarted after a crash may have been told what was allowed before.
+        // A server that is restarted after a crash may have been told the settings from before.
         if (client?.state === State.Starting) {
             await client.start();
         }
         if (client?.isRunning()) {
             await client.sendNotification(DidChangeConfigurationNotification.type, {
-                settings: { bconf: { allowedImports: allowedImports(vscode) } },
+                settings: { bconf: serverSettings() },
             });
         }
     });
@@ -95,7 +105,7 @@ function createClient(
         outputChannel,
         // Read again every time the server starts.
         initializationOptions: () => ({
-            allowedImports: allowedImports(vscode),
+            ...serverSettings(),
             canAllowImports: true,
         }),
     });

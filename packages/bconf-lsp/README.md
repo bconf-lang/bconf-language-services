@@ -5,10 +5,11 @@ A language server for [bconf](https://bconf-lang.org). It supports version 0.7 o
 It reports problems while you write:
 
 - every syntax error, not only the first one
-- variables and keys that do not exist, and variables that are never used
+- variables and keys that do not exist
 - values of the wrong type, and wrong arguments of the built-in modifiers and directives
 - imports of files that do not exist, or that import each other
 - modifiers and directives that are neither built in nor declared with `@declare`
+- what is valid but probably a mistake, see [Lint rules](#lint-rules)
 
 It also has:
 
@@ -22,6 +23,28 @@ It also has:
 It never reads environment variables or runs custom modifiers and directives. What depends on them is
 not known, and is never reported as a problem. Documents are not checked against `@type` and `@schema`
 yet.
+
+## Lint rules
+
+| Rule                   | Reported as | What it reports                                                                                                      |
+| ---------------------- | ----------- | -------------------------------------------------------------------------------------------------------------------- |
+| `lint.type-change`     | `warning`   | A key or variable that is assigned a value of a different type, such as `port = 80` and later `port = { http = 80 }` |
+| `lint.variables-only`  | `info`      | A block that has variables but no keys, so that its value is an empty block                                          |
+| `lint.unused-default`  | `hint`      | A `?=` that never does anything, because its key is always set before it                                             |
+| `lint.unused-variable` | `hint`      | A variable that is never read or exported                                                                            |
+
+`lint` changes what the problems of a rule are reported as: `error`, `warning`, `info`, `hint` or `off`.
+
+```json
+{ "lint": { "lint.type-change": "error", "lint.variables-only": "off" } }
+```
+
+Set it in the initialization options of your editor, or in its settings under `bconf`, like the option for
+[remote imports](#remote-imports).
+
+Nothing is reported if it depends on something that is not known, such as an import that is not loaded.
+`null` and `false` can be replaced with any other type, and a default for a key that comes from an import
+or a spread is fine.
 
 ## Remote imports
 
@@ -114,9 +137,22 @@ occurrence.role; // "read"
 analysis.occurrencesOf(occurrence.variable); // Where the variable is declared and used
 analysis.variablesAt(41); // Everything that can be used there
 
+// Statements. The ones that assign a value also say what was there before.
+analysis.assignments.filter(({ target }) => target?.before.exists === "yes");
+
 // Where a value comes from, including the statements in other files.
 const { steps } = analysis.trace(occurrence);
 ```
+
+The problems include the ones of the [lint rules](#lint-rules), which a workspace has options for:
+
+```js
+new Workspace(host, { lint: { "lint.type-change": "off" } });
+workspace.setLint({ "lint.type-change": "error" }); // Returns the files to analyze again
+```
+
+The rules only use what an analysis has, so your own rules can do the same. `LINT_RULES` has the built-in
+ones.
 
 [`types.ts`](src/service/types.ts) describes all of it. `findSyntaxProblems(source)` only looks for
 syntax errors, and needs no workspace.

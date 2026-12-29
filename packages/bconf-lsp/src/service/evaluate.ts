@@ -68,6 +68,8 @@ export function evaluateFile(file: string, syntax: Syntax, loader: ImportLoader)
         undefinedNames: [],
         variables: [],
         occurrences: [],
+        assignments: [],
+        blocks: [],
         scopes: new Map(),
         results: new Map(),
         imports: [],
@@ -179,6 +181,15 @@ export class Evaluation {
 
         this.state.time += 1;
         this.state.write(parts, segments, result, WRITE_STATUS[existing], frame);
+        if (!frame.isType) {
+            const { assignments, occurrences } = this.module;
+            assignments.push({
+                node: statement,
+                isReached: frame.isReached,
+                isSkipped: existing,
+                target: segments.length === parts.length ? occurrences.at(-1) : undefined,
+            });
+        }
     }
 
     #spreadIntoBlock(node: SpreadNode, frame: Frame): void {
@@ -274,6 +285,10 @@ export class Evaluation {
     ): Result {
         const container = new Container("block");
         const scope = this.createScope(node, container, frame, path);
+        const { isReached, isExposed } = frame;
+        if (!frame.isType) {
+            this.module.blocks.push({ node, path, isReached, isExposed, container });
+        }
         this.#runStatements(node.body, { ...frame, scope });
         return { value: container };
     }
@@ -509,6 +524,9 @@ export class Evaluation {
                 current = ANYTHING;
             }
 
+            if (role === "read" && variable?.file === this.module.file) {
+                variable.isRead = true;
+            }
             if (role !== undefined) {
                 const path =
                     index + 1 === segments.length ? segments : segments.slice(0, index + 1);
