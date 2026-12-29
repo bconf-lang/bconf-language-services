@@ -3,27 +3,34 @@
 
 import { BlockValue, type FunctionContext, type ModifierFn } from "bconfjs";
 import * as core from "bconfjs/core";
-import type { Primitive, Result, StatementRef, StoredValue } from "./internal.ts";
-import type { Kind, Parameter, Segment, Signature } from "./types.ts";
+import type { ModifierNode } from "bconfjs/tooling";
+import type { Evaluation } from "./evaluate.ts";
+import { describe, describeKinds, wrongCount } from "./problems.ts";
+import type { Frame } from "./state.ts";
+import type { Kind, Parameter, Signature } from "./types.ts";
 import {
+    ANYTHING,
     Container,
     KINDS,
+    PRIMITIVES,
     Unknown,
     View,
     canBe,
     createArray,
-    extendPlace,
     isComplete,
     isPrimitive,
     join,
-    kindsOf,
     lookup,
     namesIn,
+    placeIn,
     type Budget,
+    type Primitive,
+    type StoredValue,
+    type StatementRef,
+    type Result,
 } from "./values.ts";
 
 const NUMBER: readonly Kind[] = ["int", "float"];
-const PRIMITIVE: readonly Kind[] = ["string", "int", "float", "boolean", "null"];
 
 function parameter(
     name: string,
@@ -45,7 +52,7 @@ export const BUILTIN_MODIFIERS: ReadonlyMap<string, Signature> = new Map(
             ],
             returns: ["string"],
         },
-        string: { parameters: [parameter("arg", PRIMITIVE)], returns: ["string"] },
+        string: { parameters: [parameter("arg", PRIMITIVES)], returns: ["string"] },
         number: {
             parameters: [parameter("arg", ["string", "int", "float", "boolean"])],
             returns: NUMBER,
@@ -58,7 +65,7 @@ export const BUILTIN_MODIFIERS: ReadonlyMap<string, Signature> = new Map(
             parameters: [parameter("arg", ["string", "int", "float", "boolean"])],
             returns: ["float"],
         },
-        bool: { parameters: [parameter("arg", PRIMITIVE)], returns: ["boolean"] },
+        bool: { parameters: [parameter("arg", PRIMITIVES)], returns: ["boolean"] },
         eq: { parameters: [parameter("a", KINDS), parameter("b", KINDS)], returns: ["boolean"] },
         lt: { parameters: [parameter("a", NUMBER), parameter("b", NUMBER)], returns: ["boolean"] },
         gt: { parameters: [parameter("a", NUMBER), parameter("b", NUMBER)], returns: ["boolean"] },
@@ -136,53 +143,74 @@ const FUNCTIONS: ReadonlyMap<string, ModifierFn> = new Map([
     ["clamp", core.clamp],
 ]);
 
-/** Calls a built-in modifier, other than `ref()` and `defined()`, which read the document. */
-export async function callModifier(
-    name: string,
-    args: { results: readonly Result[]; isComplete: boolean },
-    ctx: FunctionContext,
-    statement: StatementRef,
-    time: number,
-    budget: Budget,
-): Promise<Result> {
+/** The arguments whose position is known, and whether there are no others. */
+export type Arguments = { results: readonly Result[]; isComplete: boolean };
+
+type Context = Pick<FunctionContext, "node" | "env" | "fail">;
+
+/** Thrown where a modifier fails. There is only one, because creating an error is slow. */
+const FAILED = new Error("The call is wrong");
+
+/** Calls a built-in modifier, and reports the call if it is wrong. */
+export function callModifier(
+    { reporter, state, budget }: Evaluation,
+    node: ModifierNode,
+    args: Arguments,
+    frame: Frame,
+): Result {
+    const { name } = node;
     const signature = BUILTIN_MODIFIERS.get(name) as Signature;
     const values = args.results.map(({ value }) =>
-        value instanceof Container ? new View(value, time) : value,
+        value instanceof Container ? state.view(value) : value,
     );
-    const unknown = { value: new Unknown(signature.returns) };
     const isKnown = args.isComplete && !values.some((value) => value instanceof Unknown);
+    // The modifiers only use these parts of a context. The environment is never read, so for `env()`
+    // the variable is set, which still checks the arguments.
+    const [variable] = values;
+    const ctx: Context = {
+        node,
+        env: name === "env" && typeof variable === "string" ? { [variable]: "" } : {},
+        fail: (reason, { code = "eval.custom" } = {}): never => {
+            reporter.report(frame, code, reason, node);
+            throw FAILED;
+        },
+    };
 
-    if (!isKnown) {
-        checkArguments(name, signature, values, args.isComplete, ctx);
-    }
-    const partial = args.isComplete
-        ? await callPartly(name, args.results, values, ctx, statement, time, budget)
-        : undefined;
-    if (partial !== undefined) {
-        return partial;
-    }
-    const canRun = values.every((value) => typeof value !== "string" || budget.takeText(value));
-    if (!isKnown || !canRun || name === "env") {
-        // The environment is never read, but this still checks the arguments.
-        if (isKnown && canRun) {
-            const [variable] = values;
-            const env = typeof variable === "string" ? { [variable]: "" } : {};
-            await run(name, values, { ...ctx, env });
+    try {
+        if (!isKnown) {
+            checkArguments(name, signature, values, args.isComplete, ctx);
         }
-        return unknown;
+        if (args.isComplete) {
+            const { statement } = frame;
+            const call = { name, args: args.results, values, ctx, statement, time: state.time };
+            const result = callPartly(call, budget);
+            if (result !== undefined) {
+                return result;
+            }
+        }
+        if (
+            isKnown &&
+            values.every((value) => typeof value !== "string" || budget.takeText(value))
+        ) {
+            const result = run(name, values, ctx);
+            if (name !== "env") {
+                return { value: result };
+            }
+        }
+        return { value: new Unknown(signature.returns) };
+    } catch (error) {
+        if (error !== FAILED) {
+            throw error;
+        }
+        return { value: ANYTHING };
     }
-    return { value: await run(name, values, ctx) };
 }
 
 /**
  * Calls a modifier of `bconfjs` that takes primitives. For anything else it only has to fail, so it
  * gets an empty block or array.
  */
-async function run(
-    name: string,
-    values: readonly StoredValue[],
-    ctx: FunctionContext,
-): Promise<Primitive> {
+function run(name: string, values: readonly StoredValue[], ctx: Context): Primitive {
     const modifier = FUNCTIONS.get(name) as ModifierFn;
     const args = values.map((value) =>
         isPrimitive(value)
@@ -191,7 +219,7 @@ async function run(
               ? []
               : new BlockValue(),
     );
-    return (await modifier(args, ctx)) as Primitive;
+    return modifier(args, ctx as FunctionContext) as Primitive;
 }
 
 /**
@@ -204,13 +232,12 @@ function checkArguments(
     { parameters }: Signature,
     values: readonly StoredValue[],
     hasAll: boolean,
-    ctx: FunctionContext,
+    ctx: Context,
 ): void {
     const min = parameters.filter(({ isOptional = false }) => !isOptional).length;
     const max = parameters.at(-1)?.isVariadic ? Infinity : parameters.length;
     if (values.length > max || (hasAll && values.length < min)) {
-        const count = max === Infinity ? `at least ${min}` : min === max ? min : `${min}-${max}`;
-        ctx.fail(`${name}() expects ${count} argument(s) but received ${values.length}`, {
+        ctx.fail(`${name}() ${wrongCount(values.length, min, max)}`, {
             code: "eval.invalid-argument",
         });
     }
@@ -225,50 +252,32 @@ function checkArguments(
     }
 }
 
+type Call = {
+    name: string;
+    args: readonly Result[];
+    /** The values of `args`. */
+    values: readonly StoredValue[];
+    ctx: Context;
+    statement: StatementRef;
+    time: number;
+};
+
 /**
  * Calls a modifier that does not need to know all of its arguments.
  *
- * @param values The values of `results`
  * @returns `undefined` if it is not one of those modifiers, or the arguments are wrong
  */
-async function callPartly(
-    name: string,
-    results: readonly Result[],
-    values: readonly StoredValue[],
-    ctx: FunctionContext,
-    statement: StatementRef,
-    time: number,
+function callPartly(
+    { name, args, values, ctx, statement, time }: Call,
     budget: Budget,
-): Promise<Result | undefined> {
+): Result | undefined {
     const [first, second] = values;
     const block = values.length === 1 && first instanceof View && first.kind === "block" && first;
     const array = first instanceof View && first.kind === "array" && first;
 
     switch (name) {
-        case "coalesce": {
-            const { returns } = BUILTIN_MODIFIERS.get(name) as Signature;
-            const candidates: Result[] = [];
-            for (const result of results) {
-                const { value } = result;
-                if (canBe(value, returns)) {
-                    candidates.push(
-                        value instanceof Unknown
-                            ? {
-                                  ...result,
-                                  value: new Unknown(
-                                      value.kinds.filter((kind) => returns.includes(kind)),
-                                  ),
-                              }
-                            : result,
-                    );
-                }
-                if (!canBe(result.value, ["null"])) {
-                    return join(candidates);
-                }
-            }
-            // Every argument can be null, so it may also fail.
-            return candidates.length === 0 ? undefined : { value: new Unknown(returns) };
-        }
+        case "coalesce":
+            return coalesce(args);
         case "all":
         case "some": {
             // One of these decides it, whatever the others are.
@@ -281,12 +290,12 @@ async function callPartly(
             // The other arguments can be wrong whatever the first one is.
             const [, ...others] = values;
             if (first instanceof Unknown && others.every(isPrimitive)) {
-                await run(name, [name === "trim" ? "" : 0, ...others], ctx);
+                run(name, [name === "trim" ? "" : 0, ...others], ctx);
             }
             return undefined;
         }
         case "eq": {
-            const isContainer = values.some((value) => !canBe(value, PRIMITIVE));
+            const isContainer = values.some((value) => !canBe(value, PRIMITIVES));
             return values.length === 2 && isContainer ? { value: false } : undefined;
         }
         case "len":
@@ -306,27 +315,22 @@ async function callPartly(
             if (!block) {
                 return undefined;
             }
-            if (!budget.take(1) || !isComplete(block)) {
+            const names = budget.take(1) && isComplete(block) ? namesIn(block, "key") : undefined;
+            if (names === undefined || !budget.take(names.length)) {
                 return { value: new Unknown(["array"]) };
             }
-            const place = results[0]?.place ?? { view: block, path: [] };
-            const keys = namesIn(block, "key");
-            if (!budget.take(keys.length)) {
-                return { value: new Unknown(["array"]) };
-            }
-            const names = new BlockValue(keys.map((key) => [key, null]));
-            const sorted = (await core.keys([names], NO_CONTEXT)) as string[];
-            const items = sorted.map((key) => {
-                const segment: Segment = { type: "key", name: key };
+            const items = sortNames(names).map((key): Result => {
+                if (name === "keys") {
+                    return { value: key };
+                }
+                const segment = { type: "key", name: key } as const;
                 const value: Result = {
                     value: lookup(block, segment).value,
-                    place: extendPlace(place, segment),
+                    place: placeIn(block, segment, args[0]?.place),
                 };
-                return name === "keys"
-                    ? { value: key }
-                    : name === "values"
-                      ? value
-                      : { value: createArray([{ value: key }, value], statement, time) };
+                return name === "values"
+                    ? value
+                    : { value: createArray([{ value: key }, value], statement, time) };
             });
             return { value: createArray(items, statement, time) };
         }
@@ -335,8 +339,26 @@ async function callPartly(
     }
 }
 
+function coalesce(args: readonly Result[]): Result | undefined {
+    const { returns } = BUILTIN_MODIFIERS.get("coalesce") as Signature;
+    const candidates: Result[] = [];
+    for (const arg of args) {
+        const { value } = arg;
+        if (canBe(value, returns)) {
+            const kinds =
+                value instanceof Unknown && value.kinds.filter((k) => returns.includes(k));
+            candidates.push(kinds ? { ...arg, value: new Unknown(kinds) } : arg);
+        }
+        if (!canBe(value, ["null"])) {
+            return join(candidates);
+        }
+    }
+    // Every argument can be null, so it may also fail.
+    return candidates.length === 0 ? undefined : { value: new Unknown(returns) };
+}
+
 function contains(array: View, item: StoredValue): boolean | Unknown {
-    if (!canBe(item, PRIMITIVE)) {
+    if (!canBe(item, PRIMITIVES)) {
         return false;
     }
     let isKnown = array.container.length !== undefined && isPrimitive(item);
@@ -347,41 +369,17 @@ function contains(array: View, item: StoredValue): boolean | Unknown {
             if (isPrimitive(value) && core.eq([value, item], NO_CONTEXT) === true) {
                 return true;
             }
-            isKnown &&= isPrimitive(value) || !canBe(value, PRIMITIVE);
+            isKnown &&= isPrimitive(value) || !canBe(value, PRIMITIVES);
         }
     }
     return isKnown ? false : new Unknown(["boolean"]);
 }
 
+/** @returns The names in the order that `keys()` has, which is not the one that JavaScript has */
+function sortNames(names: readonly string[]): string[] {
+    const block = new BlockValue(names.map((name) => [name, null]));
+    return core.keys([block], NO_CONTEXT) as string[];
+}
+
 /** For modifiers that only use their context to fail. */
 const NO_CONTEXT = {} as FunctionContext;
-
-const KIND_NAMES: Record<Kind, string> = {
-    string: "a string",
-    int: "an int",
-    float: "a float",
-    boolean: "a boolean",
-    null: "null",
-    array: "an array",
-    block: "a block",
-};
-
-export function describeKinds(kinds: readonly Kind[]): string {
-    if (kinds.length === KINDS.length) {
-        return "a value";
-    }
-    const isNumber = NUMBER.every((kind) => kinds.includes(kind));
-    const names = kinds
-        .filter((kind) => !(isNumber && kind === "float"))
-        .map((kind) => (isNumber && kind === "int" ? "a number" : KIND_NAMES[kind]));
-    const last = names.pop() ?? "nothing";
-    return names.length === 0 ? last : `${names.join(", ")} or ${last}`;
-}
-
-/** Describes a value for a message, in the same way as `bconfjs`. */
-export function describe(value: StoredValue): string {
-    if (!isPrimitive(value) || value === null || typeof value === "string") {
-        return describeKinds(kindsOf(value));
-    }
-    return `${kindsOf(value)[0]} (${String(value)})`;
-}

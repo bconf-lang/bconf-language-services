@@ -10,6 +10,29 @@ export function isRemote(file: string): boolean {
 }
 
 /**
+ * Checks what an `@import` names, in the same way as `bconfjs`.
+ *
+ * @param path What is written in the document
+ * @param from URL of the file that has the import
+ * @returns The specifier for `resolveImport`, or why it cannot be imported
+ */
+export function checkImport(path: string, from: string): { specifier?: string; reason?: string } {
+    const isFromRemote = isRemote(from);
+    const url = URL.parse(path, isFromRemote ? from : "file:///");
+    if (url !== null && isRemote(url.href)) {
+        return { specifier: url.href };
+    }
+    // A two-character protocol is a Windows drive letter, such as `c:`.
+    const isLocal = url?.host === "" && (url.protocol === "file:" || url.protocol.length === 2);
+    if (!isLocal) {
+        return { reason: "only paths and file:, http: and https: URLs can be imported" };
+    }
+    return isFromRemote
+        ? { reason: "a remote file cannot import local files" }
+        : { specifier: path };
+}
+
+/**
  * The URL of a file that is imported with a path or URL. It is always written in the same way for
  * the same file, unlike what editors use, which `resolveImport(url, url)` turns into it.
  *

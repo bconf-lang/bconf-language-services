@@ -1,41 +1,176 @@
-// Finds the problems that are only clear once a whole file was evaluated.
+// Reports the problems of a file, with the same messages as `bconfjs`: the ones that are found while
+// it is evaluated, and the ones that are only clear afterwards.
 
+import { FloatValue } from "bconfjs";
+import type { KeyComponent, Severity } from "bconfjs/tooling";
 import type {
-    ImportLoader,
+    Frame,
     ImportRecord,
     Module,
+    OccurrenceRecord,
     Scope,
     UndefinedName,
     VariableRecord,
-} from "./internal.ts";
-import { quote, rangeOf, type Syntax } from "./syntax.ts";
-import type { Problem } from "./types.ts";
-import { both } from "./values.ts";
+} from "./state.ts";
+import { quote, rangeOf } from "./syntax.ts";
+import type { Existence, Kind, Problem, ProblemCode, Range, Segment } from "./types.ts";
+import {
+    KINDS,
+    both,
+    isPrimitive,
+    kindsOf,
+    type PathPart,
+    type StoredValue,
+    type View,
+} from "./values.ts";
 
-export function findProblems(module: Module, loader: ImportLoader): void {
-    const { syntax, undefinedNames, problems, imports } = module;
-    const imported = collectImports(module);
-    const broken = [...imported.modules].filter((other) => other.syntax.hasErrors);
+// --- While it is evaluated
 
-    const reads = countNames(module, ["read"]);
-    const uncertain = new Set(
-        undefinedNames
-            .filter(
-                ({ names, problem: { range } }) =>
-                    // Only a part of the name could be there, such as in `$ho+st`.
-                    syntax.isInterrupted({ end: range.to }) ||
-                    names.some((name) => mayExist(name, syntax, reads, broken)),
-            )
-            .map(({ problem }) => problem),
-    );
-    for (const undefinedName of undefinedNames) {
-        explain(undefinedName);
+/** The problems that mean the same in a type as they do elsewhere. */
+const NAME_PROBLEMS = new Set(["eval.undefined-variable", "eval.undefined-key"]);
+
+export class Reporter {
+    #module: Module;
+
+    constructor(module: Module) {
+        this.#module = module;
     }
 
+    /** @returns The problem, or `undefined` if the document may not get there */
+    report(
+        frame: Frame,
+        code: ProblemCode,
+        reason: string,
+        node: { start: number },
+        severity: Severity = "error",
+    ): Problem | undefined {
+        if (frame.isReached !== "yes" || (frame.isType && !NAME_PROBLEMS.has(code))) {
+            return undefined;
+        }
+        const problem: Problem = {
+            severity,
+            code,
+            reason,
+            range: this.#shorten(node),
+            related: [],
+        };
+        this.#module.problems.push(problem);
+        return problem;
+    }
+
+    /** The part of a node to mark, because one that has many lines hides everything else in it. */
+    #shorten(node: { start: number; end?: number }): Range {
+        const { from, to } = rangeOf(node);
+        const { type, name = "" } = node as { type?: string; name?: string };
+        if (type === "modifier" || type === "directive") {
+            return { from, to: from + name.length };
+        }
+        const [line = ""] = this.#module.syntax.source.slice(from, to).split(/\r?\n/, 1);
+        return { from, to: from + line.length };
+    }
+
+    /**
+     * Reports a name that does not exist, unless a later check finds that it can.
+     *
+     * @param path What it is in, or only the name itself
+     */
+    undefinedName(
+        frame: Frame,
+        code: "eval.undefined-variable" | "eval.undefined-key",
+        name: string,
+        node: { start: number },
+        path: readonly Segment[],
+    ): void {
+        const kind = code === "eval.undefined-variable" ? "variable" : "key";
+        const problem = this.report(frame, code, `Undefined ${kind} ${quote(name)}`, node);
+        if (problem !== undefined) {
+            const names = path.flatMap((segment) => (segment.type === "index" ? [] : segment.name));
+            this.#module.undefinedNames.push({ problem, names, scope: frame.scope });
+        }
+    }
+
+    /** Reports that a container does not have something. */
+    missing(view: View, segment: Segment, node: KeyComponent, frame: Frame): void {
+        if (segment.type === "index") {
+            const reason = `Array index ${segment.index} is out of bounds for an array of length ${view.container.length}`;
+            this.report(frame, "eval.undefined-key", reason, node);
+            return;
+        }
+        const code = segment.type === "variable" ? "eval.undefined-variable" : "eval.undefined-key";
+        this.undefinedName(frame, code, segment.name, node, [segment]);
+    }
+
+    /** Reports that something cannot be read from a value. */
+    mismatch(value: StoredValue, { segment, node }: PathPart, frame: Frame): void {
+        if (segment === undefined) {
+            this.wrongType(node, "Value accessed with a key", "a block", value, frame);
+        } else if (segment.type === "index") {
+            const subject = `Value indexed with ${quote(segment.index)}`;
+            this.wrongType(node, subject, "an array", value, frame);
+        } else {
+            const subject = `Value accessed with ${quote(segment.name)}`;
+            this.wrongType(node, subject, "a block", value, frame);
+        }
+    }
+
+    wrongType(
+        node: { start: number },
+        subject: string,
+        expected: string,
+        actual: StoredValue,
+        frame: Frame,
+    ): void {
+        const reason = `${subject} must be ${expected} but found ${describe(actual)}`;
+        this.report(frame, "eval.type-mismatch", reason, node);
+    }
+}
+
+const KIND_NAMES: Record<Kind, string> = {
+    string: "a string",
+    int: "an int",
+    float: "a float",
+    boolean: "a boolean",
+    null: "null",
+    array: "an array",
+    block: "a block",
+};
+
+/** Describes what a value can be, such as `a string or a number`. */
+export function describeKinds(kinds: readonly Kind[]): string {
+    if (kinds.length === KINDS.length) {
+        return "a value";
+    }
+    const isNumber = kinds.includes("int") && kinds.includes("float");
+    const names = kinds
+        .filter((kind) => !(isNumber && kind === "float"))
+        .map((kind) => (isNumber && kind === "int" ? "a number" : KIND_NAMES[kind]));
+    const last = names.pop() ?? "nothing";
+    return names.length === 0 ? last : `${names.join(", ")} or ${last}`;
+}
+
+/** Describes a value for a message. */
+export function describe(value: StoredValue): string {
+    if (!isPrimitive(value) || value === null || typeof value === "string") {
+        return describeKinds(kindsOf(value));
+    }
+    return `${kindsOf(value)[0]} (${value instanceof FloatValue ? value.value : value})`;
+}
+
+/** The rest of a message that starts with the name of a function. */
+export function wrongCount(count: number, min: number, max: number): string {
+    const range = max === Infinity ? `at least ${min}` : min === max ? min : `${min}-${max}`;
+    return `expects ${range} argument(s) but received ${count}`;
+}
+
+// --- After it was evaluated
+
+/** @param isCircular Whether an imported file imports the one it is imported in, directly or not */
+export function findProblems(module: Module, isCircular: (file: string) => Existence): void {
+    const imported = collectImports(module);
     module.problems = [
-        ...syntax.problems,
-        ...problems.filter((problem) => !uncertain.has(problem)),
-        ...imports.flatMap((record) => checkCircular(record, module, loader)),
+        ...module.syntax.problems,
+        ...checkNames(module, imported.modules),
+        ...module.imports.flatMap((record) => checkCircular(record, module, isCircular)),
         ...(imported.isComplete ? findUnknownFunctions(module, imported.modules) : []),
         ...findUnused(module),
     ].toSorted((left, right) => left.range.from - right.range.from);
@@ -61,38 +196,54 @@ export function collectImports(module: Module): { modules: Set<Module>; isComple
     return { modules, isComplete };
 }
 
-/**
- * Whether text that is not valid could be why a name does not exist. The parser leaves such text
- * out, and a bracket that is not closed can move a declaration to another block.
- *
- * @param reads How often each name is read in the valid parts
- * @param broken The imported files that are not valid
- */
-function mayExist(
-    name: string,
-    syntax: Syntax,
-    reads: ReadonlyMap<string, number>,
-    broken: readonly Module[],
-): boolean {
-    return (
-        broken.some((other) => other.syntax.countMentions(name) > 0) ||
-        (syntax.hasErrors && syntax.countMentions(name) > (reads.get(name) ?? 0))
-    );
+/** @returns The problems that were found so far, without the names that may exist after all */
+function checkNames(module: Module, imported: ReadonlySet<Module>): readonly Problem[] {
+    const { problems, undefinedNames, syntax } = module;
+    if (undefinedNames.length === 0) {
+        return problems;
+    }
+    const broken = [...imported].filter((other) => other.syntax.hasErrors);
+    const hasOtherReads = findHidden(module, ["read"]);
+    /**
+     * Text that is not valid could be why a name does not exist. The parser leaves such text out,
+     * and a bracket that is not closed can move a declaration to another block.
+     */
+    const mayExist = (name: string): boolean =>
+        broken.some((other) => other.syntax.countMentions(name) > 0) || hasOtherReads(name);
+
+    const uncertain = new Set<Problem>();
+    for (const undefinedName of undefinedNames) {
+        const { names, problem } = undefinedName;
+        // Only a part of the name could be there, such as in `$ho+st`.
+        if (syntax.isInterrupted({ end: problem.range.to }) || names.some(mayExist)) {
+            uncertain.add(problem);
+        } else {
+            explain(undefinedName);
+        }
+    }
+    return problems.filter((problem) => !uncertain.has(problem));
 }
 
-/** @returns How often each name is written in the parts of the file that are valid */
-function countNames(
-    { occurrences, syntax: { source } }: Module,
-    roles: readonly string[],
-): Map<string, number> {
+/**
+ * Looks for names in the parts of a file that are not valid.
+ *
+ * @returns A function for whether a name is written more often than it occurs in these roles
+ */
+function findHidden(
+    { occurrences, syntax }: Module,
+    roles: readonly OccurrenceRecord["role"][],
+): (name: string) => boolean {
+    if (!syntax.hasErrors) {
+        return () => false;
+    }
     const counts = new Map<string, number>();
     for (const { role, range } of occurrences) {
         if (roles.includes(role)) {
-            const name = source.slice(range.from, range.to);
+            const name = syntax.source.slice(range.from, range.to);
             counts.set(name, (counts.get(name) ?? 0) + 1);
         }
     }
-    return counts;
+    return (name) => syntax.countMentions(name) > (counts.get(name) ?? 0);
 }
 
 /** Adds where a variable is declared, if it is only too late. */
@@ -112,14 +263,18 @@ function explain({ problem, names: [name = ""], scope }: UndefinedName): void {
     }
 }
 
-function checkCircular(record: ImportRecord, module: Module, loader: ImportLoader): Problem[] {
+function checkCircular(
+    record: ImportRecord,
+    module: Module,
+    isCircular: (file: string) => Existence,
+): Problem[] {
     const { file, status, isReached, node } = record;
-    const isCircular = file === undefined || status === "skipped" ? "no" : loader.isCircular(file);
-    if (isCircular === "no") {
+    const isCertain = file === undefined || status === "skipped" ? "no" : isCircular(file);
+    if (isCertain === "no") {
         return [];
     }
     record.status = "circular";
-    if (both(isReached, isCircular) !== "yes") {
+    if (both(isReached, isCertain) !== "yes") {
         return [];
     }
     const path = module.syntax.source.slice(record.path.from, record.path.to);
@@ -141,15 +296,17 @@ function findUnknownFunctions(
     { calls, declarations }: Module,
     imported: ReadonlySet<Module>,
 ): Problem[] {
+    const unknown = calls.filter(({ isBuiltin, isReached }) => !isBuiltin && isReached !== "no");
+    if (unknown.length === 0) {
+        return [];
+    }
     const declared = new Set(
         [...declarations, ...[...imported].flatMap((other) => other.declarations)].map(
             ({ type, name }) => `${type} ${name}`,
         ),
     );
-    return calls.flatMap(({ node, isBuiltin, isReached }) => {
-        const { type, name, start } = node;
-        const key = `${type} ${type === "directive" ? name.slice(1) : name}`;
-        return isBuiltin || isReached === "no" || declared.has(key)
+    return unknown.flatMap(({ node: { type, name, start } }) =>
+        declared.has(`${type} ${type === "directive" ? name.slice(1) : name}`)
             ? []
             : {
                   severity: "warning",
@@ -157,32 +314,31 @@ function findUnknownFunctions(
                   reason: `Unknown ${type} ${quote(name)}. If your application provides it, describe it with \`@declare\``,
                   range: { from: start, to: start + name.length },
                   related: [],
-              };
-    });
+              },
+    );
 }
 
 function findUnused(module: Module): Problem[] {
-    const { occurrences, variables, syntax, root, hasUnknownReads } = module;
+    const { occurrences, variables, root, hasUnknownReads } = module;
     const used = new Set<VariableRecord | undefined>();
     for (const { role, variable } of occurrences) {
         if (role === "read" || role === "export") {
             used.add(variable);
         }
     }
-
-    const written = countNames(module, ["declare", "write", "read", "export"]);
-    return variables
-        .filter(
-            (variable) =>
-                !used.has(variable) &&
-                !variable.isExported &&
-                !variable.isExposed &&
-                !(hasUnknownReads && variable.container === root) &&
-                !(
-                    syntax.hasErrors &&
-                    syntax.countMentions(variable.name) > (written.get(variable.name) ?? 0)
-                ),
-        )
+    const unused = variables.filter(
+        (variable) =>
+            !used.has(variable) &&
+            !variable.isExported &&
+            !variable.isExposed &&
+            !(hasUnknownReads && variable.container === root),
+    );
+    if (unused.length === 0) {
+        return [];
+    }
+    const isHidden = findHidden(module, ["declare", "write", "read", "export"]);
+    return unused
+        .filter(({ name }) => !isHidden(name))
         .map(({ name, range }) => ({
             severity: "hint",
             code: "lint.unused-variable",

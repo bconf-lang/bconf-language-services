@@ -1,9 +1,21 @@
 // Finds the statements that a value comes from, in the writes that the evaluation kept.
 
-import type { Origin, Place, StatementRef, StoredValue, Write } from "./internal.ts";
 import { formatPath, rangeOf } from "./syntax.ts";
 import type { Segment, Trace, TracedLocation, TracedStatement, TraceStep } from "./types.ts";
-import { Container, Unknown, View, countUntil, lookup, normalizeIndex } from "./values.ts";
+import {
+    Container,
+    Unknown,
+    View,
+    countUntil,
+    fits,
+    lookup,
+    normalizeIndex,
+    type Origin,
+    type Place,
+    type StatementRef,
+    type StoredValue,
+    type Write,
+} from "./values.ts";
 
 /** More than anyone reads. */
 const MAX_STEPS = 500;
@@ -130,7 +142,7 @@ export class Tracer {
 
     /** @param rest Path into what was assigned */
     #followAssigned(write: Write, rest: readonly Segment[], time: number): Steps {
-        const { assigned, isDirect = false } = write;
+        const { assigned, isDirect } = write;
         const { value, place } = assigned ?? {};
         if (place !== undefined) {
             const steps = this.#follow(place.view, [...place.path, ...rest]);
@@ -151,7 +163,7 @@ export class Tracer {
             return NOTHING;
         }
         const view = value instanceof View ? value : new View(value, time);
-        if ((first.type === "index") !== (view.kind === "array")) {
+        if (!fits(first, view)) {
             return NOTHING;
         }
         const steps = this.#follow(view, rest);

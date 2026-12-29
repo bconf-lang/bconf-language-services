@@ -2,8 +2,8 @@
 
 import { FloatValue } from "bconfjs";
 import type { DocumentNode, Node, Token } from "bconfjs/tooling";
-import type { Found, Module, OccurrenceRecord, Place, Scope, StoredValue } from "./internal.ts";
 import { collectImports } from "./problems.ts";
+import type { Module, OccurrenceRecord, Scope } from "./state.ts";
 import { Tracer } from "./trace.ts";
 import type {
     Analysis,
@@ -11,7 +11,6 @@ import type {
     BlockInfo,
     Call,
     Entry,
-    Existence,
     FunctionDeclaration,
     Import,
     Location,
@@ -25,25 +24,33 @@ import type {
     Variable,
     VisibleVariable,
 } from "./types.ts";
-import { ANYTHING, Container, Unknown, View, isComplete, lookup, namesIn } from "./values.ts";
-
-const MISSING: Found = { exists: "no", value: ANYTHING, slot: undefined };
+import {
+    Container,
+    Unknown,
+    View,
+    isComplete,
+    lookup,
+    namesIn,
+    resolvePlace,
+    type Place,
+    type StoredValue,
+} from "./values.ts";
 
 export class FileAnalysis implements Analysis {
     module: Module;
-    occurrences: readonly Occurrence[];
-    #places = new WeakMap<Occurrence, Place>();
+    /** Only created when somebody asks, because the files that others import do not need them. */
+    #occurrences: readonly FileOccurrence[] | undefined;
     #tracer = new Tracer();
 
     constructor(module: Module) {
         this.module = module;
-        this.occurrences = module.occurrences
-            .toSorted((left, right) => left.range.from - right.range.from)
-            .map((record) => {
-                const occurrence = new FileOccurrence(record);
-                this.#places.set(occurrence, record.place);
-                return occurrence;
-            });
+    }
+
+    get occurrences(): readonly Occurrence[] {
+        this.#occurrences ??= this.module.occurrences
+            .map((record) => new FileOccurrence(record))
+            .toSorted((left, right) => left.range.from - right.range.from);
+        return this.#occurrences;
     }
 
     get file(): string {
@@ -157,7 +164,7 @@ export class FileAnalysis implements Analysis {
                 return node.value === null ? undefined : this.valueOf(node.value);
             default: {
                 const known = this.module.results.get(node);
-                return known && present(known.result.value, known.time);
+                return known && present(known.value, known.time);
             }
         }
     }
@@ -169,7 +176,9 @@ export class FileAnalysis implements Analysis {
     trace(target: readonly Segment[] | Occurrence): Trace {
         const place = isPath(target)
             ? { view: this.#rootView, path: target }
-            : this.#places.get(target);
+            : target instanceof FileOccurrence
+              ? target.place
+              : undefined;
         return place === undefined || place.path.length === 0
             ? { steps: [], isComplete: true }
             : this.#tracer.trace(place);
@@ -193,6 +202,10 @@ class FileOccurrence implements Occurrence {
 
     constructor(record: OccurrenceRecord) {
         this.#record = record;
+    }
+
+    get place(): Place {
+        return this.#record.place;
     }
 
     get role(): Occurrence["role"] {
@@ -295,29 +308,6 @@ function present(value: StoredValue, time: number = Infinity): Value {
 function find(place: Place): Entry {
     const { exists, value } = resolvePlace(place);
     return { exists, value: present(value) };
-}
-
-function resolvePlace({ view, path }: Place): Found {
-    let exists: Existence = "yes";
-    let last: Found = { exists: "yes", value: view, slot: undefined };
-    for (const segment of path) {
-        const { value: current } = last;
-        let found: Found = MISSING;
-        if (current instanceof Unknown) {
-            found = { ...MISSING, exists: "maybe" };
-        } else if (
-            current instanceof View &&
-            (segment.type === "index") === (current.kind === "array")
-        ) {
-            found = lookup(current, segment);
-        }
-        if (found.exists === "no") {
-            return MISSING;
-        }
-        exists = found.exists === "maybe" ? "maybe" : exists;
-        last = found;
-    }
-    return { ...last, exists };
 }
 
 function listVariables(view: View): Map<string, VisibleVariable> {

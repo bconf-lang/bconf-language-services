@@ -1,15 +1,59 @@
-/* oxlint-disable no-await-in-loop -- files are analyzed one at a time */
 import { FileAnalysis } from "./analysis.ts";
 import { evaluateFile } from "./evaluate.ts";
-import type { LoadedImport, Module } from "./internal.ts";
+import type { Module } from "./state.ts";
 import { Syntax } from "./syntax.ts";
 import type { Analysis, Existence, FileHost, FileResult } from "./types.ts";
 
-/** An answer of the host. `done` is set until there is one. */
-type Reading = { result: FileResult; done: Promise<void> | undefined };
+/** Loads and analyzes the files that a file imports. */
+export type ImportLoader = {
+    /**
+     * @param isReached Whether the import is certainly evaluated
+     * @param depth How many expressions of the file it is nested in
+     */
+    load: (file: string, isReached: boolean, depth: number) => LoadedImport;
+    /** Whether an imported file imports the one it is imported in, directly or not. */
+    isCircular: (file: string) => Existence;
+};
+
+export type LoadedImport =
+    | { status: "loaded"; file: string; module: Module }
+    | {
+          status: "not-found" | "not-allowed" | "circular";
+          file?: string | undefined;
+          module?: undefined;
+      };
+
+type Evaluated = {
+    analysis: FileAnalysis;
+    /** Whether it depends on which file was asked for, or on one that is not read yet. */
+    isProvisional: boolean;
+};
+
+type Loaded = LoadedImport & { analysis?: FileAnalysis; isProvisional: boolean };
+
+/** What the host said about a file. */
+type Reading = {
+    result: FileResult;
+    /** Set until there is a result. */
+    done: Promise<void> | undefined;
+    /** Whether it has to be read again, because it may have changed. */
+    isStale: boolean;
+};
+
+/** One version of a file. */
+type Version = {
+    syntax: Syntax;
+    /** The files that it imports, also if they don't exist. */
+    imports: Set<string>;
+};
 
 /** How deeply imports can be nested. Links between folders could make them go on forever. */
 const MAX_DEPTH = 100;
+/**
+ * How many expressions all of the imports can be nested in, which keeps this from running out of
+ * stack.
+ */
+const MAX_NESTING = 600;
 
 /**
  * What finding out about one file needs. Files that import each other cannot all be evaluated
@@ -19,9 +63,13 @@ const MAX_DEPTH = 100;
 class Run {
     /** Files that are evaluated, each because the one before it imports it. */
     active = new Set<string>();
-    provisional = new Map<string, FileAnalysis>();
+    /** How many expressions their imports are nested in. */
+    nesting = 0;
+    provisional = new Map<string, Evaluated>();
     /** What files import, and whether they certainly do. */
     imports = new Map<string, Map<string, boolean>>();
+    /** Files that were read again if they are stale, as well as everything that they import. */
+    checked = new Set<string>();
     /** What has to be read first. */
     pending = new Set<Promise<void>>();
 
@@ -59,15 +107,11 @@ export class Workspace {
     /** The text of the files that are held here. */
     #open = new Map<string, string>();
     /** What the host said about the others. */
-    #read = new Map<string, Reading>();
+    #readings = new Map<string, Reading>();
     /** Where the host found a file, if that was somewhere else. */
     #redirects = new Map<string, string>();
-    #analyses = new Map<string, { analysis: FileAnalysis; isProvisional: boolean }>();
-    /** What each version of a file imports. */
-    #imports = new Map<string, { source: string; files: Set<string> }>();
-    #queue: Promise<unknown> = Promise.resolve();
-    /** How often something changed. */
-    #version = 0;
+    #versions = new Map<string, Version>();
+    #analyses = new Map<string, Evaluated>();
 
     constructor(host: FileHost) {
         this.#host = host;
@@ -90,18 +134,17 @@ export class Workspace {
     /** Has to be called when what the host has for a file changed, or for all files without one. */
     refresh(file?: string): string[] {
         if (file === undefined) {
-            this.#read.clear();
-            this.#redirects.clear();
-            this.#analyses.clear();
-            this.#version += 1;
-            return [...this.#imports.keys()];
+            for (const reading of this.#readings.values()) {
+                reading.isStale = true;
+            }
+            return [...this.#versions.keys()];
         }
-        this.#read.delete(file);
+        this.#readings.delete(file);
         // What the host has does not matter while the file is held here.
         const changed = this.#open.has(file) ? [] : [file];
         for (const [from, to] of this.#redirects) {
             if (to === file) {
-                this.#read.delete(from);
+                this.#readings.delete(from);
                 changed.push(from);
             } else if (from === file) {
                 changed.push(to);
@@ -120,43 +163,30 @@ export class Workspace {
     /** Resolves to `undefined` if the file cannot be loaded. */
     async analyze(file: string): Promise<Analysis | undefined> {
         while (true) {
-            // One at a time, so that files which several others import are only evaluated once.
-            const next = this.#queue.then(() => this.#run(file));
-            this.#queue = next.catch(() => {});
-            const { isDone, analysis, pending } = await next;
-            if (isDone) {
+            const run = new Run();
+            const { analysis } = this.#load(file, run, 0);
+            if (run.pending.size === 0) {
                 return analysis;
             }
-            // Nothing else has to wait for files that take long to read.
-            await Promise.all(pending);
+            // Anything can change in the meantime, so this starts over.
+            // oxlint-disable-next-line no-await-in-loop
+            await Promise.all(run.pending);
         }
     }
 
-    async #run(file: string): Promise<{
-        isDone: boolean;
-        analysis?: FileAnalysis | undefined;
-        pending: Iterable<Promise<void>>;
-    }> {
-        const version = this.#version;
-        const run = new Run();
-        const { analysis } = await this.#load(file, run);
-        const isDone = run.pending.size === 0 && version === this.#version;
-        return { isDone, analysis, pending: run.pending };
-    }
-
-    async #load(
-        file: string,
-        run: Run,
-    ): Promise<LoadedImport & { analysis?: FileAnalysis; isProvisional?: boolean }> {
-        const { active } = run;
-        const version = this.#version;
+    /** @param depth How many expressions the import is nested in */
+    #load(file: string, run: Run, depth: number): Loaded {
+        const { active, pending } = run;
+        if (this.#readStale(file, run)) {
+            return { status: "not-allowed", isProvisional: true };
+        }
         const result = this.#readFile(file);
         if (result instanceof Promise) {
-            run.pending.add(result);
+            pending.add(result);
             return { status: "not-allowed", isProvisional: true };
         }
         if (result.status !== "loaded") {
-            return { status: result.status };
+            return { status: result.status, isProvisional: false };
         }
 
         const { file: id = file, source } = result;
@@ -166,64 +196,51 @@ export class Workspace {
         const kept = this.#analyses.get(id);
         const known =
             kept?.analysis.source === source && (active.size === 0 || !kept.isProvisional)
-                ? kept.analysis
+                ? kept
                 : run.provisional.get(id);
         if (known !== undefined) {
-            const isProvisional = run.provisional.has(id);
-            return {
-                status: "loaded",
-                file: id,
-                module: known.module,
-                analysis: known,
-                isProvisional,
-            };
+            return { status: "loaded", file: id, module: known.analysis.module, ...known };
         }
-        if (active.size >= MAX_DEPTH) {
+        if (active.size >= MAX_DEPTH || run.nesting + depth > MAX_NESTING) {
             return { status: "not-allowed", file: id, isProvisional: true };
         }
 
-        let isProvisional = false;
-        const files = this.#importsOf(id, source);
-        const imports = new Map<string, boolean>();
-        run.imports.set(id, imports);
+        run.nesting += depth;
         active.add(id);
-        let module: Module;
-        try {
-            module = await evaluateFile(id, new Syntax(source), {
-                load: async (target, isReached) => {
-                    files.add(target);
-                    const loaded = await this.#load(target, run);
-                    if (loaded.file !== undefined) {
-                        files.add(loaded.file);
-                    }
-                    const found = loaded.file ?? target;
-                    imports.set(found, isReached || imports.get(found) === true);
-                    isProvisional ||= loaded.isProvisional === true;
-                    return loaded;
-                },
-                isCircular: (target) => run.leadsTo(target, id),
-            });
-        } finally {
-            active.delete(id);
-        }
+        const evaluated = this.#evaluate(id, source, run);
+        active.delete(id);
+        run.nesting -= depth;
 
-        const analysis = new FileAnalysis(module);
-        if (isProvisional && active.size > 0) {
-            run.provisional.set(id, analysis);
-        } else if (version === this.#version && run.pending.size === 0) {
-            this.#analyses.set(id, { analysis, isProvisional });
+        if (evaluated.isProvisional && active.size > 0) {
+            run.provisional.set(id, evaluated);
+        } else if (!evaluated.isProvisional || pending.size === 0) {
+            this.#analyses.set(id, evaluated);
         }
-        return { status: "loaded", file: id, module, analysis, isProvisional };
+        return { status: "loaded", file: id, module: evaluated.analysis.module, ...evaluated };
     }
 
-    /** @returns The files that this version imports, also if they don't exist */
-    #importsOf(file: string, source: string): Set<string> {
-        let known = this.#imports.get(file);
-        if (known?.source !== source) {
-            known = { source, files: new Set() };
-            this.#imports.set(file, known);
+    #evaluate(id: string, source: string, run: Run): Evaluated {
+        let version = this.#versions.get(id);
+        if (version?.syntax.source !== source) {
+            version = { syntax: new Syntax(source), imports: new Set() };
+            this.#versions.set(id, version);
         }
-        return known.files;
+        const { syntax, imports: files } = version;
+        const imports = new Map<string, boolean>();
+        run.imports.set(id, imports);
+        let isProvisional = false;
+        const module = evaluateFile(id, syntax, {
+            load: (target, isReached, depth) => {
+                const loaded = this.#load(target, run, depth);
+                const { file = target } = loaded;
+                files.add(target).add(file);
+                imports.set(file, isReached || imports.get(file) === true);
+                isProvisional ||= loaded.isProvisional;
+                return loaded;
+            },
+            isCircular: (target) => run.leadsTo(target, id),
+        });
+        return { analysis: new FileAnalysis(module), isProvisional };
     }
 
     /** @returns A promise if it has to be read first */
@@ -232,7 +249,7 @@ export class Workspace {
         if (source !== undefined) {
             return { status: "loaded", source };
         }
-        const { result, done } = this.#read.get(file) ?? this.#startReading(file);
+        const { result, done } = this.#readings.get(file) ?? this.#startReading(file);
         if (done !== undefined) {
             return done;
         }
@@ -245,23 +262,63 @@ export class Workspace {
         return held === undefined ? result : { status: "loaded", source: held, file: target };
     }
 
-    #startReading(file: string): Reading {
-        const reading: Reading = { result: { status: "not-found" }, done: undefined };
-        this.#read.set(file, reading);
-        try {
-            const found = this.#host.read(file);
-            if (found instanceof Promise) {
-                reading.done = finishReading(reading, found);
-            } else {
-                reading.result = found;
+    /**
+     * Reads what may have changed again, for a file and everything that it imports. This is done
+     * before an analysis is used again, and reads all of them at the same time.
+     *
+     * @returns Whether that takes some time
+     */
+    #readStale(start: string, { checked, pending }: Run): boolean {
+        const { size } = pending;
+        const files = [start];
+        for (let file = files.pop(); file !== undefined; file = files.pop()) {
+            if (checked.has(file)) {
+                continue;
             }
+            checked.add(file);
+            let reading = this.#open.has(file) ? undefined : this.#readings.get(file);
+            if (reading?.isStale === true) {
+                reading = this.#startReading(file, reading.result);
+            }
+            if (reading?.done !== undefined) {
+                pending.add(reading.done);
+            }
+            files.push(...(this.#versions.get(file)?.imports ?? []));
+        }
+        return pending.size > size;
+    }
+
+    /** @param before What was read the last time, if anything still depends on it */
+    #startReading(file: string, before?: FileResult): Reading {
+        const reading: Reading = {
+            result: before ?? { status: "not-found" },
+            done: undefined,
+            isStale: false,
+        };
+        this.#readings.set(file, reading);
+        const finish = (result: FileResult): void => {
+            reading.done = undefined;
+            reading.result = result;
+            const isCurrent = this.#readings.get(file) === reading;
+            if (isCurrent && before !== undefined && !isSame(before, result)) {
+                this.#redirects.delete(file);
+                this.#invalidate([file]);
+            }
+        };
+        let found: FileResult | Promise<FileResult> = NOT_FOUND;
+        try {
+            found = this.#host.read(file);
         } catch {}
+        if (found instanceof Promise) {
+            reading.done = found.catch(() => NOT_FOUND).then(finish);
+        } else {
+            finish(found);
+        }
         return reading;
     }
 
     /** Forgets what was found out about files and everything that depends on them. */
     #invalidate(files: readonly string[]): string[] {
-        this.#version += 1;
         const affected = this.#findImporters(files);
         for (const file of affected) {
             this.#analyses.delete(file);
@@ -272,8 +329,8 @@ export class Workspace {
     /** @returns The files and every file that imports one of them, directly or not */
     #findImporters(files: readonly string[]): Set<string> {
         const importers = new Map<string, string[]>();
-        for (const [importer, { files: targets }] of this.#imports) {
-            for (const target of targets) {
+        for (const [importer, { imports }] of this.#versions) {
+            for (const target of imports) {
                 const others = importers.get(target);
                 if (others === undefined) {
                     importers.set(target, [importer]);
@@ -294,9 +351,10 @@ export class Workspace {
     }
 }
 
-async function finishReading(reading: Reading, found: Promise<FileResult>): Promise<void> {
-    try {
-        reading.result = await found;
-    } catch {}
-    reading.done = undefined;
+const NOT_FOUND: FileResult = { status: "not-found" };
+
+function isSame(left: FileResult, right: FileResult): boolean {
+    return left.status === "loaded" && right.status === "loaded"
+        ? left.source === right.source && left.file === right.file
+        : left.status === right.status;
 }

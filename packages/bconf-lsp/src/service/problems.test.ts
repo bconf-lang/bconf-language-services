@@ -1,4 +1,6 @@
+import { BconfError } from "bconfjs/core";
 import { describe, expect, test } from "vitest";
+import { evaluate } from "../../test/compare.ts";
 import { analyze, listProblems } from "../../test/helpers.ts";
 
 type Files = Record<string, string>;
@@ -288,6 +290,64 @@ describe("arguments of built-in directives", () => {
         const { problems: found } = await analyze(source, { "x.bconf": "" });
         const errors = found.filter(({ severity }) => severity === "error");
         expect(errors.map(({ code }) => code)).toEqual(codes);
+    });
+
+    test.each([
+        "@bconf",
+        "@bconf {} {}",
+        "@bconf 1.0",
+        "@bconf null",
+        "@bconf foo",
+        "@bconf { version = 1.5 }",
+        '@bconf { version = "0.7"; other = 1 }',
+        ...["0.6", "0.7", "0.7.0", "0.7.1", "0.7.2", "0.8", "1"].map(
+            (version) => `@bconf { version = "${version}" }`,
+        ),
+        "a = @import",
+        "a = @import foo",
+        "a = @import [1]",
+        'a = @import "./x.bconf" foo',
+        'a = @import "./x.bconf" {} {}',
+        'a = @import "./x.bconf" { optional = "yes" }',
+        'a = @import "./x.bconf" { other = 1 }',
+        'a = @import "ftp://example.com/a.bconf"',
+        'a = @import "file://computer/a.bconf"',
+        "@export",
+        "@export {} {}",
+        "@export foo",
+        "@export 1.0",
+        "@export null",
+        "@export [1]",
+        '@export "a"',
+        "@export { a = 1 }",
+        "@export { ...{} }",
+        "$a = {}\n@export { $a.b }",
+        "@export { $a = 1; $a.b = 2 }",
+    ])("says the same as bconfjs about %s", async (source) => {
+        const files = { "x.bconf": "" };
+        const actual = await evaluate(source, files);
+        const { problems: found } = await analyze(source, files);
+        const errors = found.filter(({ severity }) => severity === "error");
+        expect(errors.map(({ code, reason, range }) => [code, reason, range.from])).toEqual(
+            actual instanceof BconfError ? [[actual.code, actual.reason, actual.loc?.offset]] : [],
+        );
+    });
+
+    test.each([
+        ['$o = { other = env("A") }\n@bconf $o', "only the option `version` is valid"],
+        ['a = @import [env("A")]', "must be a string path but found an array"],
+        ['...@import "./x.bconf" { optional = 1; ...x() }', undefined],
+    ])("reports what is certain about %s", async (source, reason) => {
+        const { problems: found } = await analyze(source, { "x.bconf": "" });
+        const errors = found.filter(({ severity }) => severity === "error");
+        expect(errors.map((problem) => problem.reason)).toEqual(
+            reason === undefined ? [] : [expect.stringContaining(reason)],
+        );
+    });
+
+    test("never reads the environment, whatever the name is", async () => {
+        const source = 'a = env("__proto__")\nb = env("NOPE")\nc = lower(env("toString"))';
+        expect(await problems(source)).toEqual([]);
     });
 
     // The argument of @export has to be a literal block.

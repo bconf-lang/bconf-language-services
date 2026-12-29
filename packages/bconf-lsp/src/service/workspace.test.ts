@@ -131,6 +131,21 @@ describe("files", () => {
         expect(await valuesOf(workspace)).toEqual({ a: 2 });
     });
 
+    test("keeps an analysis if every file is still the same after a refresh", async () => {
+        const { workspace, sources, reads } = createFiles(CHAIN);
+        const before = await analyze(workspace);
+        reads.length = 0;
+        workspace.refresh();
+        expect(await analyze(workspace)).toBe(before);
+        expect(reads.toSorted()).toEqual([APP, LEAF, MID]);
+
+        sources.set(LEAF, "a = 2");
+        workspace.refresh();
+        // The first one only reads its own files, which does not hide the change from the other.
+        expect(await valuesOf(workspace, LEAF)).toEqual({ a: 2 });
+        expect(await valuesOf(workspace)).toEqual({ a: 2 });
+    });
+
     test("keeps an analysis while nothing changed", async () => {
         const { workspace, reads } = createFiles(CHAIN);
         const first = await analyze(workspace);
@@ -446,6 +461,40 @@ test("many files that all import each other are analyzed quickly", { timeout: 50
     );
     const workspace = new Workspace(createHost(files));
     expect((await workspace.analyze("file:///f0.bconf"))?.problems).toHaveLength(count);
+});
+
+test("an analysis waits for files that are read again", async () => {
+    const reads: { file: string; resolve: (result: FileResult) => void }[] = [];
+    const workspace = new Workspace({
+        read: (file): Promise<FileResult> => {
+            const { promise, resolve } = deferred<FileResult>();
+            reads.push({ file, resolve });
+            return promise;
+        },
+    });
+    workspace.open(APP, `${load("mid")}\n${load("leaf")}`);
+    workspace.open(MID, load("leaf"));
+    const first = workspace.analyze(APP);
+    reads[0]?.resolve({ status: "loaded", source: "a = 1" });
+    expect(show((await first)!.root)).toEqual({ a: 1 });
+
+    workspace.refresh();
+    const second = Promise.all([APP, MID].map((file) => workspace.analyze(file)));
+    expect(reads.map(({ file }) => file)).toEqual([LEAF, LEAF]);
+    reads[1]?.resolve({ status: "loaded", source: "a = 2" });
+    expect((await second).map((analysis) => show(analysis!.root))).toEqual([{ a: 2 }, { a: 2 }]);
+});
+
+test("imports that are nested too deeply are not loaded", async () => {
+    const workspace = new Workspace({
+        read: (file): FileResult => {
+            const next = Number(/\d+/.exec(file)?.[0]) + 1;
+            const source = `a = ${"[".repeat(200)}@import "./f${next}.bconf"${"]".repeat(200)}`;
+            return { status: "loaded", source };
+        },
+    });
+    const analysis = await workspace.analyze("file:///f0.bconf");
+    expect(analysis?.imports.map(({ status }) => status)).toEqual(["loaded"]);
 });
 
 test("a file that takes forever to read does not block the others", async () => {

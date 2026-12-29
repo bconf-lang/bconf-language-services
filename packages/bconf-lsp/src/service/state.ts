@@ -1,31 +1,123 @@
-import type { KeyComponent } from "bconfjs/tooling";
+// What is kept about a file while it is evaluated, and how statements change it.
+
 import type {
-    Frame,
-    Module,
-    OccurrenceRecord,
-    PathPart,
-    Result,
-    StatementRef,
-    StoredValue,
-    VariableRecord,
-    Write,
-} from "./internal.ts";
-import type { Reporter } from "./report.ts";
-import { rangeOf } from "./syntax.ts";
-import type { Existence, Location, Segment } from "./types.ts";
+    BlockLiteralNode,
+    DirectiveNode,
+    DocumentNode,
+    KeyComponent,
+    Node,
+} from "bconfjs/tooling";
+import type { Reporter } from "./problems.ts";
+import { rangeOf, type Syntax } from "./syntax.ts";
+import type {
+    Call,
+    Existence,
+    FunctionDeclaration,
+    Import,
+    Location,
+    Problem,
+    Range,
+    Segment,
+    Variable,
+} from "./types.ts";
 import {
     ANYTHING,
     Container,
-    Unknown,
     View,
-    both,
     canBe,
-    fits,
     join,
-    knownSegments,
     lookup,
     normalizeIndex,
+    resolvePlace,
+    type Found,
+    type PathPart,
+    type Place,
+    type Result,
+    type Slot,
+    type StatementRef,
+    type StoredValue,
+    type Write,
 } from "./values.ts";
+
+/** Everything that is known about one version of a file. */
+export type Module = {
+    file: string;
+    syntax: Syntax;
+    root: Container;
+    /** Its variables are what the file exports. */
+    exports: Container;
+    /** After the last statement. */
+    end: number;
+    problems: Problem[];
+    undefinedNames: UndefinedName[];
+    variables: VariableRecord[];
+    occurrences: OccurrenceRecord[];
+    /** By the node of the block. */
+    scopes: Map<Node | DocumentNode, Scope>;
+    /** The values of expressions. Literals say what they are themselves. */
+    results: Map<Node, { value: StoredValue; time: number }>;
+    imports: ImportRecord[];
+    calls: Call[];
+    declarations: FunctionDeclaration[];
+    /** Whether a `ref()` reads a path that is not known, so that it can be any key or variable. */
+    hasUnknownReads: boolean;
+};
+
+export type VariableRecord = Variable & {
+    isExported: boolean;
+    /** The block that it is declared in. */
+    container: Container;
+    /** Whether a function that is not known can read it without this showing in the document. */
+    isExposed: boolean;
+};
+
+export type OccurrenceRecord = {
+    role: "declare" | "write" | "read" | "export";
+    range: Range;
+    segment: Segment;
+    place: Place;
+    variable: VariableRecord | undefined;
+};
+
+/** A problem about names that do not exist, which text that is not valid could explain. */
+export type UndefinedName = { problem: Problem; names: string[]; scope: Scope };
+
+/** An import, and the file if the status is `loaded`. */
+export type ImportRecord = Omit<Import, "status"> & {
+    status: Import["status"];
+    node: DirectiveNode;
+    module: Module | undefined;
+    isOptional: Existence;
+    isReached: Existence;
+};
+
+/** A block in the source that statements are evaluated in. */
+export type Scope = {
+    container: Container;
+    parent: Scope | undefined;
+    /** Where the block is from the root of the file, if it is part of the document. */
+    path: readonly Segment[] | undefined;
+    isExposed: boolean;
+    node: DocumentNode | BlockLiteralNode;
+    /** The time before each statement of `node`, and the one after the last. */
+    times: number[];
+};
+
+/** What is around an expression while it is evaluated. */
+export type Frame = {
+    scope: Scope;
+    statement: StatementRef;
+    isReached: Existence;
+    /** Whether it is in a type, whose syntax does not have its usual meaning. */
+    isType: boolean;
+    /** Whether it is an argument of a function that is not known. */
+    isExposed: boolean;
+    /**
+     * What the value belongs to in the source, also if it is only an argument: a path, or the name
+     * of a directive if it is not in an assignment.
+     */
+    owner: readonly Segment[] | string | undefined;
+};
 
 /** Changes the blocks and arrays of a file while it is evaluated. */
 export class State {
@@ -48,15 +140,18 @@ export class State {
      * Writes a value through a key path. Missing blocks are created on the way. Even if it is not
      * certain that this sets the value, it exists afterwards, because it was already set
      * otherwise.
+     *
+     * @param segments The ones of `parts` that are known
      */
     write(
         parts: readonly PathPart[],
+        segments: readonly Segment[],
         assigned: Result,
         status: Write["status"],
         frame: Frame,
     ): void {
         const { scope } = frame;
-        const segments = knownSegments(parts);
+        const start = this.view(scope.container);
         let container: Container | undefined = scope.container;
 
         for (const [index, { segment, node }] of parts.entries()) {
@@ -68,19 +163,20 @@ export class State {
                 break;
             }
 
+            const range = rangeOf(node);
             const next = parts[index + 1];
-            const known = container && lookup(this.view(container), segment).slot;
-            const path = segments.slice(0, index + 1);
+            const path = index + 1 === segments.length ? segments : segments.slice(0, index + 1);
             let role: OccurrenceRecord["role"] = "write";
             let variable: VariableRecord | undefined;
             if (container !== undefined) {
-                const target = normalizeIndex(this.view(container), segment);
-                const before = this.#read(container, segment);
+                const view = this.view(container);
+                const target = normalizeIndex(view, segment);
+                const before = lookup(view, segment);
                 role = before.exists === "no" ? "declare" : "write";
                 let child: Container | undefined;
                 if (target === undefined) {
                     if (before.exists === "no") {
-                        this.#reporter.missing(this.view(container), segment, node, frame);
+                        this.#reporter.missing(view, segment, node, frame);
                     } else {
                         this.writeUnclear(container, frame.statement);
                     }
@@ -91,25 +187,32 @@ export class State {
                         exists: "yes",
                     });
                 } else {
-                    child = this.#openChild(container, target, node, next, status, frame);
+                    child = this.#openChild(view, target, before, node, next, status, frame);
                 }
                 const slot = target && container.slotOf(target);
                 if (slot !== undefined) {
-                    slot.definition ??= known?.definition ?? {
+                    slot.definition ??= before.slot?.definition ?? {
                         file: this.#module.file,
-                        range: rangeOf(node),
+                        range,
                     };
-                }
-                if (segment.type === "variable") {
-                    variable = this.#identify(container, segment.name, node, path, frame);
+                    if (segment.type === "variable") {
+                        slot.variable ??= this.#identify(
+                            container,
+                            segment.name,
+                            range,
+                            path,
+                            frame,
+                        );
+                        ({ variable } = slot);
+                    }
                 }
                 container = child;
             }
             this.#module.occurrences.push({
                 role,
-                range: rangeOf(node),
+                range,
                 segment,
-                place: { view: new View(scope.container, this.time), path },
+                place: { view: start, path },
                 variable,
             });
         }
@@ -118,28 +221,29 @@ export class State {
     /**
      * Prepares a container in another one for a change to a part of it.
      *
+     * @param before What the segment has now
      * @param node Node of the segment
      * @returns `undefined` if it cannot be changed
      */
     #openChild(
-        container: Container,
+        view: View,
         segment: Segment,
+        before: Found,
         node: KeyComponent,
         next: PathPart,
         status: Write["status"],
         frame: Frame,
     ): Container | undefined {
         const kind = next.segment?.type === "index" ? "array" : "block";
-        const { exists, value } = this.#read(container, segment);
+        const value = latest(view.container, segment, before);
         let child: Container;
-        if (exists === "no") {
+        if (before.exists === "no") {
             if (segment.type === "index" || kind === "array") {
-                const view = this.view(container);
                 this.#reporter.missing(view, segment, node, frame);
                 return undefined;
             }
             child = new Container("block");
-        } else if (exists === "yes" && !canBe(value, [kind])) {
+        } else if (before.exists === "yes" && !canBe(value, [kind])) {
             this.#reporter.mismatch(value, next, frame);
             return undefined;
         } else if (value instanceof Container && value.kind === kind) {
@@ -149,11 +253,13 @@ export class State {
             child = Container.from(kind, isCopied ? value : undefined);
         }
 
-        container.ensureSlot(segment).writes.push({
+        view.container.write(segment, {
             time: this.time,
             statement: frame.statement,
             type: "inside",
             status,
+            assigned: undefined,
+            isDirect: false,
             value: child,
             exists: "yes",
         });
@@ -168,29 +274,30 @@ export class State {
         {
             status,
             assigned,
-            isDirect,
+            isDirect = false,
             exists,
             definition,
-        }: Pick<Write, "status" | "isDirect"> & {
+        }: {
+            status: Write["status"];
             assigned: Result;
+            isDirect?: boolean;
             exists?: Write["exists"];
             definition?: Location | undefined;
         },
-    ): void {
-        let value: StoredValue = assigned.value;
+    ): Slot {
+        let { value } = assigned;
         let existence: Write["exists"] = "yes";
         if (status !== "used") {
-            const before = this.#read(container, segment);
-            existence = exists ?? (before.exists === "yes" ? "yes" : "maybe");
+            const found = lookup(this.view(container), segment);
+            const before = latest(container, segment, found);
+            existence = exists ?? (found.exists === "yes" ? "yes" : "maybe");
             if (status === "skipped") {
-                value = before.value;
-            } else if (before.exists !== "no") {
-                value = join([{ value: before.value }, assigned]).value;
+                value = before;
+            } else if (found.exists !== "no") {
+                ({ value } = join([{ value: before }, assigned]));
             }
         }
-        const slot = container.ensureSlot(segment);
-        slot.definition ??= definition;
-        slot.writes.push({
+        const slot = container.write(segment, {
             time: this.time,
             statement,
             type: "whole",
@@ -200,6 +307,8 @@ export class State {
             value,
             exists: existence,
         });
+        slot.definition ??= definition;
+        return slot;
     }
 
     /** Adds a write that can be of any key. */
@@ -210,70 +319,64 @@ export class State {
             type: "whole",
             status: "possible",
             assigned: { value: ANYTHING },
+            isDirect: false,
             value: ANYTHING,
             exists: "maybe",
         });
     }
 
-    /** Reads what a slot has now. Unlike `lookup`, a container in it can still be changed. */
-    #read(container: Container, segment: Segment): { exists: Existence; value: StoredValue } {
-        const { exists, value } = lookup(this.view(container), segment);
-        const last = container.slotOf(segment)?.writes.at(-1);
-        return { exists, value: value === ANYTHING || last === undefined ? value : last.value };
-    }
-
-    exists(container: Container, parts: readonly PathPart[]): Existence {
-        let current: StoredValue = this.view(container);
-        let result: Existence = "yes";
-        for (const { segment } of parts) {
-            if (segment === undefined || current instanceof Unknown) {
-                return "maybe";
-            }
-            if (!(current instanceof View) || !fits(segment, current)) {
-                return "no";
-            }
-            const { exists, value } = lookup(current, segment);
-            result = both(result, exists);
-            if (result === "no") {
-                return "no";
-            }
-            current = value;
-        }
-        return result;
+    /**
+     * Whether a path from a container exists.
+     *
+     * @param segments The ones of `parts` that are known
+     */
+    exists(
+        container: Container,
+        parts: readonly PathPart[],
+        segments: readonly Segment[],
+    ): Existence {
+        const { exists } = resolvePlace({ view: this.view(container), path: segments });
+        return exists === "yes" && segments.length < parts.length ? "maybe" : exists;
     }
 
     /**
-     * Finds the variable that a slot is for, or creates it.
+     * Finds the variable that a new slot is for, or creates it.
      *
      * @param path From the scope
      */
     #identify(
         container: Container,
         name: string,
-        node: KeyComponent,
+        range: Range,
         path: readonly Segment[],
         { scope }: Frame,
-    ): VariableRecord | undefined {
-        const slot = container.variables.get(name);
-        if (slot === undefined || slot.variable !== undefined) {
-            return slot?.variable;
-        }
+    ): VariableRecord {
         // An imported file has the variable, if the block came from one.
         const { variableBase } = container;
-        const inherited = variableBase && lookup(variableBase, { type: "variable", name });
-        slot.variable = inherited?.slot?.variable;
-        if (slot.variable === undefined) {
-            slot.variable = {
-                name,
-                file: this.#module.file,
-                range: rangeOf(node),
-                path: scope.path && [...scope.path, ...path],
-                isExported: false,
-                container,
-                isExposed: scope.isExposed,
-            };
-            this.#module.variables.push(slot.variable);
+        const inherited =
+            variableBase && lookup(variableBase, { type: "variable", name }).slot?.variable;
+        if (inherited !== undefined) {
+            return inherited;
         }
-        return slot.variable;
+        const variable: VariableRecord = {
+            name,
+            file: this.#module.file,
+            range,
+            path: scope.path && [...scope.path, ...path],
+            isExported: false,
+            container,
+            isExposed: scope.isExposed,
+        };
+        this.#module.variables.push(variable);
+        return variable;
     }
+}
+
+/**
+ * @param found What `lookup` finds in the slot
+ * @returns What the slot has now. Unlike in `found`, a container in it can still be changed
+ */
+function latest(container: Container, segment: Segment, { value }: Found): StoredValue {
+    const last = container.slotOf(segment)?.writes.at(-1);
+    return value === ANYTHING || last === undefined ? value : last.value;
 }

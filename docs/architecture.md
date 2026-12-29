@@ -23,7 +23,9 @@ other tool gets the same features.
 - **Unknown is never a problem.** When only an evaluation could tell whether something is wrong, it
   reports nothing.
 - **It reuses `bconfjs`** for everything that does not depend on this: the parser, the built-in
-  modifiers, and reading and checking types.
+  modifiers, and reading and checking types. The built-in directives are written again, because the
+  ones in `bconfjs` are asynchronous and need values that are completely known. A test compares what
+  both say about wrong arguments.
 
 What the service says a value is has to be what `bconfjs` evaluates it to. A test compares both for
 every example in the spec, wherever the service claims to know the value, and checks that there is no
@@ -35,12 +37,18 @@ Each file goes through these steps once, and the result is kept until the file o
 imports changes. Then only that file and the ones that import it are evaluated again.
 
 ```
-source ─ syntax.ts ─ evaluate.ts ─ problems.ts ─ analysis.ts
-                          │                          └─ trace.ts
-                          ├─ state.ts      what was written, and when
-                          ├─ directives.ts @import, @export, ...
-                          └─ builtins.ts   ref(), len(), ...
+workspace.ts  which files there are, and what is kept
+  └─ source ─ syntax.ts ─ evaluate.ts ─ problems.ts ─ analysis.ts
+                               │                          └─ trace.ts
+                               ├─ directives.ts  @import, @export, ...
+                               ├─ builtins.ts    ref(), len(), ...
+                               ├─ state.ts       what is kept about a file, and how statements change it
+                               └─ values.ts      blocks and arrays, and reading them at any time
 ```
+
+All of this is synchronous. Only reading files can take time: `Workspace` evaluates a file with the
+imports that it has, and starts over once the missing ones were read. This way nothing can change in
+the middle of an evaluation. `imports.ts` turns the path of an import into the URL of a file.
 
 `evaluate.ts` goes through the statements in the order in which `bconfjs` evaluates them. It does not
 change values. Every key, variable and item is a **slot** with a list of its **writes**, each of which
@@ -83,8 +91,9 @@ behind, so that one mistake is one problem.
   of its block, so this is how to find it in other files. `Workspace.importersOf()` has the files to
   look in.
 - Directives are in the `DIRECTIVES` map in `directives.ts`. A directive gets its unevaluated
-  arguments, and returns its result. `createContext()` in `functions.ts` makes a context for the
-  directives of `bconfjs`, so that they check their own arguments.
+  arguments, and returns its result. `DirectiveCall` evaluates and checks them.
+- Most of the work is done for every key and value of a document, each time that somebody types.
+  `pnpm bench` shows how long that takes, so run it before and after a change to it.
 - Something that copies or compares whole blocks and arrays has to ask the `Budget` first.
 - A problem goes through `Reporter`, which knows whether the statement is evaluated at all.
 
@@ -93,7 +102,7 @@ behind, so that one mistake is one problem.
 The server holds a `Workspace` and publishes the problems of open documents. A document that is open
 is used instead of the file on the disk. When a file changes, every open document that imports it is
 checked again. Editors that can watch files say when one changes on the disk, and saving a document
-also reads the others again.
+also reads the others again. What was found out about them is only thrown away if they are different.
 
 ## Safety
 

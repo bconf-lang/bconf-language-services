@@ -2,22 +2,33 @@
 // its writes with the time of each one, so that a container can be read as it was at any point in the
 // document. A copy is only a reference to a container and a time.
 
-import { BlockValue, FloatValue, typeOf, type Value as PlainValue } from "bconfjs";
-import type {
-    Existence,
-    Found,
-    Origin,
-    PathPart,
-    Place,
-    Primitive,
-    ReadValue,
-    Result,
-    StatementRef,
-    StoredValue,
-    VariableRecord,
-    Write,
-} from "./internal.ts";
-import type { Kind, Location, Segment } from "./types.ts";
+import { FloatValue, typeOf } from "bconfjs";
+import type { KeyComponent, Statement } from "bconfjs/tooling";
+import type { Module, VariableRecord } from "./state.ts";
+import type { Existence, Kind, Location, Segment, TraceStep } from "./types.ts";
+
+// --- Values
+
+export type Primitive = string | number | bigint | boolean | null | FloatValue;
+
+/** What can be stored in a slot. A `Container` is only in one slot, and a `View` is a copy. */
+export type StoredValue = Primitive | Unknown | Container | View;
+
+/** What reading gives. */
+export type ReadValue = Primitive | Unknown | View;
+
+/** The value of an expression. */
+export type Result = {
+    value: StoredValue;
+    /** Set if the value was read from somewhere else. */
+    place?: Place | undefined;
+};
+
+/** Where a value was read from. */
+export type Place = { view: View; path: readonly Segment[] };
+
+/** A segment of a path, or `undefined` if its name is not known. */
+export type PathPart = { segment: Segment | undefined; node: KeyComponent };
 
 export const KINDS: readonly Kind[] = [
     "string",
@@ -29,34 +40,7 @@ export const KINDS: readonly Kind[] = [
     "block",
 ];
 
-/** How deeply the blocks and arrays in a result of `concretize` can be nested. */
-const MAX_CONCRETE_DEPTH = 500;
-/** How many keys and items can be copied and compared in one file. */
-const MAX_WORK = 500_000;
-/** Text is much faster to copy than keys. */
-const CHARACTERS_PER_WORK = 100;
-
-/**
- * Limits how much work the values of one file can cause, because references can make a small
- * document very large. What would take more is unknown.
- */
-export class Budget {
-    #left = MAX_WORK;
-
-    /**
-     * @param work How many keys or items it is about
-     * @returns Whether it can still be done
-     */
-    take(work: number): boolean {
-        this.#left -= work;
-        return this.#left >= 0;
-    }
-
-    /** @returns Whether it can still be copied */
-    takeText({ length }: string): boolean {
-        return this.take(Math.floor(length / CHARACTERS_PER_WORK));
-    }
-}
+export const PRIMITIVES: readonly Kind[] = ["string", "int", "float", "boolean", "null"];
 
 /** A value that only an evaluation could tell. */
 export class Unknown {
@@ -70,29 +54,105 @@ export class Unknown {
 
 export const ANYTHING = new Unknown(KINDS);
 
-/** Thrown where a concrete value is needed and there is only an unknown one. */
-export class NotKnownError extends Error {}
+export function isPrimitive(value: StoredValue): value is Primitive {
+    return !(value instanceof Unknown || value instanceof Container || value instanceof View);
+}
+
+/** @returns What the value can be */
+export function kindsOf(value: StoredValue): readonly Kind[] {
+    return value instanceof Unknown ? value.kinds : [kindOf(value)];
+}
+
+function kindOf(value: Exclude<StoredValue, Unknown>): Kind {
+    return value instanceof Container || value instanceof View ? value.kind : typeOf(value);
+}
+
+/** @returns Whether the value can be one of the kinds */
+export function canBe(value: StoredValue, kinds: readonly Kind[]): boolean {
+    return value instanceof Unknown
+        ? value.kinds.some((kind) => kinds.includes(kind))
+        : kinds.includes(kindOf(value));
+}
+
+/**
+ * @param results At least one
+ * @returns What is known if the value is one of them, but not which one
+ */
+export function join(results: readonly Result[]): Result {
+    const [first, ...rest] = results;
+    if (first === undefined || rest.length === 0) {
+        return first ?? { value: ANYTHING };
+    }
+    if (results.every(({ value }) => isPrimitive(value) && isSame(value, first.value))) {
+        return { value: first.value };
+    }
+    const kinds = new Set(results.flatMap(({ value }) => kindsOf(value)));
+    return { value: new Unknown(KINDS.filter((kind) => kinds.has(kind))) };
+}
+
+function isSame(left: StoredValue, right: StoredValue): boolean {
+    return left instanceof FloatValue && right instanceof FloatValue
+        ? left.value === right.value
+        : left === right;
+}
+
+/** @returns Whether both are the case */
+export function both(left: Existence, right: Existence): Existence {
+    if (left === "no" || right === "no") {
+        return "no";
+    }
+    return left === "yes" && right === "yes" ? "yes" : "maybe";
+}
+
+// --- Containers
+
+/** A statement, which is the same object every time so that it can be compared. */
+export type StatementRef = { module: Module; node: Statement };
+
+/** When a statement brought a value somewhere. */
+export type Origin = { statement: StatementRef; time: number };
+
+/** What a statement did to one key, variable or item. */
+export type Write = {
+    /** Position in the evaluation of the file. */
+    time: number;
+    statement: StatementRef;
+    /** `inside` if it only changed a part of the value. */
+    type: "whole" | "inside";
+    status: Exclude<TraceStep["status"], "replaced">;
+    /** What it assigned. Also set if the assignment was skipped. */
+    assigned: Result | undefined;
+    /** Whether a trace goes from `assigned` to here without mentioning the statement. */
+    isDirect: boolean;
+
+    // What the slot has after it.
+    value: StoredValue;
+    exists: "yes" | "maybe";
+};
 
 /** Everything that was written to one key, variable or item. */
 export class Slot {
     /** In the order of their times. */
-    writes: Write[] = [];
+    writes: Write[];
     variable: VariableRecord | undefined;
     /** Where its key was written first, also if it was copied since. */
     definition: Location | undefined;
 
-    /** @returns The last write up to a time */
-    at(time: number): Write | undefined {
-        return lastUntil(this.writes, time);
+    constructor(write: Write) {
+        // Most have only one, and an array that grows reserves space for many more.
+        this.writes = [write];
     }
 }
+
+/** Shared by the containers without variables, which are most of them. */
+const NO_VARIABLES: ReadonlyMap<string, Slot> = new Map();
 
 /** A block or array that the document builds. */
 export class Container {
     kind: "block" | "array";
     /** Keys, or the indexes of items. */
     slots = new Map<string | number, Slot>();
-    variables = new Map<string, Slot>();
+    variables = NO_VARIABLES;
     /** Statements that can have set any key or item. */
     unclear: Write[] = [];
     /** Has every key and item that is not in `slots`. */
@@ -130,19 +190,50 @@ export class Container {
             : this.slots.get(segment.type === "index" ? segment.index : segment.name);
     }
 
-    ensureSlot(segment: Segment): Slot {
-        let slot = this.slotOf(segment);
-        if (slot === undefined) {
-            slot = new Slot();
-            if (segment.type === "variable") {
-                this.variables.set(segment.name, slot);
-            } else {
-                this.slots.set(segment.type === "index" ? segment.index : segment.name, slot);
+    /** Adds a write to a key, variable or item, which may be new. */
+    write(segment: Segment, write: Write): Slot {
+        const known = this.slotOf(segment);
+        if (known !== undefined) {
+            known.writes.push(write);
+            return known;
+        }
+        const slot = new Slot(write);
+        if (segment.type === "variable") {
+            if (this.variables === NO_VARIABLES) {
+                this.variables = new Map();
             }
+            (this.variables as Map<string, Slot>).set(segment.name, slot);
+        } else {
+            this.slots.set(segment.type === "index" ? segment.index : segment.name, slot);
         }
         return slot;
     }
 }
+
+export function createArray(
+    items: readonly Result[],
+    statement: StatementRef,
+    time: number,
+): Container {
+    const array = new Container("array");
+    array.length = items.length;
+    for (const [index, assigned] of items.entries()) {
+        const slot = new Slot({
+            time,
+            statement,
+            type: "whole",
+            status: "used",
+            assigned,
+            isDirect: false,
+            value: assigned.value,
+            exists: "yes",
+        });
+        array.slots.set(index, slot);
+    }
+    return array;
+}
+
+// --- Reading
 
 /** A container as it was at a time. */
 export class View {
@@ -162,7 +253,10 @@ export class View {
     }
 }
 
+export type Found = { exists: Existence; value: ReadValue; slot: Slot | undefined };
+
 const MISSING: Found = { exists: "no", value: ANYTHING, slot: undefined };
+const UNCERTAIN: Found = { exists: "maybe", value: ANYTHING, slot: undefined };
 
 /**
  * Reads a key, variable or item. The kind of the container has to be the one that the segment is
@@ -171,37 +265,69 @@ const MISSING: Found = { exists: "no", value: ANYTHING, slot: undefined };
 export function lookup(view: View, segment: Segment): Found {
     const target = normalizeIndex(view, segment);
     if (target === undefined) {
-        return isComplete(view) ? MISSING : { ...MISSING, exists: "maybe" };
+        return isComplete(view) ? MISSING : UNCERTAIN;
     }
 
+    const isVariable = target.type === "variable";
     let isUnclear = false;
+    let isCopy = false;
     let current: View | undefined = view;
-    let { isCopy } = view;
     while (current !== undefined) {
         const { container, time }: View = current;
         isCopy ||= current.isCopy;
-        if (target.type === "variable" && isCopy) {
+        if (isVariable && isCopy) {
             return MISSING;
         }
 
         const slot = container.slotOf(target);
-        const write = slot?.at(time);
-        isUnclear ||=
-            target.type !== "variable" &&
-            (lastUntil(container.unclear, time)?.time ?? -1) > (write?.time ?? -1);
+        const write = slot && lastUntil(slot.writes, time);
+        if (!isVariable && container.unclear.length > 0) {
+            const unclear = lastUntil(container.unclear, time);
+            isUnclear ||= unclear !== undefined && unclear.time > (write?.time ?? -1);
+        }
         if (write !== undefined) {
             const value = isUnclear ? ANYTHING : readStored(write.value, time, isCopy);
             return { exists: write.exists, value, slot };
         }
 
-        const base: View | undefined =
-            target.type === "variable" ? container.variableBase : container.base;
+        const base: View | undefined = isVariable ? container.variableBase : container.base;
         if (base === undefined && (container.isOpen || isUnclear)) {
-            return { ...MISSING, exists: "maybe" };
+            return UNCERTAIN;
         }
         current = base;
     }
     return MISSING;
+}
+
+/**
+ * @param place Where the container was read from, if it was
+ * @returns Where a part of it is
+ */
+export function placeIn(view: View, segment: Segment, place: Place | undefined): Place {
+    return place === undefined
+        ? { view, path: [segment] }
+        : { view: place.view, path: [...place.path, segment] };
+}
+
+/** Reads the value at the end of a path. */
+export function resolvePlace({ view, path }: Place): Found {
+    let exists: Existence = "yes";
+    let last: Found = { exists, value: view, slot: undefined };
+    for (const segment of path) {
+        const { value } = last;
+        if (value instanceof Unknown) {
+            last = UNCERTAIN;
+        } else if (value instanceof View && fits(segment, value)) {
+            last = lookup(value, segment);
+        } else {
+            return MISSING;
+        }
+        exists = both(exists, last.exists);
+        if (exists === "no") {
+            return MISSING;
+        }
+    }
+    return exists === last.exists ? last : { ...last, exists };
 }
 
 /**
@@ -224,11 +350,11 @@ export function normalizeIndex(
 }
 
 /** @returns Whether something of this kind can have the segment */
-export function fits(segment: Segment, view: View): boolean {
-    return (segment.type === "index") === (view.kind === "array");
+export function fits(segment: Segment, { kind }: Container | View): boolean {
+    return (segment.type === "index") === (kind === "array");
 }
 
-export function readStored(value: StoredValue, time: number, isCopy: boolean): ReadValue {
+function readStored(value: StoredValue, time: number, isCopy: boolean): ReadValue {
     if (value instanceof Container) {
         return new View(value, time, isCopy);
     }
@@ -266,15 +392,15 @@ export function namesIn(view: View, type: "key" | "variable"): string[] {
             break;
         }
         const own: string[] = [];
-        for (const [name, slot] of isVariable ? container.variables : container.slots) {
-            if (slot.at(time) !== undefined) {
+        for (const [name, { writes }] of isVariable ? container.variables : container.slots) {
+            if (lastUntil(writes, time) !== undefined) {
                 own.push(String(name));
             }
         }
         names.push(own);
         current = isVariable ? container.variableBase : container.base;
     }
-    return [...new Set(names.toReversed().flat())];
+    return names.length === 1 ? names.flat() : [...new Set(names.toReversed().flat())];
 }
 
 /**
@@ -291,7 +417,8 @@ function lastUntil<T extends { time: number }>(items: readonly T[], time: number
  */
 export function countUntil(items: readonly { time: number }[], time: number): number {
     // Nearly every read is of the latest state.
-    if ((items.at(-1)?.time ?? -1) <= time) {
+    const last = items[items.length - 1];
+    if (last === undefined || last.time <= time) {
         return items.length;
     }
     let low = 0;
@@ -307,131 +434,31 @@ export function countUntil(items: readonly { time: number }[], time: number): nu
     return low;
 }
 
-/** @returns What the value can be */
-export function kindsOf(value: StoredValue): readonly Kind[] {
-    if (value instanceof Unknown) {
-        return value.kinds;
-    }
-    return [value instanceof Container || value instanceof View ? value.kind : typeOf(value)];
-}
+// --- Limits
 
-/** @returns Whether the value can be one of the kinds */
-export function canBe(value: StoredValue, kinds: readonly Kind[]): boolean {
-    return kindsOf(value).some((kind) => kinds.includes(kind));
-}
+/** How many keys and items can be copied and compared in one file. */
+const MAX_WORK = 500_000;
+/** Text is much faster to copy than keys. */
+const CHARACTERS_PER_WORK = 100;
 
 /**
- * @param results At least one
- * @returns What is known if the value is one of them, but not which one
+ * Limits how much work the values of one file can cause, because references can make a small
+ * document very large. What would take more is unknown.
  */
-export function join(results: readonly Result[]): Result {
-    const [first, ...rest] = results;
-    if (first === undefined || rest.length === 0) {
-        return first ?? { value: ANYTHING };
+export class Budget {
+    #left = MAX_WORK;
+
+    /**
+     * @param work How many keys or items it is about
+     * @returns Whether it can still be done
+     */
+    take(work: number): boolean {
+        this.#left -= work;
+        return this.#left >= 0;
     }
-    if (results.every(({ value }) => isPrimitive(value) && isSame(value, first.value))) {
-        return { value: first.value };
+
+    /** @returns Whether it can still be copied */
+    takeText({ length }: string): boolean {
+        return this.take(Math.floor(length / CHARACTERS_PER_WORK));
     }
-    const kinds = new Set(results.flatMap(({ value }) => kindsOf(value)));
-    return { value: new Unknown(KINDS.filter((kind) => kinds.has(kind))) };
-}
-
-function isSame(left: StoredValue, right: StoredValue): boolean {
-    return left instanceof FloatValue && right instanceof FloatValue
-        ? left.value === right.value
-        : left === right;
-}
-
-export function isPrimitive(value: StoredValue): value is Primitive {
-    return !(value instanceof Unknown || value instanceof Container || value instanceof View);
-}
-
-/**
- * Converts a value to one that `bconfjs` functions take.
- *
- * @param time When to read a container that is not a view yet
- * @throws {NotKnownError} If any part of it is unknown
- */
-export function concretize(value: StoredValue, time: number, budget: Budget): PlainValue {
-    const convert = (part: StoredValue, depth: number): PlainValue => {
-        if (part instanceof Unknown || depth > MAX_CONCRETE_DEPTH || !budget.take(1)) {
-            throw new NotKnownError();
-        }
-        if (part instanceof Container) {
-            return convert(new View(part, time), depth);
-        }
-        if (!(part instanceof View)) {
-            return part;
-        }
-        if (!isComplete(part)) {
-            throw new NotKnownError();
-        }
-
-        const read = (segment: Segment): PlainValue => {
-            const { exists, value: found } = lookup(part, segment);
-            if (exists !== "yes") {
-                throw new NotKnownError();
-            }
-            return convert(found, depth + 1);
-        };
-        if (part.kind === "array") {
-            return Array.from({ length: part.container.length ?? 0 }, (_, index) =>
-                read({ type: "index", index }),
-            );
-        }
-        const variables = namesIn(part, "variable");
-        return new BlockValue(
-            namesIn(part, "key").map((name) => [name, read({ type: "key", name })]),
-            variables.length === 0
-                ? null
-                : new Map(variables.map((name) => [name, read({ type: "variable", name })])),
-        );
-    };
-
-    return convert(value, 0);
-}
-
-/** @returns Whether both are the case */
-export function both(left: Existence, right: Existence): Existence {
-    if (left === "no" || right === "no") {
-        return "no";
-    }
-    return left === "yes" && right === "yes" ? "yes" : "maybe";
-}
-
-export function createArray(
-    items: readonly Result[],
-    statement: StatementRef,
-    time: number,
-): Container {
-    const array = new Container("array");
-    array.length = items.length;
-    for (const [index, assigned] of items.entries()) {
-        array.ensureSlot({ type: "index", index }).writes.push({
-            time,
-            statement,
-            type: "whole",
-            status: "used",
-            assigned,
-            value: assigned.value,
-            exists: "yes",
-        });
-    }
-    return array;
-}
-
-/** @returns The segments before the first one that is not known */
-export function knownSegments(parts: readonly PathPart[]): Segment[] {
-    const segments = [];
-    for (const { segment } of parts) {
-        if (segment === undefined) {
-            break;
-        }
-        segments.push(segment);
-    }
-    return segments;
-}
-
-export function extendPlace({ view, path }: Place, segment: Segment): Place {
-    return { view, path: [...path, segment] };
 }

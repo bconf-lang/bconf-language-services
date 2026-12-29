@@ -123,18 +123,24 @@ export function parseKeyPath(text: string, offset: number): KeyComponent[] | und
         return undefined;
     }
     const { segments } = statement.path;
-    segments.forEach((segment) => move(segment, offset));
+    if (offset > 0) {
+        segments.forEach((segment) => move(segment, offset));
+    }
     return segments;
 }
 
 /** Moves a node and everything in it. */
-function move(node: object, offset: number): void {
-    const entries: [string, unknown][] = Object.entries(node);
-    for (const [name, value] of entries) {
-        if (typeof value === "object" && value !== null) {
-            move(value, offset);
-        } else if (name === "start" || name === "end") {
-            Object.assign(node, { [name]: Number(value) + offset });
+function move(node: { start: number; end?: number }, offset: number): void {
+    node.start += offset;
+    if (node.end !== undefined) {
+        node.end += offset;
+    }
+    // Of the parts of a path, only a string has other nodes in it.
+    if (!("type" in node && (node.type === "identifier" || node.type === "variableKey"))) {
+        for (const value of Object.values(node).flat()) {
+            if (typeof value === "object" && value !== null) {
+                move(value, offset);
+            }
         }
     }
 }

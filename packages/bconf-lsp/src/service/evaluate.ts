@@ -1,8 +1,7 @@
-/* oxlint-disable no-await-in-loop -- a document is evaluated in order */
 // Goes through a file in the order in which it is evaluated, and keeps what it finds. It does what
 // the evaluator of `bconfjs` does, but goes on after errors and with values that it does not know.
 
-import { FloatValue, type FunctionContext } from "bconfjs";
+import { FloatValue } from "bconfjs";
 import type {
     ArrayLiteralNode,
     BlockLiteralNode,
@@ -11,53 +10,42 @@ import type {
     KeyComponent,
     KeyValueNode,
     ModifierNode,
-    Node,
     ResolverNode,
     SpreadNode,
     Statement,
     StringLiteralNode,
     WordNode,
 } from "bconfjs/tooling";
-import { BUILTIN_MODIFIERS, callModifier, describe } from "./builtins.ts";
+import { BUILTIN_MODIFIERS, callModifier, type Arguments } from "./builtins.ts";
 import { DIRECTIVES } from "./directives.ts";
-import { attempt, createContext } from "./functions.ts";
-import type {
-    Frame,
-    ImportLoader,
-    Module,
-    PathPart,
-    PathResult,
-    Result,
-    Scope,
-    StatementRef,
-    StoredValue,
-    VariableRecord,
-    Write,
-} from "./internal.ts";
-import { findProblems } from "./problems.ts";
-import { Reporter } from "./report.ts";
-import { State } from "./state.ts";
+import { Reporter, describe, findProblems } from "./problems.ts";
+import { State, type Frame, type Module, type Scope, type VariableRecord } from "./state.ts";
 import { formatPath, parseKeyPath, quote, rangeOf, type Syntax } from "./syntax.ts";
-import type { Existence, Kind, Segment } from "./types.ts";
+import type { Existence, Segment } from "./types.ts";
 import {
     ANYTHING,
     Budget,
     Container,
+    PRIMITIVES,
     Unknown,
     View,
     asCopy,
     both,
     canBe,
     createArray,
-    extendPlace,
     fits,
     isComplete,
     isPrimitive,
     join,
-    knownSegments,
     lookup,
     namesIn,
+    placeIn,
+    type PathPart,
+    type Result,
+    type StoredValue,
+    type Write,
 } from "./values.ts";
+import type { ImportLoader } from "./workspace.ts";
 
 /** A longer string is unknown. */
 const MAX_TEXT_LENGTH = 1_000_000;
@@ -68,14 +56,8 @@ const NESTED_REFERENCE_WORK = 1000;
 
 const UNKNOWN_STRING = new Unknown(["string"]);
 
-const PRIMITIVES: readonly Kind[] = ["string", "int", "float", "boolean", "null"];
-
 /** Finds out what a file means. */
-export async function evaluateFile(
-    file: string,
-    syntax: Syntax,
-    loader: ImportLoader,
-): Promise<Module> {
+export function evaluateFile(file: string, syntax: Syntax, loader: ImportLoader): Module {
     const module: Module = {
         file,
         syntax,
@@ -93,8 +75,8 @@ export async function evaluateFile(
         declarations: [],
         hasUnknownReads: false,
     };
-    await new Evaluation(module, loader).run();
-    findProblems(module, loader);
+    new Evaluation(module, loader).run();
+    findProblems(module, loader.isCircular);
     return module;
 }
 
@@ -105,6 +87,8 @@ export class Evaluation {
     reporter: Reporter;
     state: State;
     budget = new Budget();
+    /** How many expressions the current one is nested in. */
+    depth = 0;
     /** How many `ref()` and `defined()` are being read, each because of the one before it. */
     #referenceDepth = 0;
 
@@ -115,41 +99,39 @@ export class Evaluation {
         this.state = new State(module, this.reporter);
     }
 
-    async run(): Promise<void> {
-        const { syntax, root } = this.module;
-        const { document } = syntax;
+    run(): void {
+        const { document } = this.module.syntax;
         const scope: Scope = {
             node: document,
-            container: root,
+            container: this.module.root,
             parent: undefined,
             path: [],
             isExposed: false,
             times: [],
         };
         this.module.scopes.set(document, scope);
-        await this.#runStatements(document.body, {
+        this.#runStatements(document.body, {
             scope,
             isReached: "yes",
             isType: false,
             isExposed: false,
-            path: undefined,
-            owner: { path: [], name: undefined },
+            owner: undefined,
         });
         this.module.end = this.state.time;
     }
 
     // --- Statements
 
-    async runStatement(statement: Statement, frame: Frame): Promise<void> {
+    runStatement(statement: Statement, frame: Frame): void {
         switch (statement.type) {
             case "keyValue":
-                await this.#assign(statement, frame);
+                this.#assign(statement, frame);
                 break;
             case "spread":
-                await this.#spreadIntoBlock(statement, frame);
+                this.#spreadIntoBlock(statement, frame);
                 break;
             case "directive":
-                await this.#callDirective(statement, frame, true);
+                this.#callDirective(statement, frame, true);
                 break;
             case "badStatement":
                 break;
@@ -157,51 +139,51 @@ export class Evaluation {
     }
 
     /** @param frame Has the scope of the statements */
-    async #runStatements(
-        statements: readonly Statement[],
-        frame: Omit<Frame, "statement">,
-    ): Promise<void> {
+    #runStatements(statements: readonly Statement[], frame: Omit<Frame, "statement">): void {
         const { times } = frame.scope;
         for (const statement of statements) {
             times.push(this.state.time);
-            await this.runStatement(statement, { ...frame, statement: this.refer(statement) });
+            this.runStatement(statement, {
+                ...frame,
+                statement: { module: this.module, node: statement },
+            });
         }
         times.push(this.state.time);
     }
 
-    async #assign(statement: KeyValueNode, frame: Frame): Promise<void> {
+    #assign(statement: KeyValueNode, frame: Frame): void {
         const { op, value: node } = statement;
         const { container, path: scopePath } = frame.scope;
-        const parts = await this.readParts(statement.path.segments, frame);
+        const parts = this.readParts(statement.path.segments, frame);
         const segments = knownSegments(parts);
-        const path = segments.length === parts.length ? segments : undefined;
 
-        const existing = op === "?=" ? this.state.exists(container, parts) : "no";
-        const isReached = both(
-            frame.isReached,
-            existing === "yes" ? "no" : existing === "no" ? "yes" : "maybe",
-        );
-        const ownerPath = [...frame.owner.path, ...segments];
+        const existing = op === "?=" ? this.state.exists(container, parts, segments) : "no";
         let result: Result = { value: true };
         if (node !== null) {
-            result = await this.evaluate(node, {
-                ...frame,
-                isReached,
-                path: scopePath && path && [...scopePath, ...path],
-                owner: { path: ownerPath, name: formatPath(ownerPath) },
-            });
+            const isAssigned = existing === "yes" ? "no" : existing === "no" ? "yes" : "maybe";
+            const isKnown = segments.length === parts.length;
+            const { owner } = frame;
+            result = this.evaluate(
+                node,
+                {
+                    ...frame,
+                    isReached: both(frame.isReached, isAssigned),
+                    owner: typeof owner === "object" ? [...owner, ...segments] : segments,
+                },
+                isKnown && scopePath ? [...scopePath, ...segments] : undefined,
+            );
         }
         if (this.module.syntax.isInterrupted(statement)) {
             result = { value: ANYTHING };
         }
 
         this.state.time += 1;
-        this.state.write(parts, result, WRITE_STATUS[existing], frame);
+        this.state.write(parts, segments, result, WRITE_STATUS[existing], frame);
     }
 
-    async #spreadIntoBlock(node: SpreadNode, frame: Frame): Promise<void> {
+    #spreadIntoBlock(node: SpreadNode, frame: Frame): void {
         const { container } = frame.scope;
-        const { value, place } = await this.evaluate(node.source, { ...frame, path: undefined });
+        const { value, place } = this.evaluate(node.source, frame);
         this.state.time += 1;
 
         if (!canBe(value, ["block"])) {
@@ -225,7 +207,7 @@ export class Evaluation {
                 status: found.exists === "yes" ? "used" : "possible",
                 assigned: {
                     value: asCopy(found.value),
-                    place: extendPlace(place ?? { view, path: [] }, segment),
+                    place: placeIn(view, segment, place),
                 },
                 isDirect: place === undefined,
                 definition: found.slot?.definition,
@@ -235,8 +217,8 @@ export class Evaluation {
 
     // --- Expressions
 
-    async evaluate(node: Expression | WordNode, frame: Frame): Promise<Result> {
-        let result: Result;
+    /** @param path Where the value will be from the root of the file, if it is a part of it */
+    evaluate(node: Expression | WordNode, frame: Frame, path?: readonly Segment[]): Result {
         switch (node.type) {
             case "null":
                 return { value: null };
@@ -248,46 +230,60 @@ export class Evaluation {
             case "badExpression":
                 return { value: ANYTHING };
             case "word":
-                return node.value === null ? { value: ANYTHING } : this.evaluate(node.value, frame);
-            case "string":
-                result = await this.#evaluateString(node, frame);
-                break;
-            case "array":
-                result = await this.#evaluateArray(node, frame);
-                break;
-            case "block":
-                result = await this.#evaluateBlock(node, frame);
-                break;
-            case "variable":
-                result = this.evaluatePath(
-                    await this.readParts(node.segments, frame),
-                    frame,
-                    "read",
-                );
-                break;
-            case "modifier":
-                result = await this.#callModifier(node, frame);
-                break;
-            case "resolver":
-                result = await this.#evaluateResolver(node, frame);
-                break;
-            case "directive":
-                result = await this.#callDirective(node, frame);
-                break;
+                return node.value === null
+                    ? { value: ANYTHING }
+                    : this.evaluate(node.value, frame, path);
+            default: {
+                this.depth += 1;
+                const result = this.#evaluateNode(node, frame, path);
+                this.depth -= 1;
+                this.module.results.set(node, { value: result.value, time: this.state.time });
+                return result;
+            }
         }
-        this.module.results.set(node, { result, time: this.state.time });
-        return result;
     }
 
-    async #evaluateBlock(node: BlockLiteralNode, frame: Frame): Promise<Result> {
+    /** Evaluates everything that is not a literal which says itself what it is. */
+    #evaluateNode(
+        node: Exclude<Expression, { type: Literal }>,
+        frame: Frame,
+        path: readonly Segment[] | undefined,
+    ): Result {
+        switch (node.type) {
+            case "string":
+                return this.#evaluateString(node, frame);
+            case "array":
+                return this.#evaluateArray(node, frame, path);
+            case "block":
+                return this.#evaluateBlock(node, frame, path);
+            case "variable":
+                return this.evaluatePath(this.readParts(node.segments, frame), frame, "read");
+            case "modifier":
+                return this.#callModifier(node, frame);
+            case "resolver":
+                return this.#evaluateResolver(node, frame, path);
+            default:
+                return this.#callDirective(node, frame, false);
+        }
+    }
+
+    #evaluateBlock(
+        node: BlockLiteralNode,
+        frame: Frame,
+        path: readonly Segment[] | undefined,
+    ): Result {
         const container = new Container("block");
-        const scope = this.createScope(node, container, frame);
-        await this.#runStatements(node.body, { ...frame, scope });
+        const scope = this.createScope(node, container, frame, path);
+        this.#runStatements(node.body, { ...frame, scope });
         return { value: container };
     }
 
-    async #evaluateArray(node: ArrayLiteralNode, frame: Frame): Promise<Result> {
-        const { results, isComplete: hasAll } = await this.#evaluateList(node.values, frame);
+    #evaluateArray(
+        node: ArrayLiteralNode,
+        frame: Frame,
+        path: readonly Segment[] | undefined,
+    ): Result {
+        const { results, isComplete: hasAll } = this.#evaluateList(node.values, frame, path);
         const array = createArray(results, frame.statement, this.state.time);
         if (!hasAll) {
             array.isOpen = true;
@@ -296,22 +292,21 @@ export class Evaluation {
         return { value: array };
     }
 
-    /**
-     * Evaluates the items of an array or the arguments of a modifier.
-     *
-     * @returns Only the ones whose position is known
-     */
-    async #evaluateList(
+    /** Evaluates the items of an array or the arguments of a modifier. */
+    #evaluateList(
         nodes: readonly (Expression | SpreadNode)[],
         frame: Frame,
-    ): Promise<{ results: Result[]; isComplete: boolean }> {
+        path?: readonly Segment[],
+    ): Arguments {
         const results: Result[] = [];
         let isKnown = true;
         for (const node of nodes) {
             if (node.type !== "spread") {
-                const segment: Segment = { type: "index", index: results.length };
-                const path = isKnown ? frame.path && [...frame.path, segment] : undefined;
-                const result = await this.evaluate(node, { ...frame, path });
+                const itemPath: Segment[] | undefined =
+                    isKnown && path
+                        ? [...path, { type: "index", index: results.length }]
+                        : undefined;
+                const result = this.evaluate(node, frame, itemPath);
                 isKnown &&= node.type !== "badExpression";
                 if (isKnown) {
                     results.push(result);
@@ -319,33 +314,37 @@ export class Evaluation {
                 continue;
             }
 
-            const { value, place } = await this.evaluate(node.source, {
-                ...frame,
-                path: undefined,
-            });
+            const { value, place } = this.evaluate(node.source, frame);
             if (!canBe(value, ["array"])) {
                 this.reporter.wrongType(node.source, "Spread source", "an array", value, frame);
             }
             const view = value instanceof Container ? this.state.view(value) : value;
-            const count =
-                view instanceof View && view.kind === "array" ? view.container.length : undefined;
-            isKnown &&= count !== undefined && this.budget.take(count);
-            if (!isKnown) {
+            if (!(view instanceof View && view.kind === "array")) {
+                isKnown = false;
                 continue;
             }
-            for (let index = 0; index < (count ?? 0); index += 1) {
+            const count = view.container.length;
+            if (!isKnown || count === undefined || !this.budget.take(count)) {
+                isKnown = false;
+                continue;
+            }
+            for (let index = 0; index < count; index += 1) {
                 const segment: Segment = { type: "index", index };
-                const array = view as View;
                 results.push({
-                    value: asCopy(lookup(array, segment).value),
-                    place: extendPlace(place ?? { view: array, path: [] }, segment),
+                    value: asCopy(lookup(view, segment).value),
+                    place: placeIn(view, segment, place),
                 });
             }
         }
         return { results, isComplete: isKnown };
     }
 
-    async #evaluateString(node: StringLiteralNode, frame: Frame): Promise<Result> {
+    /** Evaluates each of the arguments of a directive. */
+    evaluateAll(nodes: readonly (Expression | WordNode)[], frame: Frame): StoredValue[] {
+        return nodes.map((node) => this.evaluate(node, frame).value);
+    }
+
+    #evaluateString(node: StringLiteralNode, frame: Frame): Result {
         let text: string | undefined = "";
         for (const chunk of node.chunks) {
             let part: string | undefined;
@@ -357,10 +356,7 @@ export class Evaluation {
                     part = chunk.value;
                     break;
                 case "embeddedValueChunk": {
-                    const { value } = await this.evaluate(chunk.value, {
-                        ...frame,
-                        path: undefined,
-                    });
+                    const { value } = this.evaluate(chunk.value, frame);
                     if (!canBe(value, PRIMITIVES)) {
                         const expected = "a primitive value";
                         this.reporter.wrongType(chunk, "Embedded value", expected, value, frame);
@@ -376,45 +372,39 @@ export class Evaluation {
                 text = undefined;
             }
         }
-        if (text !== undefined && !this.budget.takeText(text)) {
-            text = undefined;
-        }
-        return { value: text ?? UNKNOWN_STRING };
+        return {
+            value: text !== undefined && this.budget.takeText(text) ? text : UNKNOWN_STRING,
+        };
     }
 
-    async #evaluateResolver(node: ResolverNode, frame: Frame): Promise<Result> {
+    #evaluateResolver(
+        node: ResolverNode,
+        frame: Frame,
+        path: readonly Segment[] | undefined,
+    ): Result {
         const candidates: Result[] = [];
         // Whether the next branch is reached, if the resolver is.
         let isNext: Existence = "yes";
         let canFail = false;
-        for (const { condition, value: node_ } of node.branches) {
+        for (const { condition, value: valueNode } of node.branches) {
             let isMet: Existence = "yes";
             if (condition !== undefined) {
-                const inner = {
-                    ...frame,
-                    path: undefined,
-                    isReached: both(frame.isReached, isNext),
-                };
-                const { value } = await this.evaluate(condition, inner);
+                const inner = { ...frame, isReached: both(frame.isReached, isNext) };
+                const { value } = this.evaluate(condition, inner);
                 if (!canBe(value, ["boolean"])) {
-                    this.reporter.wrongType(
-                        condition,
-                        "Resolver condition",
-                        "a boolean",
-                        value,
-                        inner,
-                    );
+                    const subject = "Resolver condition";
+                    this.reporter.wrongType(condition, subject, "a boolean", value, inner);
                 }
                 isMet = value === true ? "yes" : value === false ? "no" : "maybe";
                 canFail ||= isMet === "maybe";
             }
 
             const isTaken = both(isNext, isMet);
-            const result = await this.evaluate(node_, {
-                ...frame,
-                path: isTaken === "yes" ? frame.path : undefined,
-                isReached: both(frame.isReached, isTaken),
-            });
+            const result = this.evaluate(
+                valueNode,
+                { ...frame, isReached: both(frame.isReached, isTaken) },
+                isTaken === "yes" ? path : undefined,
+            );
             if (isTaken !== "no") {
                 candidates.push(result);
             }
@@ -434,36 +424,30 @@ export class Evaluation {
     // --- Paths
 
     /** Reads the names in a path, which can have embedded values. */
-    async readParts(nodes: readonly KeyComponent[], frame: Frame): Promise<PathPart[]> {
-        const parts: PathPart[] = [];
-        for (const node of nodes) {
-            let segment: Segment | undefined;
-            switch (node.type) {
-                case "identifier":
-                    segment = { type: "key", name: node.name };
-                    break;
-                case "variableKey":
-                    segment = { type: "variable", name: node.name };
-                    break;
-                case "indexKey":
-                    segment = { type: "index", index: node.index };
-                    break;
-                case "string": {
-                    const { value } = await this.evaluate(node, { ...frame, path: undefined });
-                    if (value === "") {
-                        const reason = "Quoted key cannot resolve to an empty string";
-                        this.reporter.report(frame, "eval.invalid-key", reason, node);
-                    } else if (typeof value === "string") {
-                        segment = { type: "key", name: value };
-                    }
-                    break;
+    readParts(nodes: readonly KeyComponent[], frame: Frame): PathPart[] {
+        return nodes.map((node) => ({ segment: this.#readSegment(node, frame), node }));
+    }
+
+    #readSegment(node: KeyComponent, frame: Frame): Segment | undefined {
+        switch (node.type) {
+            case "identifier":
+                return { type: "key", name: node.name };
+            case "variableKey":
+                return { type: "variable", name: node.name };
+            case "indexKey":
+                return { type: "index", index: node.index };
+            case "string": {
+                const { value } = this.evaluate(node, frame);
+                if (value === "") {
+                    const reason = "Quoted key cannot resolve to an empty string";
+                    this.reporter.report(frame, "eval.invalid-key", reason, node);
+                    return undefined;
                 }
-                case "badExpression":
-                    break;
+                return typeof value === "string" ? { type: "key", name: value } : undefined;
             }
-            parts.push({ segment, node });
+            default:
+                return undefined;
         }
-        return parts;
     }
 
     /**
@@ -526,11 +510,13 @@ export class Evaluation {
             }
 
             if (role !== undefined) {
+                const path =
+                    index + 1 === segments.length ? segments : segments.slice(0, index + 1);
                 this.module.occurrences.push({
                     role,
                     range: rangeOf(node),
                     segment,
-                    place: { view: start, path: segments.slice(0, index + 1) },
+                    place: { view: start, path },
                     variable,
                 });
             }
@@ -542,18 +528,12 @@ export class Evaluation {
 
     // --- Modifiers
 
-    async #callModifier(node: ModifierNode, frame: Frame): Promise<Result> {
+    #callModifier(node: ModifierNode, frame: Frame): Result {
         const { name } = node;
         const isBuiltin = BUILTIN_MODIFIERS.has(name);
-        this.module.calls.push({
-            node,
-            isReached: frame.isReached,
-            isBuiltin,
-            name: frame.owner.name,
-        });
-        const args = await this.#evaluateList(node.args, {
+        this.#keepCall(node, isBuiltin, frame);
+        const args = this.#evaluateList(node.args, {
             ...frame,
-            path: undefined,
             isExposed: frame.isExposed || !isBuiltin,
         });
         if (!isBuiltin) {
@@ -561,30 +541,19 @@ export class Evaluation {
             return { value: ANYTHING };
         }
 
-        const isReference = name === "ref" || name === "defined";
-        const path = args.results[0]?.value;
-        const result = await attempt(this.reporter, frame, () => {
-            const ctx = createContext(node, this.module.file);
-            const isAlone = args.isComplete && args.results.length === 1;
-            if (isReference && isAlone && typeof path === "string") {
-                return this.#readReference(node, path, frame, ctx);
+        if (name === "ref" || name === "defined") {
+            const path = args.results[0]?.value;
+            if (typeof path !== "string") {
+                this.module.hasUnknownReads = true;
+            } else if (args.isComplete && args.results.length === 1) {
+                return this.#readReference(node, path, frame);
             }
-            const { statement } = frame;
-            return callModifier(name, args, ctx, statement, this.state.time, this.budget);
-        });
-        if (isReference && typeof path !== "string") {
-            this.module.hasUnknownReads = true;
         }
-        return result ?? { value: ANYTHING };
+        return callModifier(this, node, args, frame);
     }
 
     /** Evaluates `ref()` or `defined()`. */
-    async #readReference(
-        node: ModifierNode,
-        text: string,
-        frame: Frame,
-        ctx: FunctionContext,
-    ): Promise<Result> {
+    #readReference(node: ModifierNode, text: string, frame: Frame): Result {
         // The names have a place in the document if the path is written there without escapes.
         const [arg] = node.args;
         const [chunk] = arg?.type === "string" ? arg.chunks : [];
@@ -593,7 +562,9 @@ export class Evaluation {
             this.module.syntax.source.slice(chunk.start, chunk.end) === text;
         const nodes = parseKeyPath(text, hasPlace ? chunk.start : 0);
         if (nodes === undefined) {
-            return ctx.fail(`Invalid key path ${quote(text)}`, { code: "eval.invalid-key" });
+            const reason = `Invalid key path ${quote(text)}`;
+            this.reporter.report(frame, "eval.invalid-key", reason, node);
+            return { value: ANYTHING };
         }
 
         // A string with a value in it can read itself again, without end.
@@ -603,18 +574,17 @@ export class Evaluation {
             return { value: ANYTHING };
         }
 
-        const { occurrences } = this.module;
+        const { occurrences, root, scopes, syntax } = this.module;
         const { length } = occurrences;
-        const root = this.module.scopes.get(this.module.syntax.document) as Scope;
+        const scope = scopes.get(syntax.document) as Scope;
         // Everything that can be wrong is reported at the call instead.
-        const inner = { ...frame, scope: root, isReached: both(frame.isReached, "maybe") };
+        const inner = { ...frame, scope, isReached: both(frame.isReached, "maybe") };
         this.#referenceDepth += 1;
-        const parts = await this.readParts(nodes, inner).finally(() => {
-            this.#referenceDepth -= 1;
-        });
-        const { container } = root;
-        const exists = this.state.exists(container, parts);
-        const result = this.#readPath(parts, container, inner, "read");
+        const parts = this.readParts(nodes, inner);
+        this.#referenceDepth -= 1;
+        const segments = knownSegments(parts);
+        const exists = this.state.exists(root, parts, segments);
+        const result = this.#readPath(parts, root, inner, "read");
         if (!hasPlace) {
             occurrences.length = length;
             this.module.hasUnknownReads = true;
@@ -625,7 +595,7 @@ export class Evaluation {
             };
         }
         if (exists === "no") {
-            this.reporter.undefinedName(frame, "eval.undefined-key", text, node, parts);
+            this.reporter.undefinedName(frame, "eval.undefined-key", text, node, segments);
             return { value: ANYTHING };
         }
         return result;
@@ -633,26 +603,20 @@ export class Evaluation {
 
     // --- Directives
 
-    async #callDirective(node: DirectiveNode, frame: Frame, isStatement = false): Promise<Result> {
+    #callDirective(node: DirectiveNode, frame: Frame, isStatement: boolean): Result {
         const directive = DIRECTIVES.get(node.name.slice(1));
-        this.module.calls.push({
-            node,
-            isReached: frame.isReached,
-            isBuiltin: directive !== undefined,
-            name: frame.owner.name,
-        });
+        this.#keepCall(node, directive !== undefined, frame);
 
-        const owner = { ...frame.owner, name: frame.owner.name ?? node.name };
-        const inner = { ...frame, owner, path: undefined };
+        const inner = { ...frame, owner: frame.owner ?? node.name };
         if (directive === undefined) {
             // It decides itself which arguments to evaluate.
             const isReached = both(frame.isReached, "maybe");
-            await this.evaluateArguments(node, { ...inner, isReached, isExposed: true });
+            this.evaluateAll(node.args, { ...inner, isReached, isExposed: true });
             this.#allowExports(frame);
             return { value: ANYTHING };
         }
 
-        const result = await directive(this, node, inner);
+        const result = directive(this, node, inner);
         if (isStatement && result !== undefined) {
             const produced = describe(result.value);
             const reason = `Directive ${quote(node.name)} must produce no result as a statement but produced ${produced}`;
@@ -668,31 +632,49 @@ export class Evaluation {
         }
     }
 
-    /** @returns The value of each argument */
-    async evaluateArguments(node: DirectiveNode, frame: Frame): Promise<Map<Node, Result>> {
-        const results = new Map<Node, Result>();
-        for (const arg of node.args) {
-            results.set(arg, await this.evaluate(arg, frame));
-        }
-        return results;
-    }
-
     // --- Other
 
-    refer(node: Statement): StatementRef {
-        return { module: this.module, node };
+    #keepCall(
+        node: ModifierNode | DirectiveNode,
+        isBuiltin: boolean,
+        { isReached, owner }: Frame,
+    ): void {
+        const name = typeof owner === "object" ? formatPath(owner) : owner;
+        this.module.calls.push({ node, isReached, isBuiltin, name });
     }
 
-    /** Creates the scope of a block in the place of a value. */
+    /**
+     * Creates the scope of a block in the place of a value.
+     *
+     * @param path Where the block will be from the root of the file, if it is a part of it
+     */
     createScope(
-        node: Scope["node"],
+        node: BlockLiteralNode,
         container: Container,
-        { scope: parent, path, isExposed }: Frame,
+        { scope: parent, isExposed }: Frame,
+        path: readonly Segment[] | undefined,
     ): Scope {
         const scope: Scope = { node, container, parent, path, isExposed, times: [] };
         this.module.scopes.set(node, scope);
         return scope;
     }
+}
+
+type Literal = "null" | "int" | "boolean" | "float" | "badExpression";
+
+/** The value of a path, and the variable at the end of it if there is one. */
+type PathResult = Result & { variable?: VariableRecord | undefined };
+
+/** @returns The segments before the first one that is not known */
+function knownSegments(parts: readonly PathPart[]): Segment[] {
+    const segments = [];
+    for (const { segment } of parts) {
+        if (segment === undefined) {
+            break;
+        }
+        segments.push(segment);
+    }
+    return segments;
 }
 
 /** What a statement does to a value that may already exist, which only `?=` checks. */
