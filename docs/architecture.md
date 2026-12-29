@@ -39,6 +39,7 @@ imports changes. Then only that file and the ones that import it are evaluated a
 ```
 workspace.ts  which files there are, and what is kept
   └─ source ─ syntax.ts ─ evaluate.ts ─ problems.ts ─ analysis.ts
+                               │                          ├─ present.ts   how values look to other code
                                │                          ├─ trace.ts
                                │                          └─ lint.ts      the lint rules
                                ├─ directives.ts    @import, @export, ...
@@ -113,8 +114,12 @@ asks for the problems of a file, so they cost nothing for the files that it impo
 - **No warning is better than a wrong one.** A rule reports what is certain: a statement whose
   `isReached` is `yes`, and a value that is known. The rules that compare statements report nothing
   in a file with a syntax error, because a bracket that is missing moves statements to another block.
-- **A rule can be turned off**, or reported as something else, with `LintOptions`. There is no comment for
-  it in a document.
+- **A rule can be turned off**, or reported as something else, with `LintOptions`, and in a document with
+  `// bconf-ignore` comments. `lint()` does both, so a rule does not have to know about them.
+- **One cause is reported once.** A rule that explains something better than another one has the other one
+  in its `replaces`, and the rules that compare values leave a mismatch with a schema to the schema.
+- **Types are not values.** `assignments`, `blocks` and `resolvers` do not have the ones in the arguments of
+  `@type`, `@schema` and `@declare`. A rule that looks at something else has to skip them itself.
 
 To add a rule, add its code to `LintCode` in `types.ts` and the rule to `LINT_RULES` in `lint.ts`. The
 `bconf.lint` setting of the extension also lists every rule, which a test checks. Every rule goes through

@@ -279,7 +279,10 @@ export function startServer(connection: Connection, { version }: { version: stri
 type InitializationOptions = {
     /** The URLs and hosts that may be downloaded, such as `https://example.com/*`. */
     allowedImports?: unknown;
-    /** What to report the problems of each lint rule as, such as `{ "lint.type-change": "off" }`. */
+    /**
+     * What to report the problems of each lint rule as, such as `{ "lint.type-change": "off" }`.
+     * `all` is for the rules that are not listed.
+     */
     lint?: unknown;
     /** Whether the editor runs `bconf.allowImport`, which only its own extension does. */
     canAllowImports?: unknown;
@@ -289,15 +292,15 @@ function toStrings(value: unknown): string[] {
     return Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
 }
 
-/** Leaves out what is not a rule, and what its problems cannot be reported as. */
+/** Leaves out what is neither a rule nor `all`, and what its problems cannot be reported as. */
 function toLintOptions(value: unknown): LintOptions {
     const options: LintOptions = {};
     for (const [code, level] of Object.entries(value ?? {})) {
         if (
-            Object.hasOwn(LINT_RULES, code) &&
+            (code === "all" || Object.hasOwn(LINT_RULES, code)) &&
             (level === "off" || Object.hasOwn(SEVERITIES, level as string))
         ) {
-            options[code as LintCode] = level as Problem["severity"] | "off";
+            options[code as LintCode | "all"] = level as Problem["severity"] | "off";
         }
     }
     return options;
@@ -311,6 +314,8 @@ const TAGS: Partial<Record<Problem["code"], DiagnosticTag>> = {
     "lint.deprecated": DiagnosticTag.Deprecated,
     "lint.unused-variable": DiagnosticTag.Unnecessary,
     "lint.unused-default": DiagnosticTag.Unnecessary,
+    "lint.unreachable-branch": DiagnosticTag.Unnecessary,
+    "lint.no-effect": DiagnosticTag.Unnecessary,
 };
 
 async function toDiagnostic(

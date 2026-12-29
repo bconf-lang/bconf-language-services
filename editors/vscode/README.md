@@ -32,18 +32,45 @@ your disk.
 
 ## Lint rules
 
-| Rule                   | Reported as | What it reports                                                                                                      |
-| ---------------------- | ----------- | -------------------------------------------------------------------------------------------------------------------- |
-| `lint.type-change`     | `warning`   | A key or variable that is assigned a value of a different type, such as `port = 80` and later `port = { http = 80 }` |
-| `lint.variables-only`  | `info`      | A block that has variables but no keys, so that its value is an empty block                                          |
-| `lint.unused-default`  | `hint`      | A `?=` that never does anything, because its key is always set before it                                             |
-| `lint.unused-variable` | `hint`      | A variable that is never read or exported                                                                            |
+| Rule                        | Reported as | What it reports                                                                                                      |
+| --------------------------- | ----------- | -------------------------------------------------------------------------------------------------------------------- |
+| `lint.type-change`          | `warning`   | A key or variable that is assigned a value of a different type, such as `port = 80` and later `port = { http = 80 }` |
+| `lint.overwritten-value`    | `warning`   | A key or variable that is set again in the same block before anything uses its first value                           |
+| `lint.shadowed-variable`    | `warning`   | A variable in a block that is never used, and does not change the one with the same name outside of the block        |
+| `lint.changed-export`       | `warning`   | A variable that changes after `@export`, which exports the value that it had until then                              |
+| `lint.unused-variable`      | `warning`   | A variable that is never read or exported                                                                            |
+| `lint.variable-in-text`     | `warning`   | A string with the name of a variable instead of its value, such as `"Hello $name"` or `'Hello ${$name}'`             |
+| `lint.impossible-condition` | `warning`   | An `eq()` that is always `false`, because the types are different, as in `eq(env("PORT"), 80)`                       |
+| `lint.variables-only`       | `info`      | A block that has variables but no keys, so that its value is an empty block                                          |
+| `lint.unused-default`       | `hint`      | A `?=` that never does anything, because its key is always set before it                                             |
+| `lint.unreachable-branch`   | `hint`      | A branch after one without a condition, or with the same condition as one before it                                  |
+| `lint.no-effect`            | `hint`      | A statement that does nothing, such as `$port = $port` or `...{}`                                                    |
+| `lint.deprecated`           | `hint`      | A key, value or function that its type or declaration says should no longer be used                                  |
 
 The `bconf.lint` setting changes what the problems of a rule are reported as, or turns it `off`:
 
 ```json
 "bconf.lint": { "lint.type-change": "error", "lint.variables-only": "off" }
 ```
+
+`all` is for the rules that are not listed, so `"bconf.lint": { "all": "off" }` turns off all of them.
+
+Comments turn rules off in a document:
+
+```bconf
+port = 80
+// bconf-ignore lint.type-change: the application takes both
+port = { http = 80 }
+
+$build = 7 // bconf-ignore
+```
+
+- `// bconf-ignore` is for the problems that start on its own line, or on the next line with something on it
+  if the comment is alone on its line.
+- `// bconf-ignore-file` is for the whole file, wherever it is.
+- Both are for every lint rule, or only for the ones that follow. What comes after those is a note.
+
+Other problems cannot be ignored.
 
 ## Remote imports
 

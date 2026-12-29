@@ -92,7 +92,7 @@ describe.each(FILES)("%s", (file) => {
         const { checkSchemas, files = {} } = setup;
         const analysis = await analyze(input, files);
         const reasons = analysis.problems
-            .filter(({ severity }) => severity !== "hint")
+            .filter(({ code }) => !code.startsWith("lint."))
             .map(({ reason }) => reason);
         const actual = await evaluate(input, files);
         if (NOT_REPORTED.has(name)) {

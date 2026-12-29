@@ -7,8 +7,13 @@ test("the setting has every lint rule, with its default", () => {
         readFileSync(new URL("../package.json", import.meta.url), "utf8"),
     ) as { contributes: { configuration: { properties: Record<string, object> } } };
     const rules = Object.entries(LINT_RULES);
-    expect(contributes.configuration.properties["bconf.lint"]).toMatchObject({
-        default: Object.fromEntries(rules.map(([code, { severity }]) => [code, severity])),
+    const setting = contributes.configuration.properties["bconf.lint"] as {
+        default: object;
+        properties: object;
+    };
+    // VS Code adds what is listed here to the values of the user, which would hide `all`.
+    expect(setting.default).toEqual({});
+    expect(setting).toMatchObject({
         properties: Object.fromEntries(
             rules.map(([code, { severity, description }]) => [
                 code,
@@ -16,4 +21,7 @@ test("the setting has every lint rule, with its default", () => {
             ]),
         ),
     });
+    expect(new Set(Object.keys(setting.properties))).toEqual(
+        new Set(["all", ...Object.keys(LINT_RULES)]),
+    );
 });

@@ -19,6 +19,7 @@ import type {
 import { BUILTIN_MODIFIERS, callModifier, type Arguments } from "./builtins.ts";
 import { resolveCalls, setResult } from "./declarations.ts";
 import { DIRECTIVES } from "./directives.ts";
+import { OccurrenceRecord } from "./present.ts";
 import { Reporter, describe, findProblems } from "./problems.ts";
 import { State, type Frame, type Module, type Scope, type VariableRecord } from "./state.ts";
 import { formatPath, parseKeyPath, quote, rangeOf, type Syntax } from "./syntax.ts";
@@ -73,6 +74,7 @@ export function evaluateFile(file: string, syntax: Syntax, loader: ImportLoader)
         occurrences: [],
         assignments: [],
         blocks: [],
+        resolvers: [],
         scopes: new Map(),
         results: new Map(),
         imports: [],
@@ -409,6 +411,9 @@ export class Evaluation {
         frame: Frame,
         path: readonly Segment[] | undefined,
     ): Result {
+        if (!frame.isType) {
+            this.module.resolvers.push({ node, isReached: frame.isReached });
+        }
         const candidates: Result[] = [];
         // Whether the next branch is reached, if the resolver is.
         let isNext: Existence = "yes";
@@ -542,13 +547,10 @@ export class Evaluation {
             if (role !== undefined) {
                 const path =
                     index + 1 === segments.length ? segments : segments.slice(0, index + 1);
-                this.module.occurrences.push({
-                    role,
-                    range: rangeOf(node),
-                    segment,
-                    place: { view: start, path },
-                    variable,
-                });
+                const place = { view: start, path };
+                this.module.occurrences.push(
+                    new OccurrenceRecord(role, rangeOf(node), segment, place, variable),
+                );
             }
         }
         return isValid

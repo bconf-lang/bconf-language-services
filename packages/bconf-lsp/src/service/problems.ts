@@ -5,16 +5,9 @@ import { FloatValue } from "bconfjs";
 import type { Expression, KeyComponent, Severity, WordNode } from "bconfjs/tooling";
 import { checkCalls, declarationKey } from "./declarations.ts";
 import { checkSchemas } from "./schema.ts";
-import type {
-    Frame,
-    ImportRecord,
-    Module,
-    OccurrenceRecord,
-    Scope,
-    UndefinedName,
-} from "./state.ts";
+import type { Frame, ImportRecord, Module, Scope, UndefinedName } from "./state.ts";
 import { quote, rangeOf, shorten } from "./syntax.ts";
-import type { Existence, Kind, Problem, ProblemCode, Range, Segment } from "./types.ts";
+import type { Existence, Kind, Occurrence, Problem, ProblemCode, Range, Segment } from "./types.ts";
 import { KINDS } from "./type-info.ts";
 import {
     both,
@@ -282,7 +275,7 @@ function checkNames(module: Module, imported: ReadonlySet<Module>): readonly Pro
  */
 export function findHidden(
     { occurrences, syntax }: Module,
-    roles: readonly OccurrenceRecord["role"][],
+    roles: readonly Occurrence["role"][],
 ): (name: string) => boolean {
     if (!syntax.hasErrors) {
         return () => false;

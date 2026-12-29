@@ -42,7 +42,7 @@ function expectProblemsIn(
 ): Problem[] {
     const from = analysis.source.lastIndexOf(text);
     expect(from).toBeGreaterThanOrEqual(0);
-    const found = analysis.problems.filter((problem) => problem.severity !== "hint");
+    const found = analysis.problems.filter(({ code }) => !code.startsWith("lint."));
     expect(found.length).toBeGreaterThan(0);
     for (const problem of found) {
         expect(problem.severity).toBe(severity);

@@ -141,7 +141,7 @@ describe("the server", () => {
 
     test("marks an unused variable as unnecessary", async () => {
         expect((await open("$port = 8080")).diagnostics).toMatchObject([
-            { severity: 4, code: "lint.unused-variable", tags: [1] },
+            { severity: 2, code: "lint.unused-variable", tags: [1] },
         ]);
     });
 
@@ -159,10 +159,11 @@ describe("the server", () => {
             "2 lint.type-change ",
             "4 lint.unused-default 1",
             "3 lint.variables-only ",
-            "4 lint.unused-variable 1",
+            "2 lint.unused-variable 1",
         ]);
         const lint = {
             "lint.type-change": "off",
+            "lint.overwritten-value": "off",
             "lint.unused-default": "error",
             "lint.variables-only": "off",
             // These are ignored.
@@ -172,8 +173,11 @@ describe("the server", () => {
         };
         expect(await change({ bconf: { lint } })).toEqual([
             "1 lint.unused-default 1",
-            "4 lint.unused-variable 1",
+            "2 lint.unused-variable 1",
         ]);
+        expect(
+            await change({ bconf: { lint: { all: "off", "lint.type-change": "info" } } }),
+        ).toEqual(["3 lint.type-change "]);
         expect(await change({ bconf: { lint: "off" } })).toHaveLength(4);
     });
 

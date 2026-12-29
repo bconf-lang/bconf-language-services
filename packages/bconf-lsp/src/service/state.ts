@@ -8,6 +8,7 @@ import type {
     Node,
 } from "bconfjs/tooling";
 import type { CustomCall, DeclarationRecord } from "./declarations.ts";
+import { OccurrenceRecord } from "./present.ts";
 import type { Reporter } from "./problems.ts";
 import type { SchemaRecord } from "./schema.ts";
 import { rangeOf, type Syntax } from "./syntax.ts";
@@ -20,6 +21,7 @@ import type {
     Location,
     Problem,
     Range,
+    Resolver,
     Segment,
     Variable,
 } from "./types.ts";
@@ -35,7 +37,6 @@ import {
     resolvePlace,
     type Found,
     type PathPart,
-    type Place,
     type Result,
     type Slot,
     type StatementRef,
@@ -56,8 +57,9 @@ export type Module = {
     undefinedNames: UndefinedName[];
     variables: VariableRecord[];
     occurrences: OccurrenceRecord[];
-    assignments: AssignmentRecord[];
+    assignments: Assignment[];
     blocks: BlockRecord[];
+    resolvers: Resolver[];
     /** By the node of the block. */
     scopes: Map<Node | DocumentNode, Scope>;
     /** The values of expressions. Literals say what they are themselves. */
@@ -79,18 +81,6 @@ export type VariableRecord = Variable & {
     isRead: boolean;
     /** The block that it is declared in. */
     container: Container;
-};
-
-export type OccurrenceRecord = {
-    role: "declare" | "write" | "read" | "export";
-    range: Range;
-    segment: Segment;
-    place: Place;
-    variable: VariableRecord | undefined;
-};
-
-export type AssignmentRecord = Omit<Assignment, "target"> & {
-    target: OccurrenceRecord | undefined;
 };
 
 export type BlockRecord = Omit<Block, "value"> & { container: Container };
@@ -226,13 +216,9 @@ export class State {
                 }
                 container = child;
             }
-            this.#module.occurrences.push({
-                role,
-                range,
-                segment,
-                place: { view: start, path },
-                variable,
-            });
+            this.#module.occurrences.push(
+                new OccurrenceRecord(role, range, segment, { view: start, path }, variable),
+            );
         }
     }
 

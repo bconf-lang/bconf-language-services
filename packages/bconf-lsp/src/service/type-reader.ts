@@ -18,6 +18,7 @@ import {
 import { sortNames } from "./builtins.ts";
 import type { Evaluation } from "./evaluate.ts";
 import { locateValue, rangeOfSpot, relatedTo } from "./locate.ts";
+import { OccurrenceRecord } from "./present.ts";
 import { describe, describeNode } from "./problems.ts";
 import { checkKinds } from "./schema.ts";
 import type { Frame } from "./state.ts";
@@ -656,13 +657,11 @@ export class SyntaxReader {
                 definition,
             });
             block.optional.set(segment.name, statement.op === "?=" ? "yes" : "no");
-            this.#evaluation.module.occurrences.push({
-                role: exists === "no" ? "declare" : "write",
-                range: definition.range,
-                segment,
-                place: { view: state.view(block.keys), path: [segment] },
-                variable: undefined,
-            });
+            const role = exists === "no" ? "declare" : "write";
+            const place = { view: state.view(block.keys), path: [segment] };
+            this.#evaluation.module.occurrences.push(
+                new OccurrenceRecord(role, definition.range, segment, place, undefined),
+            );
             return true;
         }
         if (statement.op === "?=") {

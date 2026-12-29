@@ -4,15 +4,14 @@ import { FloatValue } from "bconfjs";
 import type { DocumentNode, Node, Token } from "bconfjs/tooling";
 import { BUILTIN_MODIFIERS } from "./builtins.ts";
 import { findBlockTypes, findDirective, findTypes, typesOfArgument } from "./expected.ts";
-import { lint } from "./lint.ts";
+import { findIgnoreComments, lint } from "./lint.ts";
 import { collectImports, findHidden } from "./problems.ts";
-import type { Module, OccurrenceRecord, Scope } from "./state.ts";
+import { OccurrenceRecord, ViewInfo, find, present } from "./present.ts";
+import type { Module, Scope } from "./state.ts";
 import { rangeOf } from "./syntax.ts";
 import { Tracer } from "./trace.ts";
-import { TypeData } from "./type-info.ts";
 import type {
     Analysis,
-    ArrayInfo,
     Assignment,
     Block,
     BlockInfo,
@@ -20,6 +19,7 @@ import type {
     Entry,
     Finding,
     FunctionDeclaration,
+    IgnoreComment,
     Import,
     LintOptions,
     Location,
@@ -27,6 +27,7 @@ import type {
     OpenDirective,
     Problem,
     Range,
+    Resolver,
     Segment,
     Signature,
     SyntaxNode,
@@ -36,23 +37,12 @@ import type {
     Variable,
     VisibleVariable,
 } from "./types.ts";
-import {
-    Container,
-    Unknown,
-    View,
-    isComplete,
-    lookup,
-    namesIn,
-    resolvePlace,
-    type Place,
-    type StoredValue,
-} from "./values.ts";
+import { View, lookup, namesIn } from "./values.ts";
 
 export class FileAnalysis implements Analysis {
     module: Module;
     /** Only created when somebody asks, because the files that others import do not need them. */
-    #occurrences: readonly FileOccurrence[] | undefined;
-    #assignments: readonly Assignment[] | undefined;
+    #occurrences: readonly OccurrenceRecord[] | undefined;
     #blocks: readonly Block[] | undefined;
     #problems: readonly Problem[] | undefined;
     #isHidden: ((name: string) => boolean) | undefined;
@@ -65,22 +55,14 @@ export class FileAnalysis implements Analysis {
     }
 
     get occurrences(): readonly Occurrence[] {
-        this.#occurrences ??= this.module.occurrences
-            .toSorted((left, right) => left.range.from - right.range.from)
-            .map((record) => new FileOccurrence(record));
+        this.#occurrences ??= this.module.occurrences.toSorted(
+            (left, right) => left.range.from - right.range.from,
+        );
         return this.#occurrences;
     }
 
     get assignments(): readonly Assignment[] {
-        this.#assignments ??= this.module.assignments.map(
-            ({ node, isReached, isSkipped, target }) => ({
-                node,
-                isReached,
-                isSkipped,
-                target: target && new FileOccurrence(target),
-            }),
-        );
-        return this.#assignments;
+        return this.module.assignments;
     }
 
     get blocks(): readonly Block[] {
@@ -94,6 +76,10 @@ export class FileAnalysis implements Analysis {
             }),
         );
         return this.#blocks;
+    }
+
+    get resolvers(): readonly Resolver[] {
+        return this.module.resolvers;
     }
 
     get file(): string {
@@ -114,12 +100,7 @@ export class FileAnalysis implements Analysis {
 
     get problems(): readonly Problem[] {
         if (this.#problems === undefined) {
-            const { deprecations, module } = this;
-            // The rule for these can be off.
-            const problems =
-                deprecations.length === 0
-                    ? module.problems
-                    : module.problems.filter(({ code }) => code !== "lint.deprecated");
+            const problems = this.documentProblems;
             const found = lint(this, this.#lintOptions);
             this.#problems =
                 found.length === 0
@@ -131,8 +112,19 @@ export class FileAnalysis implements Analysis {
         return this.#problems;
     }
 
+    get documentProblems(): readonly Problem[] {
+        const { problems } = this.module;
+        return problems.some(isDeprecation)
+            ? problems.filter((problem) => !isDeprecation(problem))
+            : problems;
+    }
+
+    get ignoreComments(): readonly IgnoreComment[] {
+        return findIgnoreComments(this);
+    }
+
     get deprecations(): readonly Finding[] {
-        return this.module.problems.filter(({ code }) => code === "lint.deprecated");
+        return this.module.problems.filter(isDeprecation);
     }
 
     get hasSyntaxErrors(): boolean {
@@ -212,6 +204,21 @@ export class FileAnalysis implements Analysis {
         return variables;
     }
 
+    variableAt(name: string, offset: number): VisibleVariable | undefined {
+        const { scope: innermost, time } = this.#scopeAt(offset);
+        let scope: Scope | undefined = innermost;
+        while (scope !== undefined) {
+            const found = lookup(new View(scope.container, time), { type: "variable", name });
+            const { exists, value, slot } = found;
+            if (exists !== "no") {
+                const variable = slot?.variable;
+                return variable && { variable, exists, value: present(value) };
+            }
+            scope = scope.parent;
+        }
+        return undefined;
+    }
+
     rootAt(offset: number): BlockInfo {
         return new ViewInfo(new View(this.module.root, this.#scopeAt(offset).time));
     }
@@ -262,7 +269,7 @@ export class FileAnalysis implements Analysis {
     trace(target: readonly Segment[] | Occurrence): Trace {
         const place = isPath(target)
             ? { view: this.#rootView, path: target }
-            : target instanceof FileOccurrence
+            : target instanceof OccurrenceRecord
               ? target.place
               : undefined;
         return place === undefined || place.path.length === 0
@@ -312,137 +319,9 @@ export class FileAnalysis implements Analysis {
             .flatMap((node) => scopes.get(node as Node | DocumentNode) ?? [])
             .findLast((scope) => isInside(scope, offset, syntax.source)) as Scope;
         const { times, node } = found;
-        const index = node.body.findIndex(({ start, end = start }) => end >= offset);
-        return { scope: found, time: times[index === -1 ? times.length - 1 : index] ?? 0 };
+        const index = countWhile(node.body, ({ start, end = start }) => end < offset);
+        return { scope: found, time: times[index] ?? 0 };
     }
-}
-
-class FileOccurrence implements Occurrence {
-    #record: OccurrenceRecord;
-
-    constructor(record: OccurrenceRecord) {
-        this.#record = record;
-    }
-
-    get place(): Place {
-        return this.#record.place;
-    }
-
-    get role(): Occurrence["role"] {
-        return this.#record.role;
-    }
-
-    get range(): Range {
-        return this.#record.range;
-    }
-
-    get segment(): Segment {
-        return this.#record.segment;
-    }
-
-    get variable(): Variable | undefined {
-        return this.#record.variable;
-    }
-
-    get definition(): Location | undefined {
-        const { place, variable } = this.#record;
-        return variable === undefined
-            ? resolvePlace(place).slot?.definition
-            : { file: variable.file, range: variable.range };
-    }
-
-    get entry(): Entry {
-        return find(this.#record.place);
-    }
-
-    get before(): Entry {
-        const { role, place } = this.#record;
-        if (role === "read" || role === "export") {
-            return this.entry;
-        }
-        // Every statement has a time of its own.
-        const { container, time } = place.view;
-        return find({ view: new View(container, time - 1), path: place.path });
-    }
-}
-
-class ViewInfo implements BlockInfo {
-    readonly kind = "block";
-    #view: View;
-
-    constructor(view: View) {
-        this.#view = view;
-    }
-
-    get isComplete(): boolean {
-        return isComplete(this.#view);
-    }
-
-    get type(): TypeInfo | undefined {
-        const { type } = this.#view.container;
-        return type && new TypeData(type.data, type.isComplete);
-    }
-
-    keys(): string[] {
-        return namesIn(this.#view, "key");
-    }
-
-    variables(): string[] {
-        return namesIn(this.#view, "variable");
-    }
-
-    get(segment: Segment): Entry {
-        return find({ view: this.#view, path: [segment] });
-    }
-}
-
-class ArrayViewInfo implements ArrayInfo {
-    readonly kind = "array";
-    #view: View;
-
-    constructor(view: View) {
-        this.#view = view;
-    }
-
-    get length(): number | undefined {
-        return this.#view.container.length;
-    }
-
-    get(index: number): Entry {
-        return find({ view: this.#view, path: [{ type: "index", index }] });
-    }
-}
-
-/** @param time When to read a block or array that is not a view yet */
-function present(value: StoredValue, time: number = Infinity): Value {
-    if (value instanceof Unknown) {
-        return { kind: "unknown", kinds: value.kinds, types: value.types };
-    }
-    if (value instanceof Container) {
-        return present(new View(value, time));
-    }
-    if (value instanceof View) {
-        return value.kind === "block" ? new ViewInfo(value) : new ArrayViewInfo(value);
-    }
-    if (value === null) {
-        return { kind: "null", value };
-    }
-    if (value instanceof FloatValue) {
-        return { kind: "float", value };
-    }
-    switch (typeof value) {
-        case "string":
-            return { kind: "string", value };
-        case "boolean":
-            return { kind: "boolean", value };
-        default:
-            return { kind: "int", value };
-    }
-}
-
-function find(place: Place): Entry {
-    const { exists, value } = resolvePlace(place);
-    return { exists, value: present(value) };
 }
 
 function listVariables(view: View): Map<string, VisibleVariable> {
@@ -454,6 +333,10 @@ function listVariables(view: View): Map<string, VisibleVariable> {
         }
     }
     return variables;
+}
+
+function isDeprecation({ code }: Problem): boolean {
+    return code === "lint.deprecated";
 }
 
 function isPath(target: readonly Segment[] | Occurrence): target is readonly Segment[] {

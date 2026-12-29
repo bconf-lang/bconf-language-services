@@ -12,6 +12,7 @@ import type {
     KeyComponent,
     KeyPathNode,
     ResolverBranchNode,
+    ResolverNode,
     Token,
 } from "bconfjs/tooling";
 
@@ -53,13 +54,23 @@ export type RelatedPlace = {
 export type LintCode =
     /** A key, value or function that its type or declaration says should no longer be used. */
     | "lint.deprecated"
-    | "lint.unused-variable"
     | "lint.type-change"
+    | "lint.overwritten-value"
+    | "lint.shadowed-variable"
+    | "lint.changed-export"
+    | "lint.unused-variable"
+    | "lint.unused-default"
     | "lint.variables-only"
-    | "lint.unused-default";
+    | "lint.variable-in-text"
+    | "lint.impossible-condition"
+    | "lint.unreachable-branch"
+    | "lint.no-effect";
 
-/** What the problems of a rule are reported as, for each rule that should not have its default. */
-export type LintOptions = Partial<Record<LintCode, Severity | "off">>;
+/**
+ * What the problems of a rule are reported as, for each rule that should not have its default.
+ * `all` is for the rules that are not listed.
+ */
+export type LintOptions = Partial<Record<LintCode | "all", Severity | "off">>;
 
 /** What a rule reports, without what the options decide. */
 export type Finding = Pick<Problem, "reason" | "range" | "related">;
@@ -69,7 +80,23 @@ export type LintRule = {
     severity: Severity;
     /** What it reports, in a sentence or two of Markdown. */
     description: string;
+    /** The rules that would only repeat its problems, where they mark the same text. */
+    replaces?: readonly LintCode[];
     check(analysis: Analysis): readonly Finding[];
+};
+
+/** A `// bconf-ignore` or `// bconf-ignore-file` comment. */
+export type IgnoreComment = {
+    /** The comment itself. */
+    range: Range;
+    /** The rules that it names, or none if it is for every lint rule. */
+    rules: readonly string[];
+    /**
+     * Where the problems that it is for start: a line with what follows it in a string, or the
+     * file.
+     */
+    target: Range;
+    isForFile: boolean;
 };
 
 // --- Files
@@ -293,6 +320,13 @@ export interface Block {
     readonly value: BlockInfo;
 }
 
+/** A resolver, such as `($dev => 1 | 2)`. A union in a type is not one. */
+export interface Resolver {
+    readonly node: ResolverNode;
+    /** Whether it is evaluated. */
+    readonly isReached: Existence;
+}
+
 /** A name that can be used at a position. It may not exist if a condition decides that. */
 export type VisibleVariable = Entry & { variable: Variable };
 
@@ -428,6 +462,10 @@ export interface Analysis {
     readonly tokens: readonly Token[];
     /** In source order. Has the ones of the lint rules that are not off. */
     readonly problems: readonly Problem[];
+    /** The ones of `problems` that no lint rule found, so that a rule can look at them. */
+    readonly documentProblems: readonly Problem[];
+    /** What comments in the file say about lint rules. `lint()` leaves those problems out. */
+    readonly ignoreComments: readonly IgnoreComment[];
     /** Where something is used that its type or declaration says should no longer be. */
     readonly deprecations: readonly Finding[];
     /** Whether the parser left out a part of the file, or had to guess where a block ends. */
@@ -442,6 +480,8 @@ export interface Analysis {
     readonly assignments: readonly Assignment[];
     /** In the order in which they are evaluated. */
     readonly blocks: readonly Block[];
+    /** In the order in which they are evaluated. */
+    readonly resolvers: readonly Resolver[];
     readonly imports: readonly Import[];
     readonly calls: readonly Call[];
     /** Every `@declare` in the file and in the files that it imports. */
@@ -471,6 +511,9 @@ export interface Analysis {
 
     /** The variables that can be used at an offset, by name. */
     variablesAt(offset: number): Map<string, VisibleVariable>;
+
+    /** The variable that a name stands for at an offset. */
+    variableAt(name: string, offset: number): VisibleVariable | undefined;
 
     /** The document as `ref()` sees it at an offset. */
     rootAt(offset: number): BlockInfo;

@@ -462,9 +462,7 @@ describe("unknown modifiers and directives", () => {
             "y.bconf": "@declare modifier foo\n@declare directive bar",
         };
         const source = '$x = @import "./x.bconf"\na = foo()\n@bar';
-        expect(await problems(source, files)).not.toContainEqual(
-            expect.stringMatching(/^(warning|error)/),
-        );
+        expect(await problems(source, files)).toEqual([]);
     });
 
     test("are not cleared by a declaration of the other kind", async () => {
