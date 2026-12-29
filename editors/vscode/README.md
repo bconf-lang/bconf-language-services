@@ -20,10 +20,21 @@ complex configurations. It supports version 0.7 of the spec.
 - Highlighting every use of a variable or key, an outline, and folding.
 - Toggling comments, matching and closing brackets and quotes, and indentation.
 
-Documents are not checked against `@type` and `@schema` yet. Environment variables are never read, no
-requests are made, and custom modifiers and directives are never run. What depends on them is not
-known, and is never reported as a problem. To check imports, the files that a document imports are read
-from your disk.
+Documents are not checked against `@type` and `@schema` yet. Environment variables are never read, and
+custom modifiers and directives are never run. What depends on them is not known, and is never reported
+as a problem. To check imports, the files that a document imports are read from your disk.
+
+## Remote imports
+
+Nothing is downloaded until you allow it. An import of a URL that is not allowed has a code lens above
+it, **Allow this URL**, and a quick fix on its problem.
+
+You are asked before the URL is added to the `bconf.allowedImports` setting, which only your own settings
+can have, not the ones of a workspace. Nothing is downloaded in a workspace that you have not trusted. A
+redirect or an import in a remote file needs to be allowed too.
+
+Downloads are kept until the server restarts. `bconf: Reload Remote Imports` gets them again. Proxies are
+not supported.
 
 The extension comes with the [bconf language server](https://github.com/bconf-lang/bconf-language-services/tree/main/packages/bconf-lsp),
 so there is nothing else to install. It needs VS Code 1.101 or newer.
@@ -33,18 +44,20 @@ so there is nothing else to install. It needs VS Code 1.101 or newer.
 | Command                          | What it does                     |
 | -------------------------------- | -------------------------------- |
 | `bconf: Restart Language Server` | Stops the server and starts one. |
+| `bconf: Reload Remote Imports`   | Downloads remote imports again.  |
 
 ## Settings
 
-| Setting              | What it does                                                                                                                                              |
-| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `bconf.server.path`  | Another language server to use: an absolute path, or the name of a command on the `PATH`. A `.js` file runs with the Node.js of VS Code.                  |
-| `bconf.trace.server` | How much of the communication with the server to log. It is written to the `bconf` output while its log level is `Trace` (`Developer: Set Log Level...`). |
+| Setting                | What it does                                                                                                                                              |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bconf.allowedImports` | The URLs that may be downloaded, see [Remote imports](#remote-imports).                                                                                   |
+| `bconf.server.path`    | Another language server to use: an absolute path, or the name of a command on the `PATH`. A `.js` file runs with the Node.js of VS Code.                  |
+| `bconf.trace.server`   | How much of the communication with the server to log. It is written to the `bconf` output while its log level is `Trace` (`Developer: Set Log Level...`). |
 
 On Windows, give the path to the `.js` file of a server, not to its `.cmd` file.
 
-In a workspace that you have not trusted, `bconf.server.path` is not read from the workspace, so that
-a project cannot make VS Code run a program of its choice.
+In a workspace that you have not trusted, nothing is downloaded, and `bconf.server.path` is not read
+from the workspace, so that a project cannot make VS Code run a program of its choice.
 
 ## Development
 

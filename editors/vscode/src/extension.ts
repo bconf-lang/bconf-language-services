@@ -1,10 +1,12 @@
 import * as vscode from "vscode";
 import {
+    DidChangeConfigurationNotification,
     LanguageClient,
     State,
     TransportKind,
     type ServerOptions,
 } from "vscode-languageclient/node";
+import { allowImport, allowedImports, watchPermissions } from "./permissions.ts";
 
 // Everything about the language comes from the server, which tells the client what it can do. New
 // features of the server therefore work here without changes.
@@ -28,6 +30,10 @@ export function activate(context: vscode.ExtensionContext): Promise<void> {
     context.subscriptions.push(
         output,
         vscode.commands.registerCommand("bconf.restartServer", restart),
+        vscode.commands.registerCommand("bconf.allowImport", (entry: unknown) =>
+            allowImport(vscode, entry),
+        ),
+        ...watchPermissions(vscode, sendPermissions),
         vscode.workspace.onDidChangeConfiguration(async (event) => {
             if (event.affectsConfiguration("bconf.server.path")) {
                 await restart();
@@ -46,6 +52,21 @@ function enqueue(task: () => Promise<void>): Promise<void> {
     // The client has already told the user about a server that failed, and the next task has to run.
     queue = queue.then(task).catch(() => {});
     return queue;
+}
+
+/** Tells the running server what may be downloaded now. */
+function sendPermissions(): Promise<void> {
+    return enqueue(async () => {
+        // A server that is restarted after a crash may have been told what was allowed before.
+        if (client?.state === State.Starting) {
+            await client.start();
+        }
+        if (client?.isRunning()) {
+            await client.sendNotification(DidChangeConfigurationNotification.type, {
+                settings: { bconf: { allowedImports: allowedImports(vscode) } },
+            });
+        }
+    });
 }
 
 async function stop(): Promise<void> {
@@ -72,6 +93,11 @@ function createClient(
             { scheme: "untitled", language: "bconf" },
         ],
         outputChannel,
+        // Read again every time the server starts.
+        initializationOptions: () => ({
+            allowedImports: allowedImports(vscode),
+            canAllowImports: true,
+        }),
     });
 }
 

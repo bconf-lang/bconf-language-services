@@ -72,11 +72,25 @@
                 "command": "bconf.restartServer",
                 "title": "Restart Language Server",
                 "category": "bconf"
+            },
+            {
+                "command": "bconf.reloadRemoteImports",
+                "title": "Reload Remote Imports",
+                "category": "bconf"
             }
         ],
         "configuration": {
             "title": "bconf",
             "properties": {
+                "bconf.allowedImports": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "default": [],
+                    "scope": "application",
+                    "markdownDescription": "The remote files that may be downloaded for `@import`: URLs such as `https://example.com/app.bconf`. Nothing is downloaded in a workspace that is not trusted."
+                },
                 "bconf.server.path": {
                     "type": "string",
                     "default": "",
@@ -105,7 +119,7 @@
     "capabilities": {
         "untrustedWorkspaces": {
             "supported": "limited",
-            "description": "The server path setting of the workspace is ignored until you trust it.",
+            "description": "Until you trust it, nothing is downloaded, and the server path setting of the workspace is ignored.",
             "restrictedConfigurations": [
                 "bconf.server.path"
             ]
