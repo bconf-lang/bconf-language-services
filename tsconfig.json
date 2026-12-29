@@ -18,5 +18,12 @@
         "erasableSyntaxOnly": true,
         "skipLibCheck": true
     },
-    "include": ["packages/*/src/**/*.ts", "packages/*/test/**/*.ts", "*.js"]
+    "include": [
+        "packages/*/src/**/*.ts",
+        "packages/*/test/**/*.ts",
+        "editors/*/src/**/*.js",
+        "editors/*/test/**/*.ts",
+        "editors/*/*.js",
+        "*.js"
+    ]
 }

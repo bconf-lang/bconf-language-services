@@ -2,6 +2,7 @@
     "$schema": "./node_modules/oxfmt/configuration_schema.json",
     "arrowParens": "always",
     "endOfLine": "lf",
+    "ignorePatterns": ["editors/vscode/syntaxes"],
     "jsdoc": true,
     "ignorePatterns": ["packages/bconf-lsp/test/spec-*"],
     "insertFinalNewline": true,

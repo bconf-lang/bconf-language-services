@@ -5,3 +5,7 @@ packages:
 # pnpm waits a day before it installs a new version. This one comes from the same people.
 minimumReleaseAgeExclude:
     - bconfjs
+
+# Its script sets up checking signatures, which making a .vsix does not need.
+allowBuilds:
+    "@vscode/vsce-sign": false

@@ -1,0 +1,114 @@
+{
+    "name": "bconf",
+    "displayName": "bconf",
+    "version": "0.0.0",
+    "private": true,
+    "description": "Highlighting and a language server for the bconf configuration language",
+    "categories": [
+        "Programming Languages"
+    ],
+    "keywords": [
+        "bconf"
+    ],
+    "homepage": "https://github.com/bconf-lang/bconf-language-services/tree/main/editors/vscode#readme",
+    "bugs": {
+        "url": "https://github.com/bconf-lang/bconf-language-services/issues"
+    },
+    "license": "MIT",
+    "author": "Brody Neumann",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/bconf-lang/bconf-language-services.git",
+        "directory": "editors/vscode"
+    },
+    "publisher": "bconf-lang",
+    "files": [
+        "LICENSE",
+        "dist",
+        "icon.png",
+        "language-configuration.json",
+        "syntaxes"
+    ],
+    "type": "module",
+    "main": "./dist/extension.cjs",
+    "scripts": {
+        "build": "rolldown -c",
+        "package": "rolldown -c && vsce package --no-dependencies --out bconf.vsix"
+    },
+    "dependencies": {
+        "bconf-lsp": "workspace:*",
+        "vscode-languageclient": "^12.0.0"
+    },
+    "devDependencies": {
+        "@types/vscode": "~1.91.0",
+        "@vscode/vsce": "^4.1.1",
+        "rolldown": "^1.6.0"
+    },
+    "contributes": {
+        "languages": [
+            {
+                "id": "bconf",
+                "aliases": [
+                    "bconf"
+                ],
+                "extensions": [
+                    ".bconf"
+                ],
+                "configuration": "./language-configuration.json"
+            }
+        ],
+        "grammars": [
+            {
+                "language": "bconf",
+                "scopeName": "source.bconf",
+                "path": "./syntaxes/bconf.tmLanguage.json",
+                "tokenTypes": {
+                    "meta.embedded.expression.bconf": "other"
+                }
+            }
+        ],
+        "commands": [
+            {
+                "command": "bconf.restartServer",
+                "title": "Restart Language Server",
+                "category": "bconf"
+            }
+        ],
+        "configuration": {
+            "title": "bconf",
+            "properties": {
+                "bconf.server.path": {
+                    "type": "string",
+                    "default": "",
+                    "scope": "machine-overridable",
+                    "markdownDescription": "Another language server to use instead of the one that comes with the extension: an absolute path, or the name of a command on the `PATH`. A `.js` file runs with the Node.js of VS Code."
+                },
+                "bconf.trace.server": {
+                    "type": "string",
+                    "enum": [
+                        "off",
+                        "messages",
+                        "compact",
+                        "verbose"
+                    ],
+                    "default": "off",
+                    "scope": "window",
+                    "markdownDescription": "How much of the communication with the language server to log. It is written to the `bconf` output while its log level is `Trace` (**Developer: Set Log Level...**), where `off` is the same as `messages`."
+                }
+            }
+        }
+    },
+    "icon": "icon.png",
+    "engines": {
+        "vscode": "^1.91.0"
+    },
+    "capabilities": {
+        "untrustedWorkspaces": {
+            "supported": "limited",
+            "description": "The server path setting of the workspace is ignored until you trust it.",
+            "restrictedConfigurations": [
+                "bconf.server.path"
+            ]
+        }
+    }
+}

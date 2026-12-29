@@ -14,6 +14,13 @@ pnpm format
 `pnpm bench` measures how fast the service is. Compare its numbers before and after a change on the same
 machine.
 
+## Editor extensions
+
+`pnpm --filter bconf run package` makes `editors/vscode/bconf.vsix`, which VS Code can install with
+**Extensions: Install from VSIX...**. To see a change of the server in VS Code, make the package again,
+or run `pnpm --filter bconf-lsp build` and point the `bconf.server.path` setting at
+`packages/bconf-lsp/dist/server/main.js`.
+
 ## Conventions
 
 - `packages/` has what is published to npm, and `editors/` has the editor extensions.
