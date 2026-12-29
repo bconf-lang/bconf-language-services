@@ -54,3 +54,44 @@ describe("findSyntaxProblems", () => {
         ]);
     });
 });
+
+describe("a string that is not closed in its line", () => {
+    const MISSING = "Expected a closing quote before the end of the line";
+    const SEVERAL_LINES = "A string with several lines needs three quotes: ";
+
+    test.each([
+        ['a = "x\nb = "y"\nc = "z"', '"x'],
+        ['a = "x\r\nb = "y"', '"x'],
+        ["a = 'x\nb = 'y'", "'x"],
+        ['"a = 1\nb = "y"', '"a = 1'],
+        ['a = env("HOST)\nb = "y"', '"HOST'],
+        ['a = { b = "x }\nc = "y"', '"x'],
+        ['a = ["x]\nb = "y"', '"x'],
+        ['a = "x ${$b}\nc = "y"', '"x ${$b}'],
+        ['a = "x)\nb = "y"', '"x)'],
+    ])("is one problem: %j", (source, text) => {
+        expect(find(source)).toEqual([{ reason: MISSING, text }]);
+    });
+
+    test("is a problem for each one", () => {
+        expect(find('a = "x\nb = "y\nc = 1')).toEqual([
+            { reason: MISSING, text: '"x' },
+            { reason: MISSING, text: '"y' },
+        ]);
+    });
+
+    test("says how to write several lines", () => {
+        expect(find('a = "x\ny\nz"\nb = 1')).toEqual([
+            { reason: `${SEVERAL_LINES}\`"""\``, text: '"x' },
+        ]);
+        expect(find("a = 'x\ny'")).toEqual([{ reason: `${SEVERAL_LINES}\`'''\``, text: "'x" }]);
+    });
+
+    test("is still reported if there are very many", () => {
+        expect(find('a = "x\n'.repeat(101)).length).toBeGreaterThan(0);
+    });
+
+    test("does not hide other problems, which stay in order", () => {
+        expect(find('a = ]\nb = "x\nc = ]').map(({ text }) => text)).toEqual(["]", '"x', "]"]);
+    });
+});

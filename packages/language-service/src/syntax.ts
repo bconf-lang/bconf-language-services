@@ -6,6 +6,7 @@ import {
     type KeyComponent,
     type Token,
 } from "bconfjs/tooling";
+import { QUOTES } from "./brackets.ts";
 import type { Problem, Range, Segment } from "./types.ts";
 
 /** A name of a key or variable, wherever it is. */
@@ -22,12 +23,14 @@ export class Syntax {
     #mentions: Map<string, number> | undefined;
 
     constructor(source: string) {
-        const { tokens, diagnostics } = new Lexer(source, { recover: true }).tokenize();
-        const parsed = parseTokens(tokens, source, { recover: true, endPositions: true });
+        const { tokens, document, problems, unclosed } = parse(source);
         this.source = source;
         this.tokens = tokens;
-        this.document = parsed.document;
-        this.problems = toProblems([...diagnostics, ...parsed.diagnostics], tokens);
+        this.document = document;
+        this.problems = problems;
+        for (const end of unclosed) {
+            this.#interruptions.add(end);
+        }
         for (const { code, range } of this.problems) {
             // A bracket that is missing at the end says nothing about the statement before it.
             if (code === "syntax.unclosed") {
@@ -72,6 +75,177 @@ export class Syntax {
         return this.#mentions.get(name) ?? 0;
     }
 }
+
+const PARSER = { recover: true, endPositions: true };
+
+type Parsed = {
+    tokens: readonly Token[];
+    document: DocumentNode;
+    problems: Problem[];
+    /** Where strings end that are not closed in their line. */
+    unclosed: readonly number[];
+};
+
+/** A string in one line whose closing quote is missing. */
+type OpenString = {
+    from: number;
+    /** Where the quote should be. */
+    to: number;
+    quote: string;
+    /** The line breaks that are in it. */
+    breaks: number[];
+};
+
+/** How many quotes that are missing are added. */
+const MAX_QUOTES = 20;
+
+function parse(source: string): Parsed {
+    const lexed = new Lexer(source, { recover: true }).tokenize();
+    const [first] = findOpenStrings(lexed, source);
+    const asWritten = (): Parsed => {
+        const { document, diagnostics } = parseTokens(lexed.tokens, source, PARSER);
+        const problems = toProblems([...lexed.diagnostics, ...diagnostics], lexed.tokens);
+        return { tokens: lexed.tokens, document, problems, unclosed: [] };
+    };
+    if (first === undefined) {
+        return asWritten();
+    }
+
+    // The parser reads on until the next quote, so that every string after it is inside out. Either
+    // its closing quote is missing, or somebody wanted a string with several lines. The one that
+    // leaves fewer problems is right.
+    const closed = parseClosed(lexed, source);
+    const written = withoutLineBreaks(asWritten(), findOpenStrings(lexed, source));
+    return closed !== undefined && closed.problems.length <= written.problems.length
+        ? closed
+        : written;
+}
+
+/** Parses a document as if every string were closed in its line. */
+function parseClosed(lexed: Lexed, source: string): Parsed | undefined {
+    const strings: OpenString[] = [];
+    let text = source;
+    let current = lexed;
+    for (
+        let [next] = findOpenStrings(current, text);
+        next !== undefined;
+        [next] = findOpenStrings(current, text)
+    ) {
+        if (strings.length === MAX_QUOTES) {
+            return undefined;
+        }
+        strings.push(next);
+        text = text.slice(0, next.to) + next.quote + text.slice(next.to);
+        current = new Lexer(text, { recover: true }).tokenize();
+    }
+
+    // Everything has the offsets of the source, where the quotes that were added have no length.
+    const toSource = (offset: number): number =>
+        offset - strings.filter(({ to }) => to < offset).length;
+    const added = new Set(strings.map(({ to }) => to));
+    const tokens = current.tokens.map(({ type, literal, offset }): Token => ({
+        type,
+        literal: added.has(offset) ? "" : literal,
+        offset: toSource(offset),
+    }));
+    const { document, diagnostics } = parseTokens(tokens, source, PARSER);
+    const lexerProblems = toProblems(current.diagnostics, current.tokens).map(
+        ({ severity, code, reason, range, related }): Problem => ({
+            severity,
+            code,
+            reason,
+            range: { from: toSource(range.from), to: toSource(range.to) },
+            related,
+        }),
+    );
+    const places = strings.map(({ from, to }) => ({ from: toSource(from), to: toSource(to) }));
+    const problems = [
+        ...lexerProblems,
+        ...toProblems(diagnostics, tokens),
+        ...places.map((range): Problem => ({
+            severity: "error",
+            code: "syntax.unexpected",
+            reason: "Expected a closing quote before the end of the line",
+            range,
+            related: [],
+        })),
+    ];
+    return {
+        tokens,
+        document,
+        problems: problems.toSorted((left, right) => left.range.from - right.range.from),
+        unclosed: places.map(({ to }) => to),
+    };
+}
+
+/** Reports a string with several lines once, and not for each of its line breaks. */
+function withoutLineBreaks(parsed: Parsed, strings: readonly OpenString[]): Parsed {
+    const breaks = new Set(strings.flatMap(({ breaks: offsets }) => offsets));
+    const problems = [
+        ...parsed.problems.filter(({ range }) => !breaks.has(range.from)),
+        ...strings.map(({ from, to, quote: mark }): Problem => ({
+            severity: "error",
+            code: "syntax.unexpected",
+            reason: `A string with several lines needs three quotes: \`${mark.repeat(3)}\``,
+            range: { from, to },
+            related: [],
+        })),
+    ];
+    return {
+        ...parsed,
+        problems: problems.toSorted((left, right) => left.range.from - right.range.from),
+    };
+}
+
+type Lexed = { tokens: readonly Token[]; diagnostics: readonly Diagnostic[] };
+
+/** Finds the strings that have a line break but only one quote on each side. */
+function findOpenStrings({ tokens }: Lexed, source: string): OpenString[] {
+    const strings: OpenString[] = [];
+    /** The brackets and quotes that are open. */
+    const stack: Token[] = [];
+    for (const token of tokens) {
+        const { type, literal, offset } = token;
+        const top = stack.at(-1);
+        if (type === "Illegal" && top !== undefined && /^\r?\n$/.test(literal)) {
+            const known = strings.at(-1);
+            if (known?.from === top.offset) {
+                known.breaks.push(offset);
+            } else {
+                const to = findEnd(stack, offset, source);
+                strings.push({ from: top.offset, to, quote: top.literal, breaks: [offset] });
+            }
+        } else if (QUOTES.has(type) && top?.type === type) {
+            stack.pop();
+        } else if (QUOTES.has(type) || type in CLOSING) {
+            stack.push(token);
+        } else if (literal === CLOSING[top?.type as Token["type"]]) {
+            stack.pop();
+        }
+    }
+    return strings;
+}
+
+/** @returns Where the last string should end, such as before the bracket in `env("HOST)` */
+function findEnd(open: readonly Token[], lineEnd: number, source: string): number {
+    const start = (open.at(-1) as Token).offset + 1;
+    let end = lineEnd;
+    for (const { type } of open.slice(0, -1)) {
+        const text = source.slice(start, end).trimEnd();
+        if (text === "" || text.at(-1) !== CLOSING[type]) {
+            break;
+        }
+        end = start + text.length - 1;
+    }
+    return end === lineEnd ? end : start + source.slice(start, end).trimEnd().length;
+}
+
+const CLOSING: Partial<Record<Token["type"], string>> = {
+    LeftCurlyBrace: "}",
+    DollarLeftCurlyBrace: "}",
+    LeftSquareBracket: "]",
+    LeftParen: ")",
+};
 
 /** Finds every syntax error in a document, in source order. */
 export function findSyntaxProblems(source: string): Problem[] {

@@ -57,7 +57,13 @@ describe("undefined names", () => {
 
     test("reports a key that ref() does not find", async () => {
         const found = await problems('a = ref("b")');
-        expect(found).toEqual(["error eval.undefined-key ref"]);
+        expect(found).toEqual(["error eval.undefined-key b"]);
+        expect(await problems('a = { b = 1 }\nc = ref("a.d.e")')).toEqual([
+            "error eval.undefined-key d",
+        ]);
+        expect(await problems('$a = "b"\nc = ref("${$a}")')).toEqual([
+            'error eval.undefined-key "${$a}"',
+        ]);
     });
 
     test.each(['a = ref("b..c")', 'a = defined("")'])(

@@ -138,8 +138,8 @@ describe("unfinished documents", () => {
     // A string ends with its line at the latest, so the next line is a statement again.
     // The parser takes everything up to the next quote as a part of the string.
     test("does not miss what is in a string that is not closed", async () => {
-        const analysis = await analyze('$a = 1\nb = "x\n$c = 3\nd = $a');
-        expect(show(analysis.root)).toEqual({ $a: 1, b: "?" });
+        const analysis = await analyze('$a = 1\nb = "x\n$c = 3\nd = [$a, $c]');
+        expect(show(analysis.root)).toEqual({ $a: 1, $c: 3, b: "?", d: [1, 3] });
         expect(listProblems(analysis).filter((problem) => !problem.includes("syntax."))).toEqual(
             [],
         );

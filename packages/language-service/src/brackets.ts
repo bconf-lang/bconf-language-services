@@ -12,7 +12,7 @@ export type Open = {
     commas: number;
 };
 
-const QUOTES: ReadonlySet<TokenType> = new Set([
+export const QUOTES: ReadonlySet<TokenType> = new Set([
     "DoubleQuote",
     "TripleQuote",
     "SingleQuote",

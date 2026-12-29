@@ -375,7 +375,8 @@ export class Evaluation {
     }
 
     #evaluateString(node: StringLiteralNode, frame: Frame): Result {
-        let text: string | undefined = "";
+        const isWhole = !this.module.syntax.isInterrupted(node);
+        let text: string | undefined = isWhole ? "" : undefined;
         for (const chunk of node.chunks) {
             let part: string | undefined;
             switch (chunk.type) {
@@ -628,7 +629,11 @@ export class Evaluation {
             };
         }
         if (exists === "no") {
-            this.reporter.undefinedName(frame, "eval.undefined-key", text, node, segments);
+            const missing = segments.findIndex(
+                (_, index) => this.state.exists(root, parts, segments.slice(0, index + 1)) === "no",
+            );
+            const place = (hasPlace ? nodes[missing] : arg) ?? node;
+            this.reporter.undefinedName(frame, "eval.undefined-key", text, place, segments);
             return { value: ANYTHING };
         }
         return result;
