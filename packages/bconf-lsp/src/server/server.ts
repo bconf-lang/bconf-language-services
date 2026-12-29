@@ -74,7 +74,7 @@ export function startServer(connection: Connection, { version }: { version: stri
                 foldingRangeProvider: true,
                 documentLinkProvider: {},
                 completionProvider: { triggerCharacters: [".", "$", "@", '"', "'"] },
-                signatureHelpProvider: { triggerCharacters: ["(", ","] },
+                signatureHelpProvider: { triggerCharacters: ["(", ",", " "] },
                 codeLensProvider: {},
                 codeActionProvider: { codeActionKinds: [CodeActionKind.QuickFix] },
                 executeCommandProvider: { commands: [RELOAD_COMMAND] },

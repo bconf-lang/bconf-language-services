@@ -66,7 +66,7 @@ test("says what it can do", () => {
         foldingRangeProvider: true,
         documentLinkProvider: {},
         completionProvider: { triggerCharacters: [".", "$", "@", '"', "'"] },
-        signatureHelpProvider: { triggerCharacters: ["(", ","] },
+        signatureHelpProvider: { triggerCharacters: ["(", ",", " "] },
     });
 });
 

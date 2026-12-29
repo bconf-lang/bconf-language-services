@@ -1,10 +1,18 @@
-// Writes what the service finds as text and Markdown. Text from a document only ever ends up in code,
-// because a viewer of Markdown would load the images that it names.
+// Writes what the service finds as text and Markdown. Text from a document only ever ends up in code
+// or escaped, because a viewer of Markdown would load the images that it names.
 
-import { formatPath, type Entry, type Kind, type Segment, type Value } from "../service/index.ts";
+import {
+    formatPath,
+    writeData,
+    type Entry,
+    type Kind,
+    type Segment,
+    type TypeInfo,
+    type Value,
+} from "../service/index.ts";
 
-/** Longer strings are cut off. */
-const MAX_STRING = 200;
+/** Longer types are written as their kind where there is only room for one line. */
+const MAX_TYPE = 80;
 /** How many keys or items of one block or array are written. */
 const MAX_ENTRIES = 20;
 /** How deeply blocks and arrays are written out. */
@@ -34,14 +42,24 @@ export function describeKinds(kinds: readonly Kind[]): string | undefined {
 export function summarize(value: Value): string {
     switch (value.kind) {
         case "unknown":
-            return value.kinds.length === 1 ? `unknown ${value.kinds[0]}` : "unknown";
+            return `unknown ${describeUnknown(value)}`.trimEnd();
         case "block":
-            return "block";
+            return value.type === undefined ? "block" : `@type ${summarizeType(value.type)}`;
         case "array":
             return value.length === undefined ? "array" : `array of ${value.length}`;
         default:
-            return literal(value);
+            return writeData(value.value);
     }
+}
+
+function describeUnknown({ kinds, types: [type] }: Extract<Value, { kind: "unknown" }>): string {
+    return type === undefined ? (kinds.length === 1 && kinds[0]) || "" : summarizeType(type);
+}
+
+/** @returns A type in one line */
+export function summarizeType(type: TypeInfo): string {
+    const text = type.toString();
+    return text.length > MAX_TYPE || text.includes("\n") ? type.kind : text;
 }
 
 /**
@@ -53,6 +71,10 @@ export function writeValue(value: Value, depth = 0): string {
         case "unknown":
             return value.kinds.length === 1 ? `<unknown ${value.kinds[0]}>` : "<unknown>";
         case "block": {
+            if (value.type !== undefined) {
+                const { type } = value;
+                return `@type ${depth === 0 ? type.toString() : summarizeType(type)}`;
+            }
             const segments: Segment[] = [
                 ...value.keys().map((name): Segment => ({ type: "key", name })),
                 ...value.variables().map((name): Segment => ({ type: "variable", name })),
@@ -94,7 +116,7 @@ export function writeValue(value: Value, depth = 0): string {
                 : `[\n${indent(items.join("\n"))}\n]`;
         }
         default:
-            return literal(value);
+            return writeData(value.value);
     }
 }
 
@@ -114,6 +136,18 @@ export function describeEntry(name: string, { exists, value }: Entry): string {
     return [codeBlock(code), ...notes].join("\n\n");
 }
 
+/** @returns A type in Markdown, with what it says for people */
+export function describeType(type: TypeInfo): string {
+    return [codeBlock(`@type ${type.toString()}`), ...describeForPeople(type)].join("\n\n");
+}
+
+export function describeForPeople({ description, isDeprecated }: TypeInfo): string[] {
+    return [
+        ...(isDeprecated ? ["**Deprecated**"] : []),
+        ...(description === undefined ? [] : [escapeMarkdown(description)]),
+    ];
+}
+
 export function codeBlock(code: string): string {
     const fence = "`".repeat(Math.max(3, longestBackticks(code) + 1));
     return `${fence}bconf\n${code}\n${fence}`;
@@ -131,7 +165,7 @@ export function codeSpan(text: string): string {
 
 /** @returns Text that means nothing in Markdown */
 export function escapeMarkdown(text: string): string {
-    return text.replaceAll(/[\\`*_{}[\]<>()#+\-.!|~]/g, "\\$&");
+    return text.replaceAll(/[\\`*_{}[\]<>()#+\-.!|~&=]/g, "\\$&");
 }
 
 export function link(label: string, url: string): string {
@@ -141,17 +175,6 @@ export function link(label: string, url: string): string {
         (char) => `%${char.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`,
     );
     return `[${text}](${target})`;
-}
-
-function literal(value: Exclude<Value, { kind: "unknown" | "block" | "array" }>): string {
-    if (value.kind !== "string") {
-        return String(value.value);
-    }
-    const text = value.value;
-    const quoted = JSON.stringify(
-        text.length > MAX_STRING ? `${text.slice(0, MAX_STRING)}…` : text,
-    );
-    return quoted.replaceAll("${", "\\${");
 }
 
 function indent(text: string): string {
