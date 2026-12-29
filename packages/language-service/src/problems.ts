@@ -191,7 +191,10 @@ export function findProblems(
     module.problems = [
         ...module.syntax.problems,
         ...checkNames(module, imported.modules),
-        ...module.imports.flatMap((record) => checkCircular(record, module, isCircular)),
+        ...module.imports.flatMap((record) => {
+            const circular = checkCircular(record, module, isCircular);
+            return record.status === "circular" ? circular : checkImported(record, module);
+        }),
         ...(imported.isComplete ? findUnknownFunctions(module) : []),
         ...checkCalls(module, budget),
         ...findMismatched(module, imported.modules, budget),
@@ -334,6 +337,41 @@ function checkCircular(
             related: [],
         },
     ];
+}
+
+/** Reports a file that cannot be imported, because evaluating it fails. */
+function checkImported(
+    { module: imported, isReached, node }: ImportRecord,
+    { syntax: { source } }: Module,
+): Problem[] {
+    // Whether schemas are checked is up to the application.
+    const problem = imported?.problems.find(
+        ({ severity, code }) => severity === "error" && code !== "eval.schema-mismatch",
+    );
+    if (imported === undefined || problem === undefined || isReached === "no") {
+        return [];
+    }
+    const path = node.args[0] ?? node;
+    const isCertain = isReached === "yes";
+    const { reason, range } = problem;
+    // The error can be in a file that this one imports.
+    const cause = problem.code === "import.has-errors" ? problem.related[0] : undefined;
+    return [
+        {
+            severity: isCertain ? "error" : "warning",
+            code: "import.has-errors",
+            reason: `File ${quote(readPath(path, source))} cannot be imported, because it has an error${isCertain ? "" : ". This fails if the import is used"}`,
+            range: shorten(path, source),
+            related: [cause ?? { reason, range, file: imported.file }],
+        },
+    ];
+}
+
+/** @returns A path the way that it is written, without quotes if it has some */
+function readPath(node: Expression | WordNode, source: string): string {
+    const [chunk, ...others] = node.type === "string" ? node.chunks : [];
+    const { from, to } = rangeOf(chunk !== undefined && others.length === 0 ? chunk : node);
+    return source.slice(from, to);
 }
 
 function findUnknownFunctions({ calls, declared }: Module): Problem[] {

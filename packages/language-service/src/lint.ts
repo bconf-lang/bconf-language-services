@@ -597,9 +597,16 @@ function isFor({ rules }: IgnoreComment, code: LintCode): boolean {
 
 function findUnused(analysis: Analysis): Variable[] {
     const { file, variables, hasUnknownReads } = analysis;
+    /** The ones that something wanted to use, where it could not. */
+    const wanted = new Set(
+        analysis.documentProblems.flatMap(({ code, related }) =>
+            code === "eval.undefined-variable" ? related.map(({ range }) => range.from) : [],
+        ),
+    );
     const found = variables.filter(
         (variable) =>
             !variable.isRead &&
+            !wanted.has(variable.range.from) &&
             !variable.isExported &&
             !variable.isExposed &&
             // A `ref()` starts at the root.

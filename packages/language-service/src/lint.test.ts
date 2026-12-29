@@ -45,6 +45,11 @@ describe("unused variables", () => {
         expect(await report(UNUSED, "b = { $a = 2 }\n$a = 1\nc = $a")).toEqual(["$a"]);
     });
 
+    test("are not reported if they are used where they cannot be", async () => {
+        expect(await report(UNUSED, "a = $b\n$b = 1")).toEqual([]);
+        expect(await report(UNUSED, "a = $b\n$b = 1\n$c = 1")).toEqual(["$c"]);
+    });
+
     test.each([
         "$a = 1\nb = $a",
         "$a = 1\n@export { $a }",

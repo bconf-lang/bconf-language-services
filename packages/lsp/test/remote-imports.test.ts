@@ -223,7 +223,7 @@ describe("with the extension", () => {
         );
         await open(`${others.join("\n")}\nc = @import "${site.origin}/a.bconf"|`, "many.bconf");
         const importer = await open('a = @import "./many.bconf"|');
-        await expectProblems(importer, []);
+        await expectProblems(importer, [{ code: "import.has-errors" }]);
         expect(await titles(importer)).toEqual([]);
     });
 

@@ -194,14 +194,23 @@ const importFile: DirectiveFn = (evaluation, node, frame) => {
     }
 
     if (status === "not-found" && isOptional === "no") {
-        const reason = `File ${quote(specifier)} was not found`;
-        reporter.report(frame, "eval.file-load-failed", reason, path);
+        if (frame.isReached === "yes") {
+            const reason = `File ${quote(specifier)} was not found`;
+            reporter.report(frame, "eval.file-load-failed", reason, path);
+        } else if (frame.isReached === "maybe") {
+            const reason = `File ${quote(specifier)} was not found, which is an error if this import is used`;
+            const certain = { ...frame, isReached: "yes" as const };
+            reporter.report(certain, "eval.file-load-failed", reason, path, "warning");
+        }
     } else if (status === "invalid") {
         const reason = `File ${quote(specifier)} is not valid UTF-8`;
         reporter.report(frame, "syntax.unexpected", reason, path);
     } else if (status === "not-allowed") {
         const kind = isRemote(loaded?.file ?? file ?? "") ? "Remote file" : "File";
         const reason = `${kind} ${quote(specifier)} is not loaded, so its values are not known`;
+        reporter.report({ ...frame, isReached: "yes" }, "import.not-loaded", reason, path, "info");
+    } else if (specifier !== undefined && file === undefined && !isSkipped) {
+        const reason = `File ${quote(specifier)} is not loaded, because this file has to be saved somewhere first`;
         reporter.report({ ...frame, isReached: "yes" }, "import.not-loaded", reason, path, "info");
     }
     return { value: importedBlock(evaluation, loaded, isOptional, frame) };

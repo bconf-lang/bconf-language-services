@@ -1,7 +1,8 @@
 import { BconfError } from "bconfjs/core";
 import { describe, expect, test } from "vitest";
 import { evaluate } from "../test/compare.ts";
-import { analyze, listProblems } from "../test/helpers.ts";
+import { analyze, createHost, listProblems } from "../test/helpers.ts";
+import { Workspace } from "./index.ts";
 
 type Files = Record<string, string>;
 
@@ -583,4 +584,72 @@ test("a file that is only imported again under a condition is not a circular imp
         "b.bconf": 'k = 1\nz = (eq(env("A", "0"), "1") => @import "app.bconf" | 2)',
     };
     expect(await problems('$x = @import "b.bconf"\ny = $x.k', files)).toEqual([]);
+});
+
+describe("imports that cannot be used", () => {
+    const FILES = {
+        "bad.bconf": "a = $nope",
+        "deep.bconf": '...@import "./bad.bconf"',
+        "schema.bconf": '@schema { a = @type int }\na = "x"',
+        "circular.bconf": '...@import "./app.bconf"',
+    };
+
+    async function find(source: string): Promise<string[]> {
+        const { source: text, problems: found } = await analyze(source, FILES);
+        return found
+            .filter(({ code }) => code.includes("import") || code.includes("file"))
+            .map(
+                ({ severity, code, range }) =>
+                    `${severity} ${code} ${text.slice(range.from, range.to)}`,
+            );
+    }
+
+    test("warns about a file that may be needed", async () => {
+        const missing = '@import "./nope.bconf"';
+        const warning = ['warning eval.file-load-failed "./nope.bconf"'];
+        expect(await find(`a = (x() => ${missing} | {})`)).toEqual(warning);
+        expect(await find(`@run ${missing}`)).toEqual(warning);
+        expect(await find(`a = (true => {} | ${missing})`)).toEqual([]);
+        expect(await find(`a = (x() => ${missing} { optional = true } | {})`)).toEqual([]);
+        expect(await find('a = (x() => @import "./bad.bconf" | {})')).toEqual([
+            'warning import.has-errors "./bad.bconf"',
+        ]);
+    });
+
+    test("reports a file with an error, and says which one it is", async () => {
+        const { problems: found } = await analyze('a = @import "./deep.bconf"', FILES);
+        expect(found).toMatchObject([
+            {
+                severity: "error",
+                code: "import.has-errors",
+                reason: "File `./deep.bconf` cannot be imported, because it has an error",
+                related: [
+                    {
+                        file: "file:///bad.bconf",
+                        reason: "Undefined variable `$nope`",
+                        range: { from: 4, to: 9 },
+                    },
+                ],
+            },
+        ]);
+    });
+
+    test("leaves the application to decide about schemas", async () => {
+        expect(await find('a = @import "./schema.bconf"')).toEqual([]);
+    });
+
+    test("only reports that files import each other as that", async () => {
+        expect(await find('a = @import "./circular.bconf"')).toEqual([
+            'error eval.circular-file "./circular.bconf"',
+        ]);
+    });
+
+    test("says that a file without a location cannot find others", async () => {
+        const workspace = new Workspace(createHost(FILES));
+        workspace.open("untitled:Untitled-1", 'a = @import "./bad.bconf"');
+        const analysis = await workspace.analyze("untitled:Untitled-1");
+        expect(analysis?.problems).toMatchObject([
+            { severity: "info", code: "import.not-loaded", range: { from: 12, to: 25 } },
+        ]);
+    });
 });

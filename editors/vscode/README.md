@@ -10,7 +10,7 @@ complex configurations. It supports version 0.7 of the spec.
     - every syntax error, not only the first one
     - variables and keys that do not exist
     - values of the wrong type, and wrong arguments of the built-in modifiers and directives
-    - imports of files that do not exist, or that import each other
+    - imports of files that do not exist, that have an error, or that import each other
     - values that do not match a `@schema`, also from imported files, and mistakes in types
     - modifiers and directives that are neither built in nor declared with `@declare`, and calls that do
       not fit the declaration

@@ -28,6 +28,8 @@ export type ProblemCode =
     | ErrorCode
     /** A file that could not be loaded without permission. What it has is unknown. */
     | "import.not-loaded"
+    /** A file with an error in it, which cannot be imported until that is fixed. */
+    | "import.has-errors"
     | LintCode;
 
 /** Something wrong in a document. */
