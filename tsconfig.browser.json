@@ -1,0 +1,11 @@
+{
+    // The service also runs in browsers, so it has to work without the types of Node.js.
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+        "lib": ["ES2023", "DOM", "DOM.Iterable"],
+        "types": []
+    },
+    "files": ["packages/bconf-lsp/src/service/index.js"],
+    "include": ["packages/bconf-lsp/src/service/**/*.js", "packages/bconf-lsp/src/service/**/*.ts"],
+    "exclude": ["**/*.test.ts"]
+}

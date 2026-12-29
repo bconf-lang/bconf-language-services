@@ -1,0 +1,29 @@
+{
+    "compilerOptions": {
+        "target": "ES2023",
+        "lib": ["ES2023"],
+        "module": "nodenext",
+        "moduleResolution": "nodenext",
+        "types": ["node"],
+        "allowJs": true,
+        "checkJs": true,
+        "noEmit": true,
+        "allowImportingTsExtensions": true,
+        "strict": true,
+        "noImplicitReturns": true,
+        "noUncheckedIndexedAccess": true,
+        "exactOptionalPropertyTypes": true,
+        "isolatedModules": true,
+        "verbatimModuleSyntax": true,
+        "erasableSyntaxOnly": true,
+        "skipLibCheck": true
+    },
+    // "include" skips a .js file that has a .d.ts file next to it, so these are listed by name.
+    "files": ["packages/bconf-lsp/src/service/index.js"],
+    "include": [
+        "packages/*/src/**/*.js",
+        "packages/*/src/**/*.ts",
+        "packages/*/test/**/*.ts",
+        "*.js"
+    ]
+}
