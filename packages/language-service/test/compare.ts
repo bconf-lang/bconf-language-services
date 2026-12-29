@@ -15,7 +15,13 @@ import {
     type Value as ActualValue,
 } from "bconfjs/core";
 import { Evaluator, Parser } from "bconfjs/tooling";
-import { BUILTIN_MODIFIERS, type Analysis, type Entry, type Value } from "@bconf/language-service";
+import {
+    BUILTIN_MODIFIERS,
+    type Analysis,
+    type Entry,
+    type UnknownValue,
+    type Value,
+} from "@bconf/language-service";
 
 type Options = Pick<EvaluatorOpts, "env" | "modifiers" | "directives">;
 
@@ -108,7 +114,10 @@ export type Comparison = {
 };
 
 const NO_VARIABLES: ReadonlyMap<string, ActualValue> = new Map();
-const MISSING: Entry = { exists: "no", value: { kind: "unknown", kinds: [], types: [] } };
+const MISSING: Entry = {
+    exists: "no",
+    value: { kind: "unknown", kinds: [], types: [], options: [], isComplete: false },
+};
 
 /** Checks everything that is claimed about what a document evaluates to, and what it exports. */
 export function compare({ root, exports }: Analysis, actual: Actual): Comparison {
@@ -128,6 +137,7 @@ function compareValue(claimed: Value, actual: ActualValue, path: string, result:
         if (!claimed.kinds.includes(kind)) {
             result.wrong.push(`${path}: found ${kind} instead of ${claimed.kinds.join(", ")}`);
         }
+        compareOptions(claimed, actual, path, result);
         return;
     }
 
@@ -159,6 +169,28 @@ function compareValue(claimed: Value, actual: ActualValue, path: string, result:
         }
     } else if ("value" in claimed && claimed.value !== actual) {
         result.wrong.push(`${path}: found another ${kind} than ${String(claimed.value)}`);
+    }
+}
+
+/** Checks the values that something can be, of which one has to be right if there are no others. */
+function compareOptions(
+    { options, isComplete }: UnknownValue,
+    actual: ActualValue,
+    path: string,
+    result: Comparison,
+): void {
+    const all = options.map((option) => {
+        const inner: Comparison = { wrong: [], known: 0, unknown: 0 };
+        compareValue(option, actual, path, inner);
+        return inner.wrong;
+    });
+    const index = options.findIndex(({ kind }) => kind === typeOf(actual));
+    // A block or array has what is known about every one that it can be.
+    const isContainer = actual instanceof BlockValue || Array.isArray(actual);
+    if (isContainer && index !== -1) {
+        result.wrong.push(...(all[index] ?? []));
+    } else if (isComplete && !all.some((wrong) => wrong.length === 0)) {
+        result.wrong.push(`${path}: found none of the ${options.length} values that it can be`);
     }
 }
 

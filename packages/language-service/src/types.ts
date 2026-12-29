@@ -193,16 +193,29 @@ export type PrimitiveValue =
     | { kind: "boolean"; value: boolean }
     | { kind: "null"; value: null };
 
-/** A value that only an evaluation could tell, such as the result of `env()`. */
+/** A value that only an evaluation could tell, such as the result of `env()` or of a condition. */
 export type UnknownValue = {
     kind: "unknown";
     /** What it can be. Has every kind if nothing is known about it. */
     kinds: readonly Kind[];
     /** The types that it matches, if a declaration has them. */
     types: readonly TypeInfo[];
+    /**
+     * The values that it can be, as far as they are known. If it can be one of a few blocks, there
+     * is one block for all of them here, which has every key that one of them has. The same goes
+     * for arrays.
+     */
+    options: readonly (PrimitiveValue | BlockInfo | ArrayInfo)[];
+    /** Whether it is certainly one of `options`. */
+    isComplete: boolean;
 };
 
-/** Parts of it are only read when they are asked for, because values can be very large. */
+/**
+ * A block, or what is known about one if it depends on a condition which one it is. A key that not
+ * all of them have then exists `maybe`.
+ *
+ * Parts of it are only read when they are asked for, because values can be very large.
+ */
 export interface BlockInfo {
     readonly kind: "block";
     /** Whether it has no other keys than these. */

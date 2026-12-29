@@ -32,6 +32,9 @@ It never reads environment variables or runs custom modifiers and directives. Wh
 not known, and is never an error. If an `@declare` says what a function returns, it is a warning to use
 the result as something else.
 
+If a condition decides which value something has, hovers and completion show what all of them have. A
+mistake in only one of the branches is a warning.
+
 ## Lint rules
 
 | Rule                        | Reported as | What it reports                                                                                                      |

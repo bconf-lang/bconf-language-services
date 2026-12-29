@@ -37,11 +37,13 @@ import {
     canBe,
     shouldBe,
     createArray,
-    fits,
     isPrimitive,
     join,
     lookup,
     placeIn,
+    resolvePlace,
+    type Found,
+    type Slot,
     type PathPart,
     type ReadValue,
     type Result,
@@ -214,12 +216,12 @@ export class Evaluation {
         if (!canBe(value, ["block"])) {
             return;
         }
-        const blocks = this.state.findBlocks(value);
+        const source = value instanceof Container ? this.state.view(value) : value;
+        const block = source instanceof Unknown ? source.as("block") : source;
         if (
-            blocks === undefined ||
-            !this.state.copyBlocks(container, blocks, frame.statement, place)
+            !(block instanceof View) ||
+            !this.state.copyBlock(container, block, frame.statement, place)
         ) {
-            const source = value instanceof Container ? this.state.view(value) : value;
             this.state.writeUnclear(container, frame.statement, source);
         }
     }
@@ -435,7 +437,7 @@ export class Evaluation {
             }
             return { value: ANYTHING };
         }
-        return join(candidates);
+        return join(candidates, { statement: frame.statement, time: this.state.time });
     }
 
     // --- Paths
@@ -510,25 +512,30 @@ export class Evaluation {
             }
 
             variable = undefined;
-            if (current instanceof View && fits(segment, current)) {
-                const { exists, value, slot } = lookup(current, segment);
+            const kind = segment.type === "index" ? "array" : "block";
+            if (!shouldBe(current, [kind])) {
+                this.reporter.mismatch(current, part, frame);
+                isValid = false;
+                current = ANYTHING;
+            } else {
+                // If it can also be something else, nothing after this is evaluated.
+                const view: ReadValue | undefined =
+                    current instanceof Unknown ? current.as(kind) : current;
+                const { exists, value, slot }: Found =
+                    view instanceof View
+                        ? lookup(view, segment)
+                        : (current as Unknown).get(segment);
                 if (exists === "no") {
-                    this.reporter.missing(current, segment, node, frame);
+                    this.reporter.missing(view as View, segment, node, frame);
                     isValid = false;
                 }
                 variable = slot?.variable;
                 current = value;
-            } else {
-                if (!shouldBe(current, [segment.type === "index" ? "array" : "block"])) {
-                    this.reporter.mismatch(current, part, frame);
-                    isValid = false;
+                if (role === "read") {
+                    this.#markRead(slot);
                 }
-                current = current instanceof Unknown ? current.get(segment) : ANYTHING;
             }
 
-            if (role === "read" && variable?.file === this.module.file) {
-                variable.isRead = true;
-            }
             if (role !== undefined) {
                 const path =
                     index + 1 === segments.length ? segments : segments.slice(0, index + 1);
@@ -541,6 +548,14 @@ export class Evaluation {
         return isValid
             ? { value: asCopy(current), place: { view: start, path: segments }, variable }
             : { value: ANYTHING };
+    }
+
+    #markRead(slot: Slot | undefined): void {
+        for (const variable of slot?.allVariables ?? []) {
+            if (variable.file === this.module.file) {
+                variable.isRead = true;
+            }
+        }
     }
 
     // --- Modifiers
@@ -595,7 +610,12 @@ export class Evaluation {
         const { length } = occurrences;
         const scope = scopes.get(syntax.document) as Scope;
         // Everything that can be wrong is reported at the call instead.
-        const inner = { ...frame, scope, isReached: both(frame.isReached, "maybe") };
+        const inner = {
+            ...frame,
+            scope,
+            isReached: both(frame.isReached, "maybe"),
+            isSilent: true,
+        };
         this.#referenceDepth += 1;
         const parts = this.readParts(nodes, inner);
         this.#referenceDepth -= 1;
@@ -616,10 +636,10 @@ export class Evaluation {
                 (_, index) => this.state.exists(root, parts, segments.slice(0, index + 1)) === "no",
             );
             const place = (hasPlace ? nodes[missing] : arg) ?? node;
-            let inside: ReadValue = this.state.view(root);
-            for (const segment of segments.slice(0, missing)) {
-                inside = inside instanceof View ? lookup(inside, segment).value : ANYTHING;
-            }
+            const { value: inside } = resolvePlace({
+                view: this.state.view(root),
+                path: segments.slice(0, missing),
+            });
             this.reporter.undefinedName(
                 frame,
                 "eval.undefined-key",
@@ -645,7 +665,12 @@ export class Evaluation {
         if (directive === undefined) {
             // It decides itself which arguments to evaluate.
             const isReached = both(frame.isReached, "maybe");
-            const values = this.evaluateAll(node.args, { ...inner, isReached, isExposed: true });
+            const values = this.evaluateAll(node.args, {
+                ...inner,
+                isReached,
+                isSilent: true,
+                isExposed: true,
+            });
             this.#allowExports(frame);
             const args = { results: values.map((value) => ({ value })), isComplete: true };
             return { value: this.#keepCustomCall(node, args, frame, isStatement) };
@@ -671,13 +696,13 @@ export class Evaluation {
     #keepCustomCall(
         node: ModifierNode | DirectiveNode,
         args: Arguments,
-        { isReached, statement }: Frame,
+        { isReached, isSilent = false, statement }: Frame,
         isStatement = false,
     ): Unknown {
         const { module, state } = this;
         const result = new Unknown(KINDS);
         const { time } = state;
-        const call = { node, args, time, statement, isReached, isStatement, result };
+        const call = { node, args, time, statement, isReached, isSilent, isStatement, result };
         module.customCalls.push(call);
         setResult(module, call);
         return result;

@@ -212,7 +212,9 @@ test("writes what is not known", async () => {
             "    }",
             "    c = [<string>, 2]",
             "    d: any",
-            "    $e: block",
+            "    $e = {",
+            "        f? = 1",
+            "    }",
             "}",
         ].join("\n"),
     );

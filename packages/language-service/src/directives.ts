@@ -76,7 +76,7 @@ const checkSchema: DirectiveFn = (evaluation, node, frame) => {
         container: frame.scope.container,
         type,
         range: shorten(node, module.syntax.source),
-        isReached: frame.isReached === "yes",
+        isReached: frame.isSilent === true ? "no" : frame.isReached,
     });
     return undefined;
 };
@@ -95,7 +95,7 @@ const exportVariables: DirectiveFn = (evaluation, node, frame) => {
     const [block, ...others] = node.args;
     if (block?.type !== "block" || others.length > 0) {
         const isReached = both(frame.isReached, "maybe");
-        evaluation.evaluateAll(node.args, { ...frame, isReached });
+        evaluation.evaluateAll(node.args, { ...frame, isReached, isSilent: true });
         const reason =
             node.args.length === 1
                 ? wrongArgument(node, 0, "a block", describeNode(block))
@@ -194,14 +194,9 @@ const importFile: DirectiveFn = (evaluation, node, frame) => {
     }
 
     if (status === "not-found" && isOptional === "no") {
-        if (frame.isReached === "yes") {
-            const reason = `File ${quote(specifier)} was not found`;
-            reporter.report(frame, "eval.file-load-failed", reason, path);
-        } else if (frame.isReached === "maybe") {
-            const reason = `File ${quote(specifier)} was not found, which is an error if this import is used`;
-            const certain = { ...frame, isReached: "yes" as const };
-            reporter.report(certain, "eval.file-load-failed", reason, path, "warning");
-        }
+        const reason = `File ${quote(specifier)} was not found`;
+        // A directive that is not known can still do something with it, which would fail as well.
+        reporter.report({ ...frame, isSilent: false }, "eval.file-load-failed", reason, path);
     } else if (status === "invalid") {
         const reason = `File ${quote(specifier)} is not valid UTF-8`;
         reporter.report(frame, "syntax.unexpected", reason, path);

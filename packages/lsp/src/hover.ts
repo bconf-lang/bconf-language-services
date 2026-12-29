@@ -95,7 +95,12 @@ async function hoverName(request: Request): Promise<Hover | null> {
     const [type] = types;
     const name = writtenPath(analysis, occurrence);
     const parts: string[] = [];
-    if (value.kind === "unknown" && types.length === 1 && type !== undefined) {
+    if (
+        value.kind === "unknown" &&
+        value.options.length === 0 &&
+        types.length === 1 &&
+        type !== undefined
+    ) {
         // The type says more than the kinds, and is all that there is to show.
         const isShort = summarizeType(type) === type.toString();
         const text = writeEntry(name, { ...entry, value: { ...value, types: [type] } });

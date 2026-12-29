@@ -15,6 +15,7 @@ import {
 import type { TypeKind } from "./types.ts";
 import {
     ANYTHING,
+    ChoiceContainer,
     Unknown,
     View,
     isComplete,
@@ -42,8 +43,12 @@ export class DataReader {
     #budget: Budget;
     #depth = 0;
     #partial = new Set<BconfValue>();
-    /** The values that are not known, but whose kind is. */
-    unknown: { path: readonly (string | number)[]; value: Unknown }[] = [];
+    /** The values that are not known, but of which something is, such as that they are one of a few. */
+    unknown: { path: readonly (string | number)[]; value: Unknown | View }[] = [];
+    /** The keys that may exist. */
+    optional: { path: readonly (string | number)[]; block: View; name: string }[] = [];
+    /** The blocks that have some of those, and no other key that is not known. */
+    partial: { path: readonly (string | number)[]; block: View }[] = [];
     isComplete = true;
 
     constructor(budget: Budget) {
@@ -63,9 +68,11 @@ export class DataReader {
         if (isPrimitive(value)) {
             return value;
         }
-        if (value instanceof Unknown || this.#depth >= MAX_DEPTH || !this.#budget.take(1)) {
+        const canRead = this.#depth < MAX_DEPTH && this.#budget.take(1);
+        const isChoice = value instanceof View && value.container instanceof ChoiceContainer;
+        if (value instanceof Unknown || isChoice || !canRead) {
             this.isComplete = false;
-            if (value instanceof Unknown && value !== ANYTHING) {
+            if (canRead && value !== ANYTHING) {
                 this.unknown.push({ path, value });
             }
             return new UnknownData();
@@ -85,15 +92,20 @@ export class DataReader {
     #readBlock(view: View, path: readonly (string | number)[]): BconfValue {
         const block = new BlockValue();
         const names = namesIn(view, "key");
-        let isWhole =
+        const hasAll =
             this.#budget.take(names.length) && isComplete(view) && !view.container.isBroken;
+        let isWhole = hasAll;
         for (const name of names) {
             const { exists, value } = lookup(view, { type: "key", name });
             if (exists === "yes") {
                 block.set(name, this.read(value, [...path, name]));
             } else {
                 isWhole = false;
+                this.optional.push({ path, block: view, name });
             }
+        }
+        if (hasAll && !isWhole) {
+            this.partial.push({ path, block: view });
         }
         this.#finish(block, isWhole);
         return block;

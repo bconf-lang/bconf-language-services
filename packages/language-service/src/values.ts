@@ -50,21 +50,15 @@ export class Unknown {
     kinds: readonly Kind[];
     /** Every type that it matches, as far as a declaration says so. */
     types: readonly TypeInfo[];
-    /** Blocks and arrays that it can be. There can be others, unless `hasAll` is set. */
-    candidates: readonly (Container | View)[];
-    /** Whether `candidates` has every block and array that it can be. */
-    hasAll: boolean;
+    /** What is known if it is one of a few values. */
+    choice: Choice | undefined;
+    #copy: Unknown | undefined;
+    #parts = new Map<Container["kind"], View | undefined>();
 
-    constructor(
-        kinds: readonly Kind[],
-        types: readonly TypeInfo[] = [],
-        candidates: readonly (Container | View)[] = [],
-        hasAll = !kinds.includes("block") && !kinds.includes("array"),
-    ) {
+    constructor(kinds: readonly Kind[], types: readonly TypeInfo[] = [], choice?: Choice) {
         this.kinds = kinds;
         this.types = types;
-        this.candidates = candidates;
-        this.hasAll = hasAll;
+        this.choice = choice;
     }
 
     /** @returns What is known about a value that matches the types */
@@ -73,13 +67,69 @@ export class Unknown {
         return types.length === 0 || kinds.length === 0 ? ANYTHING : new Unknown(kinds, types);
     }
 
-    /** @returns What is known about a key or item of it, if it has that */
-    get(segment: Segment): Unknown {
+    /** @returns What an assignment of it to something else has, if it is one of a few blocks */
+    copy(): Unknown {
+        const { kinds, types, choice } = this;
+        if (choice?.containers.some(({ view }) => !view.isCopy) !== true) {
+            return this;
+        }
+        this.#copy ??= new Unknown(kinds, types, {
+            ...choice,
+            containers: choice.containers.map(({ view, place, isDirect }) => ({
+                view: asCopy(view),
+                place,
+                isDirect,
+            })),
+        });
+        return this.#copy;
+    }
+
+    /** @returns What is known about it if it is a block or array, or `undefined` for nothing */
+    as(kind: Container["kind"]): View | undefined {
+        if (this.choice === undefined) {
+            return undefined;
+        }
+        if (!this.#parts.has(kind)) {
+            this.#parts.set(kind, combine(kind, this.choice));
+        }
+        return this.#parts.get(kind);
+    }
+
+    /** Reads a key, variable or item, which it only has if it is a block or array. */
+    get(segment: Segment): Found {
+        const kind = segment.type === "index" ? "array" : "block";
+        const view = this.as(kind);
+        if (view !== undefined) {
+            return lookup(view, segment);
+        }
         return this.types.length === 0
-            ? ANYTHING
-            : Unknown.of(this.types.flatMap((type) => typesInside(type, segment)));
+            ? UNCERTAIN
+            : {
+                  ...UNCERTAIN,
+                  value: Unknown.of(this.types.flatMap((type) => typesInside(type, segment))),
+              };
     }
 }
+
+/** The values that something can be, if it is one of a few. */
+export type Choice = {
+    /** The blocks and arrays that it can be. */
+    containers: readonly Option[];
+    /** Whether it can be no other block or array. */
+    hasContainers: boolean;
+    /** Every primitive that it can be, or `undefined` if some are not known. */
+    primitives: readonly Primitive[] | undefined;
+    /** What made it one of them. */
+    origin: Origin;
+};
+
+/** A block or array that something can be. */
+export type Option = {
+    view: View;
+    place: Place | undefined;
+    /** Whether it was written where the choice is, and not read from somewhere else. */
+    isDirect: boolean;
+};
 
 export const ANYTHING = new Unknown(KINDS);
 
@@ -115,9 +165,10 @@ export function shouldBe(value: StoredValue, kinds: readonly Kind[]): boolean {
 
 /**
  * @param results At least one
+ * @param origin What makes it one of them
  * @returns What is known if the value is one of them, but not which one
  */
-export function join(results: readonly Result[]): Result {
+export function join(results: readonly Result[], origin: Origin): Result {
     const [first, ...rest] = results;
     if (first === undefined || rest.length === 0) {
         return first ?? { value: ANYTHING };
@@ -125,50 +176,153 @@ export function join(results: readonly Result[]): Result {
     if (results.every(({ value }) => isPrimitive(value) && isSame(value, first.value))) {
         return { value: first.value };
     }
-    if (results.some(({ value }) => isDeclared(value))) {
-        return { value: ANYTHING };
-    }
+    const isAssumed = results.some(({ value }) => isDeclared(value));
     const kinds = new Set(results.flatMap(({ value }) => kindsOf(value)));
-    const candidates = findCandidates(results);
-    return {
-        value: new Unknown(
-            KINDS.filter((kind) => kinds.has(kind)),
-            [],
-            candidates,
-            candidates.length < MAX_CANDIDATES &&
-                results.every(({ value }) => !(value instanceof Unknown) || value.hasAll),
-        ),
+    const containers = listContainers(results, origin);
+    const choice: Choice = {
+        containers,
+        hasContainers:
+            !isAssumed &&
+            containers.length < MAX_OPTIONS &&
+            results.every(({ value }) => !(value instanceof Unknown) || hasContainers(value)),
+        primitives: isAssumed ? undefined : listPrimitives(results),
+        origin,
     };
+    return { value: choose(isAssumed ? KINDS : KINDS.filter((kind) => kinds.has(kind)), choice) };
 }
 
-/** How many blocks and arrays an unknown value keeps. */
-const MAX_CANDIDATES = 100;
+/** @returns What is known about a value if it is certainly of one of the kinds */
+export function narrow(value: StoredValue, kinds: readonly Kind[]): StoredValue {
+    if (!(value instanceof Unknown) || isDeclared(value)) {
+        return value;
+    }
+    const left = value.kinds.filter((kind) => kinds.includes(kind));
+    const { choice } = value;
+    return choice === undefined
+        ? new Unknown(left)
+        : choose(left, {
+              ...choice,
+              containers: choice.containers.filter(({ view }) => left.includes(view.kind)),
+              primitives: choice.primitives?.filter((primitive) =>
+                  left.includes(typeOf(primitive)),
+              ),
+          });
+}
 
-function findCandidates(results: readonly Result[]): (Container | View)[] {
-    const candidates: (Container | View)[] = [];
-    for (const { value } of results) {
-        const added =
-            value instanceof Unknown ? value.candidates : isPrimitive(value) ? [] : [value];
-        for (const candidate of added) {
-            if (candidates.length === MAX_CANDIDATES) {
-                return candidates;
+/** @returns A block or array if it can be nothing else, whose parts are then the unknown ones */
+function choose(kinds: readonly Kind[], choice: Choice): StoredValue {
+    const { containers, hasContainers: hasAll, primitives } = choice;
+    const [kind, ...others] = kinds;
+    if (hasAll && others.length === 0 && (kind === "block" || kind === "array")) {
+        return combine(kind, choice) ?? new Unknown(kinds);
+    }
+    const [primitive, ...rest] = primitives ?? [];
+    if (primitive !== undefined && rest.length === 0 && hasAll && containers.length === 0) {
+        return primitive;
+    }
+    return new Unknown(kinds, [], choice);
+}
+
+/** How many values an unknown one keeps. */
+const MAX_OPTIONS = 100;
+/** How many choices can be made of other ones, which keeps reading them from running out of stack. */
+const MAX_CHOICE_DEPTH = 100;
+
+function hasContainers({ kinds, choice }: Unknown): boolean {
+    return choice?.hasContainers ?? !(kinds.includes("block") || kinds.includes("array"));
+}
+
+function listContainers(results: readonly Result[], { time }: Origin): Option[] {
+    const options: Option[] = [];
+    for (const { value, place } of results) {
+        const added: readonly Option[] =
+            value instanceof Unknown
+                ? (value.choice?.containers ?? [])
+                : isPrimitive(value)
+                  ? []
+                  : value instanceof View
+                    ? [{ view: value, place, isDirect: isOwnChoice(value) }]
+                    : [{ view: new View(value, time), place, isDirect: true }];
+        for (const option of added) {
+            if (options.length === MAX_OPTIONS) {
+                return options;
             }
-            if (!candidates.some((other) => isSameContainer(other, candidate))) {
-                candidates.push(candidate);
+            if (!options.some(({ view }) => isSameView(view, option.view))) {
+                options.push(option);
             }
         }
     }
-    return candidates;
+    return options;
 }
 
-function isSameContainer(left: Container | View, right: Container | View): boolean {
+function isSameView(left: View, right: View): boolean {
     return (
-        left === right ||
-        (left instanceof View &&
-            right instanceof View &&
-            left.container === right.container &&
-            left.time === right.time)
+        left.container === right.container &&
+        left.time === right.time &&
+        left.isCopy === right.isCopy
     );
+}
+
+/** @returns `undefined` if not all of them are known */
+function listPrimitives(results: readonly Result[]): Primitive[] | undefined {
+    const primitives: Primitive[] = [];
+    for (const { value } of results) {
+        if (value instanceof Unknown && value.choice?.primitives === undefined) {
+            if (value.kinds.some((kind) => PRIMITIVES.includes(kind))) {
+                return undefined;
+            }
+            continue;
+        }
+        const added =
+            value instanceof Unknown
+                ? (value.choice?.primitives ?? [])
+                : isPrimitive(value)
+                  ? [value]
+                  : [];
+        for (const primitive of added) {
+            if (!primitives.some((other) => isSame(other, primitive))) {
+                if (primitives.length === MAX_OPTIONS) {
+                    return undefined;
+                }
+                primitives.push(primitive);
+            }
+        }
+    }
+    return primitives;
+}
+
+/** @returns What is known about the value if it is one of the blocks, or one of the arrays */
+function combine(kind: Container["kind"], choice: Choice): View | undefined {
+    const options = choice.containers.filter(({ view }) => view.kind === kind);
+    const [first, ...others] = options;
+    const { hasContainers: hasAll, origin } = choice;
+    if (first === undefined) {
+        return undefined;
+    }
+    if (hasAll && others.length === 0) {
+        return first.view;
+    }
+    const depth = Math.max(...options.map(({ view }) => view.container.depth));
+    if (!hasAll || depth >= MAX_CHOICE_DEPTH) {
+        // It can be one of which nothing is known.
+        const container = new Container(kind);
+        container.isOpen = true;
+        const open = { view: new View(container, origin.time), place: undefined, isDirect: true };
+        return new View(
+            new ChoiceContainer(
+                kind,
+                [...(depth >= MAX_CHOICE_DEPTH ? [] : options), open],
+                origin,
+            ),
+            origin.time,
+        );
+    }
+    return new View(new ChoiceContainer(kind, options, origin), origin.time);
+}
+
+/** Whether a value is a choice between blocks or arrays, and was not read from somewhere else. */
+export function isOwnChoice({ container, isCopy }: View): boolean {
+    return container instanceof ChoiceContainer && !isCopy;
 }
 
 function isSame(left: StoredValue, right: StoredValue): boolean {
@@ -211,8 +365,6 @@ export type Write = {
     status: Exclude<TraceStep["status"], "replaced">;
     /** What it assigned. Also set if the assignment was skipped. */
     assigned: Result | undefined;
-    /** Whether it is one of a few writes that together replace what was there before the first one. */
-    isOneOf?: boolean | undefined;
     /** Whether a trace goes from `assigned` to here without mentioning the statement. */
     isDirect: boolean;
 
@@ -232,10 +384,17 @@ export class Slot {
     definition: Location | undefined;
     /** Where a statement in this block sets it first, and not only a part of it that it copied. */
     key: Location | undefined;
+    /** The variables that it can be, if it is one of a few. */
+    variables: readonly VariableRecord[] | undefined;
 
     constructor(write: Write) {
         // Most have only one, and an array that grows reserves space for many more.
         this.writes = [write];
+    }
+
+    /** Every variable that reading it reads. */
+    get allVariables(): readonly VariableRecord[] {
+        return this.variables ?? (this.variable === undefined ? [] : [this.variable]);
     }
 }
 
@@ -252,8 +411,6 @@ export class Container {
     unclear: Write[] = [];
     /** Has every key and item that is not in `slots`. */
     base: View | undefined;
-    /** The unknown value that it was before a part of it was set. */
-    unknownBase: Unknown | undefined;
     /** Has every variable that is not in `variables`. */
     variableBase: View | undefined;
     /** The statement that brought `base` here. */
@@ -266,6 +423,8 @@ export class Container {
     length: number | undefined;
     /** Set if it is a type that `@type` made, which never changes. A change makes a copy of it. */
     type: Type | undefined;
+    /** How many choices are read one after the other to find what is in it. */
+    depth = 0;
 
     constructor(kind: "block" | "array") {
         this.kind = kind;
@@ -278,13 +437,19 @@ export class Container {
      */
     static from(kind: "block" | "array", value?: StoredValue): Container {
         const container = new Container(kind);
-        const base = value instanceof View && value.kind === kind ? value : undefined;
+        const known = value instanceof Unknown ? value.as(kind) : value;
+        const base = known instanceof View && known.kind === kind ? known : undefined;
         container.base = base;
-        container.unknownBase = value instanceof Unknown ? value : undefined;
         container.variableBase = base?.isCopy ? undefined : base;
         container.isOpen = base === undefined;
         container.length = base?.container.length;
+        container.depth = base?.container.depth ?? 0;
         return container;
+    }
+
+    /** How many items it has at least, which are the ones that something is known about. */
+    get size(): number {
+        return this.length ?? this.slots.size;
     }
 
     slotOf(segment: Segment): Slot | undefined {
@@ -310,6 +475,88 @@ export class Container {
             this.slots.set(segment.type === "index" ? segment.index : segment.name, slot);
         }
         return slot;
+    }
+}
+
+/**
+ * What is known about one of a few blocks or arrays: a key is certain if all of them have it, and
+ * its value is one of theirs. This only does work for what is read, and never changes. A change
+ * makes a copy of it.
+ */
+export class ChoiceContainer extends Container {
+    options: readonly Option[];
+    #origin: Origin;
+    /** What was read so far. It is `undefined` for what no option has. */
+    #found = new Map<string, Slot | undefined>();
+    #names = new Map<"key" | "variable", string[]>();
+
+    constructor(kind: "block" | "array", options: readonly Option[], origin: Origin) {
+        super(kind);
+        this.options = options;
+        this.#origin = origin;
+        const containers = options.map(({ view }) => view.container);
+        const [first] = containers;
+        this.depth = 1 + Math.max(...containers.map(({ depth }) => depth));
+        this.isBroken = containers.some(({ isBroken }) => isBroken);
+        this.length = containers.every(({ length }) => length === first?.length)
+            ? first?.length
+            : undefined;
+        this.isOpen =
+            (kind === "array" && this.length === undefined) ||
+            options.some(({ view }) => !isComplete(view));
+    }
+
+    override get size(): number {
+        return Math.max(...this.options.map(({ view }) => view.container.size));
+    }
+
+    override slotOf(segment: Segment): Slot | undefined {
+        const id = `${segment.type} ${segment.type === "index" ? segment.index : segment.name}`;
+        if (!this.#found.has(id)) {
+            this.#found.set(id, this.#read(segment));
+        }
+        return this.#found.get(id);
+    }
+
+    #read(segment: Segment): Slot | undefined {
+        const found = this.options.map((option) => ({ option, ...lookup(option.view, segment) }));
+        const existing = found.filter(({ exists }) => exists !== "no");
+        if (existing.length === 0) {
+            return undefined;
+        }
+        const { statement, time } = this.#origin;
+        const results = existing.map(({ option: { view, place }, value }) => ({
+            value,
+            place: placeIn(view, segment, place),
+        }));
+        const { value } = join(results, this.#origin);
+        const writes = existing.map(({ option: { view, isDirect } }, index): Write => ({
+            time,
+            statement,
+            type: "whole",
+            status: "possible",
+            assigned: results[index],
+            isDirect,
+            value,
+            exists: found.every(({ exists }) => exists === "yes") ? "yes" : "maybe",
+            key: view,
+        }));
+        const slot = new Slot(writes[0] as Write);
+        slot.writes = writes;
+        const variables = existing.flatMap(({ slot: other }) => other?.allVariables ?? []);
+        slot.variables = variables;
+        slot.definition = existing.find(({ slot: other }) => other?.definition)?.slot?.definition;
+        return slot;
+    }
+
+    /** Lists the names that any of the options has. */
+    namesOf(type: "key" | "variable"): string[] {
+        let names = this.#names.get(type);
+        if (names === undefined) {
+            names = [...new Set(this.options.flatMap(({ view }) => namesIn(view, type)))];
+            this.#names.set(type, names);
+        }
+        return names;
     }
 }
 
@@ -399,6 +646,9 @@ export function lookup(view: View, segment: Segment): Found {
             return { exists: write.exists, value, slot, write };
         }
 
+        if (container instanceof ChoiceContainer) {
+            return isUnclear ? UNCERTAIN : MISSING;
+        }
         const base: View | undefined = isVariable ? container.variableBase : container.base;
         if (base === undefined && (container.isOpen || isUnclear)) {
             return UNCERTAIN;
@@ -425,8 +675,9 @@ export function resolvePlace({ view, path }: Place): Found {
     for (const segment of path) {
         const { value } = last;
         if (value instanceof Unknown) {
-            last =
-                value.types.length === 0 ? UNCERTAIN : { ...UNCERTAIN, value: value.get(segment) };
+            last = value.get(segment);
+            // It can also be something without keys or items.
+            exists = both(exists, value.kinds.length === 1 ? "yes" : "maybe");
         } else if (value instanceof View && fits(segment, value)) {
             last = lookup(value, segment);
         } else {
@@ -483,7 +734,8 @@ class DefinitionFinder {
             return [];
         }
         if (value instanceof Unknown) {
-            return value.candidates.flatMap((candidate) => this.read(candidate, segment));
+            const options = value.choice?.containers ?? [];
+            return options.flatMap(({ view }) => this.read(view, segment));
         }
         const view = value instanceof Container ? new View(value, Infinity) : value;
         const target = fits(segment, view) ? normalizeIndex(view, segment) : undefined;
@@ -495,6 +747,11 @@ class DefinitionFinder {
         const isVariable = segment.type === "variable";
         if (isVariable && isCopy) {
             return [];
+        }
+        if (container instanceof ChoiceContainer) {
+            return container.options.flatMap((option) =>
+                this.read(isCopy ? asCopy(option.view) : option.view, segment),
+            );
         }
         const slot = container.slotOf(segment);
         const count = slot === undefined ? 0 : countUntil(slot.writes, time);
@@ -516,12 +773,9 @@ class DefinitionFinder {
     }
 
     #readBase({ container, isCopy }: View, segment: Segment): StoredValue[] {
-        const { base, unknownBase, variableBase } = container;
+        const { base, variableBase } = container;
         const before = segment.type === "variable" ? variableBase : base;
-        return [
-            ...(unknownBase === undefined ? [] : this.read(unknownBase, segment)),
-            ...(before === undefined ? [] : this.read(isCopy ? asCopy(before) : before, segment)),
-        ];
+        return before === undefined ? [] : this.read(isCopy ? asCopy(before) : before, segment);
     }
 
     /** Adds the keys that the value after a write is from. */
@@ -556,14 +810,13 @@ class DefinitionFinder {
  * @returns The segment with a positive index, or `undefined` if no item can be there or its
  *   position is not known
  */
-export function normalizeIndex(
-    { container: { length } }: View,
-    segment: Segment,
-): Segment | undefined {
-    if (segment.type !== "index") {
+export function normalizeIndex({ container }: View, segment: Segment): Segment | undefined {
+    // Each option of a choice can have another length.
+    if (segment.type !== "index" || container instanceof ChoiceContainer) {
         return segment;
     }
     const { index } = segment;
+    const { length } = container;
     if (length === undefined) {
         return index < 0 ? undefined : segment;
     }
@@ -580,11 +833,17 @@ function readStored(value: StoredValue, time: number, isCopy: boolean): ReadValu
     if (value instanceof Container) {
         return new View(value, time, isCopy);
     }
-    return value instanceof View && isCopy ? asCopy(value) : value;
+    return isCopy ? asCopy(value) : value;
 }
 
 /** @returns The value as an assignment of it to something else has it */
-export function asCopy<T extends StoredValue>(value: T): T | View {
+export function asCopy(value: View): View;
+export function asCopy(value: ReadValue): ReadValue;
+export function asCopy(value: StoredValue): StoredValue;
+export function asCopy(value: StoredValue): StoredValue {
+    if (value instanceof Unknown) {
+        return value.copy();
+    }
     return value instanceof View && !value.isCopy
         ? new View(value.container, value.time, true)
         : value;
@@ -611,6 +870,10 @@ export function namesIn(view: View, type: "key" | "variable"): string[] {
     while (current !== undefined) {
         const { container, time, isCopy }: View = current;
         if (isVariable && isCopy) {
+            break;
+        }
+        if (container instanceof ChoiceContainer) {
+            names.push(container.namesOf(type));
             break;
         }
         const own: string[] = [];

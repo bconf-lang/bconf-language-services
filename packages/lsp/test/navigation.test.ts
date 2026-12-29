@@ -108,7 +108,7 @@ describe("hover", () => {
 
     test("says when a value may not exist", async () => {
         const source = '$a = (bool(env("X")) => { b = 1 } | {})\nx = $a.‸b';
-        expect(await hover(source)).toContain("$a.b?: any");
+        expect(await hover(source)).toContain("$a.b? = 1");
     });
 
     test("shows the signature of a built-in modifier", async () => {

@@ -24,6 +24,8 @@ import {
     join,
     lookup,
     namesIn,
+    narrow,
+    type Origin,
     placeIn,
     type Budget,
     type Primitive,
@@ -371,7 +373,7 @@ function callPartly(
 
     switch (name) {
         case "coalesce":
-            return coalesce(args);
+            return coalesce(args, { statement, time });
         case "all":
         case "some": {
             // One of these decides it, whatever the others are.
@@ -400,7 +402,7 @@ function callPartly(
             if (values.length !== 2 || !array || second === undefined) {
                 return undefined;
             }
-            return budget.take(array.container.length ?? array.container.slots.size)
+            return budget.take(array.container.size)
                 ? { value: contains(array, second) }
                 : { value: new Unknown(["boolean"]) };
         case "keys":
@@ -439,24 +441,20 @@ function callPartly(
     }
 }
 
-function coalesce(args: readonly Result[]): Result | undefined {
+function coalesce(args: readonly Result[], origin: Origin): Result | undefined {
     const { returns } = BUILTIN_MODIFIERS.get("coalesce") as Signature;
     const candidates: Result[] = [];
     for (const arg of args) {
         const { value } = arg;
         if (canBe(value, returns)) {
-            const kinds =
-                value instanceof Unknown &&
-                !isDeclared(value) &&
-                value.kinds.filter((k) => returns.includes(k));
-            candidates.push(kinds ? { ...arg, value: new Unknown(kinds) } : arg);
+            candidates.push({ ...arg, value: narrow(value, returns) });
         }
         if (!canBe(value, ["null"])) {
-            return join(candidates);
+            return join(candidates, origin);
         }
     }
-    // Every argument can be null, so it may also fail.
-    return candidates.length === 0 ? undefined : { value: new Unknown(returns) };
+    // Every argument can be null, but then it fails.
+    return candidates.length === 0 ? undefined : join(candidates, origin);
 }
 
 function contains(array: View, item: StoredValue): boolean | Unknown {
@@ -465,7 +463,7 @@ function contains(array: View, item: StoredValue): boolean | Unknown {
     }
     let isKnown = array.container.length !== undefined && isPrimitive(item);
     if (isPrimitive(item)) {
-        const count = array.container.length ?? array.container.slots.size;
+        const count = array.container.size;
         for (let index = 0; index < count; index += 1) {
             const { value } = lookup(array, { type: "index", index });
             if (isPrimitive(value) && core.eq([value, item], NO_CONTEXT) === true) {

@@ -1,0 +1,330 @@
+// What is known about a value that depends on a condition, wherever it is used. Each document is also
+// evaluated for every condition, which has to agree with it.
+
+import { describe, expect, test } from "vitest";
+import { summarizeValue, type Analysis } from "@bconf/language-service";
+import { compare, evaluate } from "../test/compare.ts";
+import { analyze, listProblems, readPath } from "../test/helpers.ts";
+
+const A = 'eq(env("A"), "1")';
+const B = 'eq(env("B"), "1")';
+const CONFIGS = `$prod = { port = 443; host = "a"; limits = { cpu = 2 } }
+$dev = { port = 80; limits = { cpu = 1; mem = 5 } }
+$config = (${A} => $prod | $dev)
+`;
+const FILES = {
+    "prod.bconf": "port = 443\nhost = 'a'\n$x = 1\n@export { $x }",
+    "dev.bconf": "port = 80\n$x = 2\n@export { $x }",
+};
+const IMPORTS = `$config = (${A} => @import "./prod.bconf" | @import "./dev.bconf")\n`;
+
+function read(analysis: Analysis, path: string): string {
+    const { exists, value } = analysis.get(readPath(path));
+    return `${summarizeValue(value)}${exists === "yes" ? "" : ` ${exists}`}`;
+}
+
+/** @returns For how many of the conditions the document can be evaluated */
+async function countValid(source: string, analysis: Analysis, files = {}): Promise<number> {
+    const all = [
+        { A: "1", B: "1" },
+        { A: "1", B: "0" },
+        { A: "0", B: "1" },
+        { A: "0", B: "0" },
+    ].map(async (env) => {
+        const actual = await evaluate(source, files, { env });
+        if (!("root" in actual)) {
+            return 0;
+        }
+        expect(compare(analysis, actual).wrong).toEqual([]);
+        return 1;
+    });
+    return (await Promise.all(all)).reduce<number>((sum, count) => sum + count, 0);
+}
+
+describe("reading a value that depends on a condition", () => {
+    test.each([
+        ["a key of both", `${CONFIGS}a = $config.port`, "443 | 80"],
+        ["a key in a key", `${CONFIGS}a = $config.limits.cpu`, "2 | 1"],
+        ["the same value", `$x = (${A} => { p = 1 } | { p = 1 })\na = $x.p`, "1"],
+        ["ref()", `x = (${A} => { p = 1 } | { p = "s" })\na = ref("x.p")`, '1 | "s"'],
+        ["defined()", `x = (${A} => { p = 1 } | { p = 2 })\na = defined("x.p")`, "true"],
+        ["defined() of one", `x = (${A} => { p = 1 } | {})\na = defined("x.p")`, "boolean"],
+        ["defined() of none", `x = (${A} => { p = 1 } | {})\na = defined("x.q")`, "false"],
+        ["an item", `$x = (${A} => [1] | [2, 3])\na = $x[0]`, "1 | 2"],
+        ["the last item", `$x = (${A} => [1] | [2, 3])\na = $x[-1]`, "1 | 3"],
+        ["the length", `$x = (${A} => [1] | [2])\na = len($x)`, "1"],
+        ["a condition in another", `$x = (${A} => 1 | (${B} => 2 | 3))\na = $x`, "1 | 2 | 3"],
+        ["a block in an item", `b = [(${A} => { p = 1 } | { p = 2 })]\na = ref("b[0].p")`, "1 | 2"],
+        [
+            "a part of a changed block",
+            `${CONFIGS}$config.port = 1\na = $config.limits.cpu`,
+            "2 | 1",
+        ],
+        ["a changed part", `${CONFIGS}$config.limits.cpu = 9\na = $config.limits.cpu`, "9"],
+        ["coalesce()", `a = coalesce((${A} => 1 | null), 2)`, "1 | 2"],
+        [
+            "a block of coalesce()",
+            `$x = coalesce((${A} => { p = 1 } | null), { p = 2 })\na = $x.p`,
+            "1 | 2",
+        ],
+        ["many values", `a = (${A} => 1 | (${B} => "x" | null))`, '1 | "x" | null'],
+        ["a block or something else", `a = (${A} => { p = 1 } | null)`, "null | block"],
+        ["an import", `${IMPORTS}a = $config.port`, "443 | 80"],
+        ["a variable of an import", `${IMPORTS}a = $config.$x`, "1 | 2"],
+    ])("knows what %s can be", async (_, source, expected) => {
+        const analysis = await analyze(source, FILES);
+        expect(listProblems(analysis).filter((text) => text.startsWith("error"))).toEqual([]);
+        expect(read(analysis, "a")).toBe(expected);
+        expect(await countValid(source, analysis, FILES)).toBe(4);
+    });
+
+    test.each([
+        ["a key of one", `${CONFIGS}a = $config.host`, '"a"'],
+        ["an item of one", `$x = (${A} => [1] | [2, 3])\na = $x[1]`, "3"],
+        ["a key of what can be null", `$x = (${A} => null | { p = 1 })\na = $x.p`, "1"],
+    ])("allows %s, because the condition can say that it is there", async (_, source, expected) => {
+        const analysis = await analyze(source);
+        expect(listProblems(analysis)).toEqual([]);
+        expect(read(analysis, "a")).toBe(expected);
+        expect(await countValid(source, analysis)).toBe(2);
+    });
+
+    test.each([
+        ["a key", `${CONFIGS}a = $config.hots`, "hots", "Did you mean `host`?"],
+        ["a key in a key", `${CONFIGS}a = $config.limits.cpus`, "cpus", "Did you mean `cpu`?"],
+        [
+            "ref()",
+            `x = (${A} => { port = 1 } | {})\na = ref("x.prot")`,
+            "prot",
+            "Did you mean `port`?",
+        ],
+        ["an item", `$x = (${A} => [1] | [2, 3])\na = $x[2]`, "[2]", undefined],
+        [
+            "a changed block",
+            `${CONFIGS}$config.port = 1\na = $config.hots`,
+            "hots",
+            "Did you mean `host`?",
+        ],
+        ["an import", `${IMPORTS}a = $config.prot`, "prot", "Did you mean `port`?"],
+        ["what can be null", `$x = (${A} => null | { p = 1 })\na = $x.q`, "q", undefined],
+    ])("reports %s that none of them has", async (_, source, marked, advice) => {
+        const analysis = await analyze(source, FILES);
+        expect(listProblems(analysis)).toEqual([`error eval.undefined-key ${marked}`]);
+        expect(analysis.problems[0]?.advice).toBe(advice);
+        expect(await countValid(source, analysis, FILES)).toBe(0);
+    });
+
+    test("does not report a key while one of them is not known", async () => {
+        expect(listProblems(await analyze(`$x = (x() => y() | { p = 1 })\na = $x.q`))).toEqual([
+            "warning eval.unknown-modifier x",
+            "warning eval.unknown-modifier y",
+        ]);
+    });
+
+    test("says which values there are", async () => {
+        const analysis = await analyze(`a = (${A} => 1 | (${B} => { p = 1 } | { q = 2 }))`);
+        const { value } = analysis.get(readPath("a"));
+        expect(value).toMatchObject({ kind: "unknown", kinds: ["int", "block"], isComplete: true });
+        const [number, block, ...others] = value.kind === "unknown" ? value.options : [];
+        expect(number).toEqual({ kind: "int", value: 1 });
+        expect(block?.kind === "block" && block.keys()).toEqual(["p", "q"]);
+        expect(others).toEqual([]);
+        expect((await analyze("a = env('X')")).get(readPath("a")).value).toMatchObject({
+            options: [],
+            isComplete: false,
+        });
+    });
+});
+
+async function complete(marked: string): Promise<[string, string][]> {
+    const offset = marked.indexOf("‸");
+    const analysis = await analyze(marked.replace("‸", ""), FILES);
+    return analysis
+        .completionsAt(offset)
+        .map(({ name, entry }) => [
+            name,
+            `${entry && summarizeValue(entry.value)}${entry?.exists === "maybe" ? "?" : ""}`,
+        ]);
+}
+
+describe("names of a block that depends on a condition", () => {
+    test.each([
+        ["a variable", `${CONFIGS}a = $config.‸`],
+        ["ref()", `${CONFIGS}config = $config\na = ref("config.‸")`],
+    ])("completes the keys of both after %s", async (_, source) => {
+        expect(await complete(source)).toEqual([
+            ["port", "443 | 80"],
+            ["host", '"a"?'],
+            ["limits", "block"],
+        ]);
+    });
+
+    test("completes them in a key, an import and what can be null", async () => {
+        expect(await complete(`${CONFIGS}a = $config.limits.‸`)).toEqual([
+            ["cpu", "2 | 1"],
+            ["mem", "5?"],
+        ]);
+        expect(await complete(`${IMPORTS}a = $config.‸`)).toEqual([
+            ["port", "443 | 80"],
+            ["host", '"a"?'],
+            ["$x", "1 | 2"],
+        ]);
+        expect(await complete(`$x = (${A} => null | { p = 1 })\na = $x.‸`)).toEqual([["p", "1"]]);
+        expect(await complete(`$x = (x() => y() | { p = 1 })\na = $x.‸`)).toEqual([["p", "any?"]]);
+    });
+
+    test("finds where each of them is written", async () => {
+        const source = `${CONFIGS}a = $config.port`;
+        const analysis = await analyze(source);
+        const occurrence = analysis.occurrences.findLast(({ role }) => role === "read");
+        const starts = [source.indexOf("port = 443"), source.indexOf("port = 80")];
+        expect(occurrence?.definitions.map(({ range }) => range.from)).toEqual(starts);
+        const { steps } = analysis.trace(occurrence!);
+        expect(steps.map(({ status, location }) => [status, location.range.from])).toEqual(
+            starts.map((start) => ["possible", start]),
+        );
+    });
+
+    test("knows that a variable in each of them is read", async () => {
+        const source = `x = (${A} => { $v = 1 } | { $v = 2 })\na = ref("x.$v")`;
+        const { variables } = await analyze(source);
+        expect(variables.map(({ isRead }) => isRead)).toEqual([true, true]);
+    });
+});
+
+describe("mistakes in a branch", () => {
+    test.each([
+        ["a name", `a = (${A} => $nope | 1)`, "eval.undefined-variable $nope"],
+        [
+            "a name in the condition",
+            `a = (${A} => 1 | $nope => 2 | 3)`,
+            "eval.undefined-variable $nope",
+        ],
+        ["a wrong argument", `a = (${A} => lower(1) | 1)`, "eval.type-mismatch lower"],
+        ["a wrong value", `$x = 1\na = (${A} => $x.y | 1)`, "eval.type-mismatch y"],
+        ["ref()", `x = 1\na = (${A} => ref("y") | 1)`, "eval.undefined-key y"],
+        ["a file", `a = (${A} => @import "./no.bconf" | {})`, 'eval.file-load-failed "./no.bconf"'],
+    ])("warns about %s, because the others can be used", async (_, source, expected) => {
+        const analysis = await analyze(source);
+        expect(listProblems(analysis)).toEqual([`warning ${expected}`]);
+        expect(await countValid(source, analysis)).toBe(2);
+    });
+
+    test("says what was probably meant, and that this is why a variable is not used", async () => {
+        const { problems } = await analyze(`$port = 1\na = (${A} => $prot | 1)`);
+        expect(problems).toHaveLength(1);
+        expect(problems[0]).toMatchObject({ severity: "warning", advice: "Did you mean `$port`?" });
+    });
+
+    test.each([
+        ["a branch that is never used", "a = (true => 1 | $nope)"],
+        ["a default that is never used", "a = 1\na ?= $nope"],
+        ["what the condition checks", `a = (defined("b") => ref("b") | 1)`],
+        ["the arguments of a function that is not known", "@run { a = $nope }"],
+    ])("does not report %s", async (_, source) => {
+        const found = listProblems(await analyze(source));
+        expect(found.filter((text) => text.includes("undefined"))).toEqual([]);
+    });
+});
+
+describe("schemas", () => {
+    const SCHEMA = `@schema {
+    mode ?= ("dev" | "prod")
+    port ?= @type int
+    server ?= { port = @type int; name ?= @type string }
+}
+`;
+
+    test.each([
+        ["a value", `mode = (${A} => "prdo" | "dev")`, ['warning eval.schema-mismatch "prdo"'], 2],
+        [
+            "each value",
+            `mode = (${A} => "prdo" | "dve")`,
+            ['error eval.schema-mismatch "prdo"', 'error eval.schema-mismatch "dve"'],
+            0,
+        ],
+        [
+            "a value in a condition in another",
+            `mode = (${A} => "dev" | (${B} => "prdo" | "prod"))`,
+            ['warning eval.schema-mismatch "prdo"'],
+            3,
+        ],
+        [
+            "a key of a block",
+            `server = (${A} => { port = "x" } | { port = 1 })`,
+            ['warning eval.schema-mismatch "x"'],
+            2,
+        ],
+        [
+            "the key of each block",
+            `server = (${A} => { port = "x" } | { port = "y" })`,
+            ['error eval.schema-mismatch "x"', 'error eval.schema-mismatch "y"'],
+            0,
+        ],
+        [
+            "a block without a key",
+            `server = (${A} => { name = "x" } | { port = 1 })`,
+            ['warning eval.schema-mismatch { name = "x" }'],
+            2,
+        ],
+        [
+            "a value from somewhere else",
+            `$x = { port = "x" }\nserver = (${A} => $x | { port = 1 })`,
+            ['warning eval.schema-mismatch "x"'],
+            2,
+        ],
+        [
+            "a value that a spread adds",
+            `...(${A} => { port = "x" } | {})`,
+            ['warning eval.schema-mismatch "x"'],
+            2,
+        ],
+        [
+            "a key that is missing next to ones that may exist",
+            `server = { ...(${A} => { name = "x" } | {}) }`,
+            ["error eval.schema-mismatch server"],
+            0,
+        ],
+        [
+            "a kind that all of them have",
+            `port = (${A} => "x" | "y")`,
+            [`error eval.schema-mismatch (${A} => "x" | "y")`],
+            0,
+        ],
+    ])("reports %s", async (_, statements, expected, valid) => {
+        const source = SCHEMA + statements;
+        const analysis = await analyze(source);
+        expect(listProblems(analysis)).toEqual(expected);
+        expect(await countValid(source, analysis)).toBe(valid);
+    });
+
+    test("does not mix the keys of two blocks", async () => {
+        const source = `@schema { s = ({ kind = "a"; x = @type int } | { kind = "b"; y = @type int }) }\n`;
+        const right = `${source}s = (${A} => { kind = "a"; x = 1 } | { kind = "b"; y = 1 })`;
+        expect(listProblems(await analyze(right))).toEqual([]);
+        const wrong = `${source}s = (${A} => { kind = "a"; x = 1 } | { kind = "b"; y = "no" })`;
+        expect(listProblems(await analyze(wrong))).toEqual(['warning eval.schema-mismatch "no"']);
+    });
+
+    test("finds a deprecated value in a branch", async () => {
+        const source = `@schema { a ?= @type int : { deprecated }; b ?= { c ?= @type int : { deprecated } } }
+a = (${A} => 1 | 2)
+b = (${A} => { c = 1 } | {})`;
+        expect(listProblems(await analyze(source))).toEqual([
+            "hint lint.deprecated a",
+            "hint lint.deprecated c",
+        ]);
+    });
+});
+
+test("stays fast with many conditions", async () => {
+    const lines = Array.from(
+        { length: 2000 },
+        (_, index) =>
+            `$x = (${A} => $x | { k${index} = 1 })\n$x.a = ${index}\n$y = { ...$y; ...(${A} => { k${index} = 1 } | {}) }`,
+    );
+    const start = performance.now();
+    const analysis = await analyze(`$x = {}\n$y = {}\n${lines.join("\n")}\na = $x.nope`);
+    expect(analysis.problems).toBeDefined();
+    expect(performance.now() - start).toBeLessThan(5000);
+});

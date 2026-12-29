@@ -10,6 +10,7 @@ import { formatPath, parseKeyPath } from "./syntax.ts";
 import { BUILTIN_TYPES, alternatives } from "./type-info.ts";
 import type {
     Analysis,
+    ArrayInfo,
     BlockInfo,
     Completion,
     FunctionDeclaration,
@@ -309,8 +310,8 @@ class Completer {
         if (occurrence?.range.to !== dot) {
             return [];
         }
-        const { value } = occurrence.entry;
-        const names = value.kind === "block" ? listNames(value, range) : [];
+        const block = blockOf(occurrence.entry.value);
+        const names = block === undefined ? [] : listNames(block, range);
         const known = new Set(names.map(({ name }) => name));
         const types = analysis.typesOf(occurrence);
         return [...names, ...listDescribed(types, range, (name) => !known.has(name))];
@@ -432,12 +433,27 @@ function listNames(
     ];
 }
 
+/** @returns The block that a value is, or what is known about it if it can be one */
+function blockOf(value: Value): BlockInfo | undefined {
+    const options = value.kind === "unknown" ? value.options : [value];
+    return options.find((option) => option.kind === "block");
+}
+
+/** @returns The array that a value is, or what is known about it if it can be one */
+function arrayOf(value: Value): ArrayInfo | undefined {
+    const options = value.kind === "unknown" ? value.options : [value];
+    return options.find((option) => option.kind === "array");
+}
+
 /** @returns The block at a key path, if there certainly is or may be one */
 function blockAt(root: BlockInfo, path: string): BlockInfo | undefined {
-    let value: Value = root;
+    let value: Value | undefined = root;
     for (const node of parseKeyPath(path, 0) ?? [undefined]) {
-        if (node?.type === "indexKey" && value.kind === "array") {
-            value = value.get(node.index).value;
+        if (value === undefined) {
+            return undefined;
+        }
+        if (node?.type === "indexKey") {
+            value = arrayOf(value)?.get(node.index).value;
             continue;
         }
         let segment: Segment | undefined;
@@ -451,12 +467,9 @@ function blockAt(root: BlockInfo, path: string): BlockInfo | undefined {
                 segment = { type: "key", name: chunk.text };
             }
         }
-        if (segment === undefined || value.kind !== "block") {
-            return undefined;
-        }
-        value = value.get(segment).value;
+        value = segment && blockOf(value)?.get(segment).value;
     }
-    return value.kind === "block" ? value : undefined;
+    return value && blockOf(value);
 }
 
 function isRawString({ token: { type } }: Open): boolean {

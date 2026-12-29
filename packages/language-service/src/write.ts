@@ -10,11 +10,14 @@ import type {
     Segment,
     Signature,
     TypeInfo,
+    UnknownValue,
     Value,
 } from "./types.ts";
 
 /** Longer types are written as their kind where there is only room for one line. */
 const MAX_TYPE = 80;
+/** How many values something can be are written, instead of only their kinds. */
+const MAX_OPTIONS = 5;
 /** How many keys or items of one block or array are written. */
 const MAX_ENTRIES = 20;
 /** How deeply blocks and arrays are written out. */
@@ -34,9 +37,18 @@ export function summarizeValue(value: Value): string {
     }
 }
 
-/** @returns What a value can be, such as `string` or `int | float` */
-function writeUnknown({ kinds, types: [type] }: Extract<Value, { kind: "unknown" }>): string {
-    return writeTypeOrKinds(type, kinds);
+/** @returns What a value can be, such as `80 | 443` or `int | float` */
+function writeUnknown(value: UnknownValue): string {
+    const { kinds, types, options, isComplete } = value;
+    if (isComplete && options.length <= MAX_OPTIONS) {
+        const text = options
+            .map((option) => ("value" in option ? writeData(option.value) : option.kind))
+            .join(" | ");
+        if (text.length <= MAX_TYPE) {
+            return text;
+        }
+    }
+    return writeTypeOrKinds(types[0], kinds);
 }
 
 /** @returns A type in one line */

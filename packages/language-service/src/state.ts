@@ -33,7 +33,6 @@ import {
     asCopy,
     canBe,
     isComplete,
-    kindsOf,
     shouldBe,
     join,
     lookup,
@@ -128,6 +127,8 @@ export type Frame = {
     scope: Scope;
     statement: StatementRef;
     isReached: Existence;
+    /** Whether nothing in it is reported, because something else is or it may not be evaluated. */
+    isSilent?: boolean;
     /** Whether it is in an `@declare`. */
     isDeclaration: boolean;
     /** Whether it is in the arguments of `@type`, `@schema` or `@declare`. */
@@ -310,92 +311,45 @@ export class State {
     /** @returns A container that can be changed, and has what is known about a value */
     #copyForChange(
         value: StoredValue,
-        { exists, write }: Found,
+        { exists }: Found,
         kind: "block" | "array",
         statement: StatementRef,
     ): Container {
         const base = value instanceof Container ? this.view(value) : value;
-        if (exists === "yes" && !(base instanceof Unknown)) {
-            return Container.from(kind, base);
+        if (exists === "yes" || kind === "array") {
+            return Container.from(kind, exists === "yes" ? base : undefined);
         }
-        // It is one of a few blocks, or a new one if there was nothing.
-        const isBlock = kind === "block" && kindsOf(base).every((some) => some === "block");
-        const blocks = isBlock ? this.findBlocks(base) : undefined;
-        // A copy would not have the variables.
-        if (
-            blocks !== undefined &&
-            blocks.every((view) => namesIn(view, "variable").length === 0)
-        ) {
-            const container = new Container("block");
-            const all = exists === "yes" ? blocks : [...blocks, this.view(new Container("block"))];
-            if (this.copyBlocks(container, all, write?.statement ?? statement)) {
-                return container;
-            }
-        }
-        return Container.from(kind, base instanceof Unknown ? base : new Unknown([kind]));
-    }
-
-    /** @returns The blocks that a value can be, or `undefined` if there can be others */
-    findBlocks(value: StoredValue): View[] | undefined {
-        if (value instanceof Unknown && !value.hasAll) {
-            return undefined;
-        }
-        const blocks = value instanceof Unknown ? value.candidates : [value];
-        return blocks.flatMap((block) => {
-            const view = block instanceof Container ? this.view(block) : block;
-            return view instanceof View && view.kind === "block" ? view : [];
-        });
+        // It is a new one if there was nothing.
+        const created = { value: new Container(kind) };
+        const origin = { statement, time: this.time };
+        return Container.from(kind, join([{ value: base }, created], origin).value);
     }
 
     /**
      * Copies the keys of a block into another one.
      *
-     * @param blocks More than one if it is one of them, but not known which one
-     * @param place Where the block was read from, if there is only one
+     * @param place Where the block was read from
      * @returns Whether it did, because it could take too long
      */
-    copyBlocks(
-        container: Container,
-        blocks: readonly View[],
-        statement: StatementRef,
-        place?: Place,
-    ): boolean {
-        const names = new Set<string>();
-        for (const view of blocks) {
-            // The first check is not about the names, which already take long to find.
-            if (!this.#budget.take(1)) {
-                return false;
-            }
-            namesIn(view, "key").forEach((name) => names.add(name));
-        }
-        if (!this.#budget.take(names.size * blocks.length)) {
+    copyBlock(container: Container, view: View, statement: StatementRef, place?: Place): boolean {
+        // The first check is not about the names, which already take long to find.
+        const names = this.#budget.take(1) ? namesIn(view, "key") : undefined;
+        if (names === undefined || !this.#budget.take(names.length)) {
             return false;
         }
-
-        for (const view of blocks) {
-            if (!isComplete(view)) {
-                this.writeUnclear(container, statement, view);
-            }
+        if (!isComplete(view)) {
+            this.writeUnclear(container, statement, view);
         }
         for (const name of names) {
             const segment: Segment = { type: "key", name };
-            const all = blocks.map((view) => ({ view, found: lookup(view, segment) }));
-            const isCertain = all.every(({ found }) => found.exists === "yes");
-            const existing = all.filter(({ found }) => found.exists !== "no");
-            for (const [index, { view, found }] of existing.entries()) {
-                this.writeSlot(container, segment, statement, {
-                    // Together, the ones that are certain replace what was there before.
-                    status: isCertain && index === 0 ? "used" : "possible",
-                    assigned: {
-                        value: asCopy(found.value),
-                        place: placeIn(view, segment, place),
-                    },
-                    isDirect: place === undefined && !(blocks.length > 1 && view.isCopy),
-                    isOneOf: blocks.length > 1 && isCertain,
-                    definition: found.slot?.definition,
-                    source: view,
-                });
-            }
+            const { exists, value, slot } = lookup(view, segment);
+            this.writeSlot(container, segment, statement, {
+                status: exists === "yes" ? "used" : "possible",
+                assigned: { value: asCopy(value), place: placeIn(view, segment, place) },
+                isDirect: place === undefined,
+                definition: slot?.definition,
+                source: view,
+            });
         }
         return true;
     }
@@ -409,7 +363,6 @@ export class State {
             status,
             assigned,
             isDirect = false,
-            isOneOf,
             exists,
             definition,
             assignedKey,
@@ -418,7 +371,6 @@ export class State {
             status: Write["status"];
             assigned: Result;
             isDirect?: boolean;
-            isOneOf?: boolean;
             exists?: Write["exists"];
             definition?: Location | undefined;
             /** The key in the statement, if it has one for this. */
@@ -436,7 +388,7 @@ export class State {
             if (status === "skipped") {
                 value = before;
             } else if (found.exists !== "no") {
-                ({ value } = join([{ value: before }, assigned]));
+                ({ value } = join([{ value: before }, assigned], { statement, time: this.time }));
             }
         }
         const slot = container.write(segment, {
@@ -446,7 +398,6 @@ export class State {
             status,
             assigned,
             isDirect,
-            isOneOf,
             value,
             exists: existence,
         });

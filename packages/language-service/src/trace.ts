@@ -8,6 +8,7 @@ import {
     View,
     countUntil,
     fits,
+    isOwnChoice,
     lookup,
     normalizeIndex,
     type Origin,
@@ -125,10 +126,7 @@ export class Tracer {
                 if (write.status === "used") {
                     const replaced = concat(parts);
                     this.#work += replaced.steps.length;
-                    parts = [
-                        setStatus(without(replaced, steps), "replaced"),
-                        write.isOneOf ? setStatus(steps, "possible") : steps,
-                    ];
+                    parts = [setStatus(without(replaced, steps), "replaced"), steps];
                 } else {
                     parts.push(setStatus(steps, write.status));
                 }
@@ -146,7 +144,7 @@ export class Tracer {
     /** @param rest Path into what was assigned */
     #followAssigned(write: Write, rest: readonly Segment[], time: number): Steps {
         const { assigned, isDirect } = write;
-        const { value, place } = assigned ?? {};
+        const { value: whole, place } = assigned ?? {};
         if (place !== undefined) {
             const steps = this.#follow(place.view, [...place.path, ...rest]);
             // Without a step, only this statement is known.
@@ -159,7 +157,9 @@ export class Tracer {
         if (first === undefined) {
             return single(write, "used");
         }
-        if (value instanceof Unknown) {
+        const value =
+            whole instanceof Unknown ? whole.as(first.type === "index" ? "array" : "block") : whole;
+        if (whole instanceof Unknown && value === undefined) {
             return single(write, "possible");
         }
         if (!(value instanceof Container || value instanceof View)) {
@@ -176,7 +176,7 @@ export class Tracer {
         if (steps.steps.length === 0 && lookup(view, first).exists === "maybe") {
             return single(write, "possible");
         }
-        return value instanceof View ? addLink(steps, write) : steps;
+        return value instanceof View && !isOwnChoice(value) ? addLink(steps, write) : steps;
     }
 }
 

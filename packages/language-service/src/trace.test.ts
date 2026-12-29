@@ -152,8 +152,10 @@ describe("trace", () => {
             'possible ...ref("b")',
         ]);
         expect(await trace('"${$x}" = 1', "a")).toEqual(['possible "${$x}" = 1']);
-        expect(await trace("a = (x() => { b = 1 } | {})", "a.b")).toEqual([
-            "possible a = (x() => { b = 1 } | {})",
+        expect(await trace("a = (x() => { b = 1 } | {})", "a.b")).toEqual(["possible b = 1"]);
+        expect(await trace("a = (x() => { b = 1 } | y())", "a.b")).toEqual([
+            "possible b = 1",
+            "possible a = (x() => { b = 1 } | y())",
         ]);
         expect(await trace("...x()\na ?= 1", "a")).toEqual(["possible ...x()", "possible a ?= 1"]);
         expect(await trace("a = x()\na.b = 1", "a.b")).toEqual([

@@ -29,7 +29,12 @@ export class Reporter {
         this.#module = module;
     }
 
-    /** @returns The problem, or `undefined` if the document may not get there */
+    /**
+     * Reports something that makes the document invalid if it is evaluated. If only an evaluation
+     * could tell whether it is, such as in a branch of a resolver, it is a warning.
+     *
+     * @returns The problem, or `undefined` if there is none here
+     */
     report(
         frame: Frame,
         code: ProblemCode,
@@ -43,18 +48,19 @@ export class Reporter {
 
     /** Reports a problem at a range that is already short enough. */
     reportAt(
-        { isReached, isDeclaration }: Frame,
+        { isReached, isSilent = false, isDeclaration }: Frame,
         code: ProblemCode,
         reason: string,
         range: Range,
         severity: Severity = "error",
     ): Problem | undefined {
-        if (isReached !== "yes") {
+        if (isReached === "no" || isSilent) {
             return undefined;
         }
+        // Declarations are for tools, so nothing in one can make the document invalid.
+        const isCertain = isReached === "yes" && !isDeclaration;
         const problem: Problem = {
-            // Declarations are for tools, so nothing in one can make the document invalid.
-            severity: isDeclaration && severity === "error" ? "warning" : severity,
+            severity: severity === "error" && !isCertain ? "warning" : severity,
             code,
             reason,
             range,
@@ -89,7 +95,10 @@ export class Reporter {
     /** Reports that a container does not have something. */
     missing(view: View, segment: Segment, node: KeyComponent, frame: Frame): void {
         if (segment.type === "index") {
-            const reason = `Array index ${segment.index} is out of bounds for an array of length ${view.container.length}`;
+            const { length } = view.container;
+            const array =
+                length === undefined ? "each of the arrays" : `an array of length ${length}`;
+            const reason = `Array index ${segment.index} is out of bounds for ${array}`;
             this.report(frame, "eval.undefined-key", reason, node);
             return;
         }
@@ -334,15 +343,14 @@ function checkImported(
         return [];
     }
     const path = node.args[0] ?? node;
-    const isCertain = isReached === "yes";
     const { reason, range } = problem;
     // The error can be in a file that this one imports.
     const cause = problem.code === "import.has-errors" ? problem.related[0] : undefined;
     return [
         {
-            severity: isCertain ? "error" : "warning",
+            severity: isReached === "yes" ? "error" : "warning",
             code: "import.has-errors",
-            reason: `File ${quote(readPath(path, source))} cannot be imported, because it has an error${isCertain ? "" : ". This fails if the import is used"}`,
+            reason: `File ${quote(readPath(path, source))} cannot be imported, because it has an error`,
             range: shorten(path, source),
             related: [cause ?? { reason, range, file: imported.file }],
         },

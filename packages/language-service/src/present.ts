@@ -10,6 +10,7 @@ import type {
     Entry,
     Location,
     Occurrence,
+    PrimitiveValue,
     Range,
     Segment,
     TypeInfo,
@@ -25,6 +26,7 @@ import {
     namesIn,
     resolvePlace,
     type Place,
+    type Primitive,
     type StoredValue,
 } from "./values.ts";
 
@@ -131,14 +133,35 @@ class ArrayViewInfo implements ArrayInfo {
 /** @param time When to read a block or array that is not a view yet */
 export function present(value: StoredValue, time: number = Infinity): Value {
     if (value instanceof Unknown) {
-        return { kind: "unknown", kinds: value.kinds, types: value.types };
+        return presentUnknown(value);
     }
     if (value instanceof Container) {
         return present(new View(value, time));
     }
     if (value instanceof View) {
-        return value.kind === "block" ? new ViewInfo(value) : new ArrayViewInfo(value);
+        return presentView(value);
     }
+    return presentPrimitive(value);
+}
+
+function presentUnknown(value: Unknown): Value {
+    const { kinds, types, choice } = value;
+    const primitives = choice?.primitives;
+    const containers = [value.as("block"), value.as("array")].filter((view) => view !== undefined);
+    return {
+        kind: "unknown",
+        kinds,
+        types,
+        options: [...(primitives ?? []).map(presentPrimitive), ...containers.map(presentView)],
+        isComplete: primitives !== undefined && choice?.hasContainers === true,
+    };
+}
+
+function presentView(view: View): BlockInfo | ArrayInfo {
+    return view.kind === "block" ? new ViewInfo(view) : new ArrayViewInfo(view);
+}
+
+function presentPrimitive(value: Primitive): PrimitiveValue {
     if (value === null) {
         return { kind: "null", value };
     }

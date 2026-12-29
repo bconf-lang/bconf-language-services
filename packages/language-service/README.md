@@ -70,6 +70,8 @@ problem.fixes; // [{ title: "Change to http", edits: [{ range, text: "http" }] }
 // Values. `exists` is "yes", "no", or "maybe" if only an evaluation could tell.
 analysis.get([{ type: "key", name: "port" }]); // { exists: "yes", value: { kind: "int", value: 80 } }
 analysis.get([{ type: "key", name: "url" }]).value; // { kind: "unknown", kinds: [...] }
+// What depends on a condition has the values that it can be, such as 443 and 80.
+analysis.get([{ type: "key", name: "mode" }]).value.options;
 
 // Names. Every part of a path is an occurrence, such as `$ports` and `http` in `$ports.http`.
 const occurrence = analysis.occurrenceAt(41);

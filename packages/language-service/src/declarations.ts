@@ -55,6 +55,8 @@ export type CustomCall = {
     time: number;
     statement: StatementRef;
     isReached: Existence;
+    /** Whether nothing in it is reported. */
+    isSilent: boolean;
     isStatement: boolean;
     /** What it returns, which only gets its types if it is declared later. */
     result: Unknown;
@@ -192,7 +194,10 @@ function readDetails(
     };
     const expected = { data: DECLARATION_DETAILS[kind].data, isComplete: true };
     for (const finding of check(module, view, expected, budget)) {
-        const { path, isAboutKey } = finding;
+        const { path, isAboutKey, isAssumed } = finding;
+        if (isAssumed) {
+            continue;
+        }
         const isDetail = isAboutKey && path.length === 1;
         const reason = isDetail
             ? `Expected a detail of ${quote(kind)} but found ${quote(path[0])}`
@@ -324,7 +329,8 @@ export function checkCalls(module: Module, budget: Budget): Problem[] {
         // While a call is written, the parser adds what is missing.
         if (
             declaration?.isReached !== "yes" ||
-            call.isReached !== "yes" ||
+            call.isReached === "no" ||
+            call.isSilent ||
             call.node.args.some(({ type }) => type === "badExpression") ||
             syntax.isInterrupted(call.node)
         ) {

@@ -1,7 +1,7 @@
 // Compares values with types: a block with its `@schema`, and the arguments of declared functions.
 // `bconfjs` does the comparing, and this finds what in the document each mismatch is about.
 
-import type { BlockValue, Value as BconfValue } from "bconfjs";
+import { FloatValue, type BlockValue, type Value as BconfValue } from "bconfjs";
 import { describeMismatch, findMismatches, type Mismatch } from "bconfjs/tooling";
 import { describeKinds } from "./problems.ts";
 import {
@@ -18,16 +18,19 @@ import { MAX_SUGGESTIONS, closest, isPlain, suggest } from "./suggest.ts";
 import { quote, rangeOf } from "./syntax.ts";
 import { DataReader } from "./type-data.ts";
 import { TypeData, alternatives, typesInside } from "./type-info.ts";
-import type { Kind, Problem, Range, TypeInfo } from "./types.ts";
+import type { Existence, Kind, Problem, Range, TypeInfo } from "./types.ts";
 import {
+    ChoiceContainer,
+    Container,
     KIND_SAMPLES,
+    Unknown,
     View,
     fits,
     isDeclared,
+    isPrimitive,
     lookup,
     namesIn,
     type Budget,
-    type Container,
     type ReadValue,
     type Type,
 } from "./values.ts";
@@ -40,11 +43,24 @@ export type Finding = Mismatch & {
     /** Whether it is about the key, because it is missing or should not be there. */
     isAboutKey: boolean;
     isMissing: boolean;
-    /** Whether it is only wrong if a declaration is right. */
+    /**
+     * Whether it may not be wrong after all, because that depends on a condition or on whether a
+     * declaration is right.
+     */
     isAssumed: boolean;
+    /** What was compared, which is only a part of the value if that is one of a few. */
+    compared: Compared;
 };
 
-/** Finds everything in a value that certainly does not match a type. */
+/** A value and what it has to match. `path` is where it is in the whole value. */
+type Compared = {
+    value: ReadValue;
+    type: BlockValue;
+    path: Path;
+    start: Partial<Spot> | undefined;
+};
+
+/** Finds everything in a value that does not match a type, the certain ones first. */
 export function check(
     module: Module,
     value: ReadValue,
@@ -52,40 +68,242 @@ export function check(
     budget: Budget,
     start?: Origin,
 ): Finding[] {
-    const reader = new DataReader(budget);
-    const data = reader.read(value);
-    const mismatches = findMismatches(data, type, reader).flatMap((found) =>
-        refine(found, data, type, reader),
-    );
-    const assumed = new Set<Mismatch>();
-    for (const { path, value: unknown } of reader.unknown) {
-        for (const mismatch of checkKinds(type, path, unknown.kinds)) {
-            mismatches.push(mismatch);
-            if (isDeclared(unknown)) {
-                assumed.add(mismatch);
+    const { certain, possible } = new Checker(module, budget).check({
+        value,
+        type,
+        path: [],
+        start,
+    });
+    return [...certain, ...possible];
+}
+
+/** What does not match, and what may not. */
+type Findings = { certain: Finding[]; possible: Finding[] };
+
+class Checker {
+    #module: Module;
+    #budget: Budget;
+    /** The primitives that are known to match a type. */
+    #matching = new Map<BlockValue, Set<ReadValue>>();
+
+    constructor(module: Module, budget: Budget) {
+        this.#module = module;
+        this.#budget = budget;
+    }
+
+    check(compared: Compared): Findings {
+        const { value, type } = compared;
+        const reader = new DataReader(this.#budget);
+        const data = reader.read(value);
+        const certain = findMismatches(data, type, reader)
+            .flatMap((found) => refine(found, data, type, reader))
+            .map((mismatch) => this.#locate(mismatch, compared, false));
+        const possible: Finding[] = [];
+        for (const { path, block } of reader.partial) {
+            certain.push(...this.#findMissing(path, block, compared));
+        }
+        for (const { path, value: unknown } of reader.unknown) {
+            const found = this.#checkUnknown(path, unknown, compared);
+            certain.push(...found.certain);
+            possible.push(...found.possible);
+        }
+        for (const { path, block, name } of reader.optional) {
+            for (const inner of typesAlong(type, path)) {
+                // It is checked as if it was the only key, because nothing is known about others.
+                const only = { ...this.#part(path, compared), value: pick(block, name) };
+                const found = this.check({ ...only, type: inner.data });
+                possible.push(
+                    ...[...found.certain, ...found.possible].filter(
+                        (finding) => finding.path.length > only.path.length,
+                    ),
+                );
             }
         }
+        return { certain, possible: possible.map(assume) };
     }
-    return mismatches.map((mismatch) => {
+
+    /** Checks a value that is one of a few, or of which only the kind is known. */
+    #checkUnknown(path: Path, value: Unknown | View, compared: Compared): Findings {
+        const types = typesAlong(compared.type, path);
+        if (value instanceof Unknown) {
+            const wrong = checkKinds(types, path, value.kinds);
+            if (wrong.length > 0) {
+                return {
+                    certain: wrong.map((mismatch) =>
+                        this.#locate(mismatch, compared, isDeclared(value)),
+                    ),
+                    possible: [],
+                };
+            }
+        }
+        const { options, isComplete: hasAll } = listOptions(value);
+        if (types.length === 0 || options.length === 0 || this.#allMatch(options, types)) {
+            return { certain: [], possible: [] };
+        }
+        const start = this.#part(path, compared);
+        const found = types.flatMap((inner) =>
+            options.map((option) => {
+                const branch = findBranch(this.#module, start.start?.expression, option);
+                return this.check({
+                    value: option,
+                    type: inner.data,
+                    path: start.path,
+                    start: branch ? { ...start.start, ...branch, key: undefined } : start.start,
+                });
+            }),
+        );
+        const isCertain =
+            hasAll && found.length > 0 && found.every(({ certain }) => certain.length > 0);
+        const certain = found.flatMap((each) => each.certain);
+        const possible = found.flatMap((each) => each.possible);
+        return isCertain
+            ? { certain, possible }
+            : { certain: [], possible: [...certain, ...possible] };
+    }
+
+    /**
+     * Whether all of the values are primitives that match, which most of them do. The same ones are
+     * often compared many times, such as for every item of an array.
+     */
+    #allMatch(options: readonly ReadValue[], types: readonly TypeInfo[]): boolean {
+        return types.every(({ data }) => {
+            let known = this.#matching.get(data);
+            if (known === undefined) {
+                known = new Set();
+                this.#matching.set(data, known);
+            }
+            for (const option of options) {
+                if (!isPrimitive(option)) {
+                    return false;
+                }
+                if (!known.has(option)) {
+                    if (findMismatches(option, data).length > 0) {
+                        return false;
+                    }
+                    known.add(option);
+                }
+            }
+            return true;
+        });
+    }
+
+    /** Finds the keys that a block certainly does not have, although it may have others. */
+    #findMissing(path: Path, block: View, compared: Compared): Finding[] {
+        return typesAlong(compared.type, path).flatMap((type) =>
+            type.kind !== "block"
+                ? []
+                : type.keys
+                      .filter(
+                          ({ name, isOptional }) =>
+                              !isOptional && lookup(block, { type: "key", name }).exists === "no",
+                      )
+                      .map(({ name }) =>
+                          this.#locate(
+                              { path: [...path, name], expected: "a value", found: "nothing" },
+                              compared,
+                              false,
+                          ),
+                      ),
+        );
+    }
+
+    /** @returns Where a part of what is compared is */
+    #part(inner: Path, { value, path, start }: Compared): Pick<Compared, "path" | "start"> {
+        return {
+            path: [...path, ...inner],
+            start: inner.length === 0 ? start : spotOf(this.#module, value, inner, start),
+        };
+    }
+
+    #locate(mismatch: Mismatch, compared: Compared, isAssumed: boolean): Finding {
         const { path, expected, found } = mismatch;
         const isMissing = expected === "a value" && found === "nothing" && path.length > 0;
         const place = isMissing ? path.slice(0, -1) : path;
         return Object.assign(mismatch, {
-            spot:
-                value instanceof View
-                    ? locateValue(module, value, place, start)
-                    : {
-                          expression: undefined,
-                          statement: undefined,
-                          ...start,
-                          key: undefined,
-                          elsewhere: undefined,
-                      },
+            path: [...compared.path, ...path],
+            spot: spotOf(this.#module, compared.value, place, compared.start),
             isAboutKey: isMissing || expected === "nothing",
             isMissing,
-            isAssumed: assumed.has(mismatch),
+            isAssumed,
+            compared,
         });
-    });
+    }
+}
+
+/** @param start Where the value is, if it is only a part of something */
+function spotOf(
+    module: Module,
+    value: ReadValue,
+    path: Path,
+    start: Partial<Spot> | undefined,
+): Spot {
+    const spot = {
+        expression: undefined,
+        statement: undefined,
+        key: undefined,
+        elsewhere: undefined,
+        ...start,
+    };
+    return value instanceof View ? locateValue(module, value, path, spot) : spot;
+}
+
+function assume(finding: Finding): Finding {
+    finding.isAssumed = true;
+    return finding;
+}
+
+/** @returns A block with one of the keys of another one, which can have others */
+function pick(view: View, name: string): View {
+    const block = new Container("block");
+    block.isOpen = true;
+    const segment = toSegment(name);
+    const { write, value } = lookup(view, segment);
+    if (write !== undefined) {
+        block.write(segment, { ...write, value, exists: "yes" });
+    }
+    return new View(block, view.time);
+}
+
+/** @returns The values that one can be, and whether it is certainly one of them */
+function listOptions(value: Unknown | View): { options: ReadValue[]; isComplete: boolean } {
+    if (value instanceof View) {
+        const { container } = value;
+        const options = container instanceof ChoiceContainer ? container.options : [];
+        return { options: options.map(({ view }) => view), isComplete: true };
+    }
+    const { primitives, containers = [], hasContainers = false } = value.choice ?? {};
+    return {
+        options: [...(primitives ?? []), ...containers.map(({ view }) => view)],
+        isComplete: primitives !== undefined && hasContainers,
+    };
+}
+
+/** @returns The branch of a resolver that has a value */
+function findBranch(
+    module: Module,
+    expression: Spot["expression"],
+    value: ReadValue,
+): Pick<Spot, "expression"> | undefined {
+    if (expression?.type !== "resolver") {
+        return undefined;
+    }
+    for (const { value: node } of expression.branches) {
+        const inner = findBranch(module, node, value);
+        if (inner !== undefined) {
+            return inner;
+        }
+        const result = module.results.get(node)?.value ?? ("value" in node ? node.value : null);
+        const isFound =
+            value instanceof View
+                ? value.container === (result instanceof View ? result.container : result)
+                : value instanceof FloatValue
+                  ? value.value === result
+                  : value === result;
+        if (isFound) {
+            return { expression: node };
+        }
+    }
+    return undefined;
 }
 
 /**
@@ -152,10 +370,18 @@ function typesAlong(type: BlockValue, path: Path): readonly TypeInfo[] {
     );
 }
 
-/** Checks a value of which only the kind is known, such as the result of `env()`. */
-export function checkKinds(type: BlockValue, path: Path, kinds: readonly Kind[]): Mismatch[] {
+/**
+ * Checks a value of which only the kind is known, such as the result of `env()`.
+ *
+ * @param path Where it is
+ */
+export function checkKinds(
+    types: readonly TypeInfo[],
+    path: Path,
+    kinds: readonly Kind[],
+): Mismatch[] {
     const [first = "null"] = kinds;
-    return typesAlong(type, path)
+    return types
         .filter((inner) => !inner.kinds.some((kind) => kinds.includes(kind)))
         .flatMap(({ data }) => findMismatches(KIND_SAMPLES[first], data).slice(0, 1))
         .map(({ expected }) => ({ path: [...path], expected, found: describeKinds(kinds) }));
@@ -170,7 +396,7 @@ export type SchemaRecord = {
     /** What to mark if there is nothing better, which is the name of the directive. */
     range: Range;
     /** Whether the document certainly gets there. */
-    isReached: boolean;
+    isReached: Existence;
 };
 
 /**
@@ -185,7 +411,7 @@ export function checkSchemas(
 ): Problem[] {
     const problems: Problem[] = [];
     for (const { container, type, range: directive, isReached } of module.schemas) {
-        if (!isReached) {
+        if (isReached === "no") {
             continue;
         }
         const view = new View(container, module.end);
@@ -195,7 +421,7 @@ export function checkSchemas(
                 continue;
             }
             const problem: Problem = {
-                severity: isAssumed ? "warning" : "error",
+                severity: isAssumed || isReached === "maybe" ? "warning" : "error",
                 code: "eval.schema-mismatch",
                 reason: describeMismatch(finding),
                 range: rangeOfSpot(module, spot, isAboutKey ? "key" : "value") ?? directive,
@@ -203,14 +429,14 @@ export function checkSchemas(
             };
             if (problems.length < MAX_SUGGESTIONS) {
                 if (isMissing) {
-                    suggestKey(problem, finding, module, view, type);
+                    suggestKey(problem, finding, module);
                 } else {
-                    suggestValue(problem, finding, module, type);
+                    suggestValue(problem, finding, module);
                 }
             }
             problems.push(problem);
         }
-        problems.push(...findDeprecated(module, view, type, budget));
+        problems.push(...findDeprecated(module, view, type.data, budget));
     }
     // A value can be in several blocks that have a schema.
     const seen = new Set<string>();
@@ -225,12 +451,10 @@ export function checkSchemas(
 /** Adds the key that a missing one may be written as by mistake. */
 function suggestKey(
     problem: Problem,
-    { path }: Finding,
+    { path, compared: { value: view, type, path: start } }: Finding,
     module: Module,
-    view: View,
-    { data }: Type,
 ): void {
-    const place = path.slice(0, -1);
+    const place = path.slice(start.length, -1);
     const name = path.at(-1);
     let block: ReadValue = view;
     for (const part of place) {
@@ -240,10 +464,14 @@ function suggestKey(
         }
         block = lookup(block, segment).value;
     }
-    if (!(block instanceof View) || typeof name !== "string" || !isPlain(name)) {
+    if (
+        !(block instanceof View && view instanceof View) ||
+        typeof name !== "string" ||
+        !isPlain(name)
+    ) {
         return;
     }
-    const types = typesAlong(data, place).flatMap(alternatives);
+    const types = typesAlong(type, place).flatMap(alternatives);
     const known = new Set(types.flatMap(({ keys }) => keys.map((key) => key.name)));
     const similar = closest(
         name,
@@ -264,15 +492,14 @@ function suggestKey(
 /** Adds the string that was probably meant, if only a few are allowed. */
 function suggestValue(
     problem: Problem,
-    { path, spot: { expression, elsewhere } }: Finding,
+    { path, spot: { expression, elsewhere }, compared }: Finding,
     { syntax: { source } }: Module,
-    { data }: Type,
 ): void {
     const [chunk, ...others] = expression?.type === "string" ? expression.chunks : [];
     if (chunk?.type !== "textChunk" || others.length > 0 || elsewhere !== undefined) {
         return;
     }
-    const allowed = typesAlong(data, path)
+    const allowed = typesAlong(compared.type, path.slice(compared.path.length))
         .flatMap(({ values = [] }) => values)
         .filter((value) => typeof value === "string");
     const similar = closest(source.slice(chunk.start, chunk.end), allowed);
@@ -305,9 +532,10 @@ function mentionsDeprecated(data: BconfValue): boolean {
 
 function findDeprecated(
     module: Module,
-    view: View,
-    { data: type }: Type,
+    whole: ReadValue,
+    type: BlockValue,
     budget: Budget,
+    start?: Partial<Spot>,
 ): Problem[] {
     if (!mentionsDeprecated(type)) {
         return [];
@@ -315,7 +543,7 @@ function findDeprecated(
     const reader = new DataReader(budget);
     const problems: Problem[] = [];
     const report = (path: Path, { description }: TypeInfo, value?: BconfValue): void => {
-        const spot = locateValue(module, view, path);
+        const spot = spotOf(module, whole, path, start);
         const range = rangeOfSpot(module, spot, value === undefined ? "key" : "value");
         if (range !== undefined && spot.elsewhere === undefined) {
             const name = quote(value === undefined ? path.at(-1) : value);
@@ -330,11 +558,14 @@ function findDeprecated(
         }
     };
     const visit = (value: BconfValue, outer: TypeInfo, path: Path): void => {
-        if (reader.isUnknown(value) || !mentionsDeprecated(outer.data)) {
+        if (!mentionsDeprecated(outer.data)) {
             return;
         }
         if (outer.isDeprecated && typeof path.at(-1) === "string") {
             report(path, outer);
+            return;
+        }
+        if (reader.isUnknown(value)) {
             return;
         }
         if (outer.kind === "union") {
@@ -364,6 +595,16 @@ function findDeprecated(
             }
         }
     };
-    visit(reader.read(view), new TypeData(type, true), []);
+    visit(reader.read(whole), new TypeData(type, true), []);
+    for (const { path, value } of reader.unknown) {
+        const place = spotOf(module, whole, path, start);
+        for (const { data } of typesAlong(type, path)) {
+            for (const option of listOptions(value).options) {
+                const branch = findBranch(module, place.expression, option);
+                const inner = branch ? { ...place, ...branch, key: undefined } : place;
+                problems.push(...findDeprecated(module, option, data, budget, inner));
+            }
+        }
+    }
     return problems;
 }

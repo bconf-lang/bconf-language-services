@@ -33,6 +33,9 @@ them is not known, and is never an error. If an `@declare` says what a function 
 to use the result as something else. To check imports, the files that a document imports are read from
 your disk.
 
+If a condition decides which value something has, hovers and completion show what all of them have. A
+mistake in only one of the branches is a warning.
+
 ## Lint rules
 
 | Rule                        | Reported as | What it reports                                                                                                      |

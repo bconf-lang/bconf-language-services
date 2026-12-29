@@ -28,6 +28,7 @@ import { ANY, BUILTIN_TYPES, STRUCTURE, detailsOf, kindOf } from "./type-info.ts
 import type { Location, Segment, TypeKind } from "./types.ts";
 import {
     ANYTHING,
+    ChoiceContainer,
     Container,
     Unknown,
     View,
@@ -42,6 +43,7 @@ import {
     placeIn,
     type Budget,
     type Found,
+    type Origin,
     type Primitive,
     type ReadValue,
     type Result,
@@ -232,7 +234,7 @@ export class SyntaxReader {
                     entry.exists === "yes" &&
                     entry.value instanceof Unknown &&
                     !isDeclared(entry.value)
-                        ? checkKinds(detailsOf(kind).data, [name], entry.value.kinds)
+                        ? checkKinds(detailsOf(kind).typesOf(name), [name], entry.value.kinds)
                         : [];
                 if (mismatch !== undefined) {
                     const spot = locateValue(module, view, [name], { expression: node, statement });
@@ -246,7 +248,12 @@ export class SyntaxReader {
                     return false;
                 }
                 const before = entries.get(name);
-                entries.set(name, entry.exists === "maybe" ? orElse(before, entry) : entry);
+                entries.set(
+                    name,
+                    entry.exists === "maybe"
+                        ? orElse(before, entry, { statement, time: state.time })
+                        : entry,
+                );
             }
         }
         if (!(view instanceof View && isComplete(view))) {
@@ -311,6 +318,9 @@ export class SyntaxReader {
         }
 
         const view = value instanceof Container ? state.view(value) : value;
+        if (view.container instanceof ChoiceContainer) {
+            return { value: UNKNOWN_BLOCK };
+        }
         if (view.kind === "array") {
             const { length } = view.container;
             if (length === undefined || !budget.take(length)) {
@@ -733,7 +743,13 @@ export class SyntaxReader {
 
         if (contents.exists !== "no" && contents.value !== null) {
             const added = entryOf(type, "contents", { value: type });
-            block.contents = added.exists === "maybe" ? orElse(block.contents, added) : added;
+            block.contents =
+                added.exists === "maybe"
+                    ? orElse(block.contents, added, {
+                          statement: frame.statement,
+                          time: state.time,
+                      })
+                    : added;
         }
     }
 
@@ -906,10 +922,10 @@ function entryOf(view: View, name: string, { place }: Result): EntryResult {
 }
 
 /** @returns An entry that may be replaced with another one */
-function orElse(before: EntryResult | undefined, after: EntryResult): EntryResult {
+function orElse(before: EntryResult | undefined, after: EntryResult, origin: Origin): EntryResult {
     return before === undefined || before.exists === "maybe"
         ? { ...after, exists: "maybe" }
-        : { value: join([before, after]).value, exists: "yes" };
+        : { value: join([before, after], origin).value, exists: "yes" };
 }
 
 /** @returns Whether a name is in the entry `optional` of a type */

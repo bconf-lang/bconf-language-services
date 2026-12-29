@@ -25,7 +25,7 @@ features.
   document with every custom function and environment variable. The service goes through the syntax
   tree itself, continues after errors, and treats what it cannot know as unknown.
 - **Unknown is never a problem.** When only an evaluation could tell whether something is wrong, it
-  reports nothing.
+  reports nothing. What is certainly wrong, but in a part that may not be used, is a warning.
 - **It reuses `bconfjs`** for everything that does not depend on this: the parser, the built-in
   modifiers, and comparing values with types. The built-in directives are written again, because the
   ones in `bconfjs` are asynchronous and need values that are completely known. Tests compare what both
@@ -95,15 +95,19 @@ be certain or only possible, such as a `?=` on a key that may exist, or a statem
 depends on an unknown condition. When the key itself is not known, such as in `"${env("NAME")}" = 1`, it
 may have changed every key of the block.
 
-A value can also be known to be **one of a few blocks**, such as what `(eq($env, "production") => $prod | {})`
-gives. Spreading it copies the keys of all of them, where each key can have any of its values, and may not
-exist if one of the blocks does not have it. The other keys of the target stay as they were.
+A value can also be known to be **one of a few**, such as what `(eq($env, "production") => $prod | $dev)`
+gives. If all of them are blocks, it is a block like any other for everything that reads it. A key can then
+have each of their values, only may exist if one of them does not have it, and does not exist if none of
+them does. Arrays work the same way. This is a `ChoiceContainer`, which only looks up what is read. If it
+can also be something else, it is an unknown value that lists what it can be, and reading a key looks at
+its blocks.
 
 Files that import each other cannot all be evaluated before each other. What is found out about the
 others while one of them is analyzed is only used for that one, so that the result does not depend on
 which file was opened first.
 
-Problems are only reported for parts that are certainly evaluated. An error leaves an unknown value
+Only parts that are certainly evaluated can have errors. In one that may be evaluated, such as a branch of a
+resolver, the same mistakes are warnings, and a part that is never evaluated has none. An error leaves an unknown value
 behind, so that one mistake is one problem. For the same reason, `syntax.ts` parses a document with a
 missing quote again as if it were there, because everything after it would be inside out otherwise.
 
@@ -117,7 +121,8 @@ are any. This is why a schema with an unknown part can still find mistakes in th
 Schemas are compared once everything in a file was evaluated, with the blocks as they are at the end.
 A value is turned into data for that, in which the parts that are not known are marked, and
 `findMismatches` leaves them out. Where only the kind is known, such as for `env()`, only the kind is
-compared. Each mismatch has a path, and `locate.ts` follows the writes along the path to the text that
+compared. If a value is one of a few, each of them is compared by itself: it is an error if none of them
+matches, and a warning at the ones that do not otherwise. Each mismatch has a path, and `locate.ts` follows the writes along the path to the text that
 set the value. If that is in another file, the import is marked, and the place in the other file is
 related to it. While a bracket or quote is open, nothing is compared, because the rest of the document
 is in the wrong block.
@@ -133,8 +138,8 @@ A key belongs to the block that it is written in, also if a spread or import bri
 Each write has the key that its value is from, so the `definitions` of a key that is read are the ones that
 give it its value. `definition` is simpler: it is where the name was written first, for going there.
 
-There can be more than one of the `definitions`, because a resolver can result in one of a few blocks, which
-an unknown value has as its `candidates`. `NameGroups` puts them together, and everything in one group is the
+There can be more than one of the `definitions`, because a resolver can result in one of a few blocks.
+`NameGroups` puts them together, and everything in one group is the
 same name.
 
 `Workspace.references()` and `rename()` use a `Snapshot`, which has its own workspace that reads every file
