@@ -26,7 +26,7 @@ import {
     stopServer,
 } from "./client.ts";
 
-beforeAll(startServer);
+beforeAll(() => startServer());
 afterAll(stopServer);
 
 /** @returns The text in a range, of an open document or of `base.bconf` */

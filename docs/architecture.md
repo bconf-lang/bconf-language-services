@@ -44,6 +44,8 @@ workspace.ts  which files there are, and what is kept
                                ├─ builtins.ts    ref(), len(), ...
                                ├─ state.ts       what is kept about a file, and how statements change it
                                └─ values.ts      blocks and arrays, and reading them at any time
+
+remote.ts     downloads the remote files that were allowed, for a tool that wants that
 ```
 
 All of this is synchronous. Only reading files can take time: `Workspace` evaluates a file with the
@@ -114,8 +116,34 @@ so that a viewer of Markdown does not load an image that a file names.
 
 - **Environment variables are never read.** The result of `env()` is unknown, so that a secret cannot
   end up in a hover or a log.
-- **Remote files are not loaded**, because opening a document should not make requests. An import of
-  one is marked, and its values are unknown. The same goes for files on another computer, and for ones
-  that are far too large.
+- **Nothing is downloaded unless the user allows it**, so that opening a document makes no requests.
+  An import of a remote file is marked, and its values are unknown until then. Files on another computer
+  are never read, and ones that are far too large are left out.
 - **Custom functions are never run.** They are described with `@declare`. A call to one that is not
   declared is a warning and not an error, because the application may still provide it.
+
+### Remote files
+
+A `Workspace` never makes a request. It asks its `FileHost`, which can say that loading a file needs
+permission. `RemoteFiles` in the service is what a host can use for URLs, and `remote.ts` is the only
+code that makes requests:
+
+- What is allowed is a list of URLs, and nothing shorter, such as a host. A URL can have values from
+  other files in it, as in `@import "https://example.com/?key=${$key}"`, so a person has to have seen
+  the whole URL. A URL with a user name or password is never requested.
+- The list comes from the settings of the user. Another editor passes it in `allowedImports`, as an
+  initialization option or in the settings under `bconf`, and has to make sure that a project cannot set
+  it. The extension only reads what the user set for themselves, and passes nothing in a workspace that
+  is not trusted.
+- Redirects are followed one at a time, and each URL has to be allowed before it is requested. What a
+  remote file imports needs permission like any other import.
+- A request is a `GET` without cookies or credentials, with a timeout. Its body is only read up to the
+  same size as a file on the disk.
+- Downloads are kept in memory until the server stops, or `bconf.reloadRemoteImports` is run. What was
+  downloaded is not used anymore once its URL, or one that redirected to it, is not allowed, and a
+  download that still runs is stopped.
+
+Requests about a document, such as a hover, wait until what it imports is downloaded or has failed.
+
+The code lenses and quick fixes that allow a URL run a command of the editor, which only the extension
+has, because the server keeps no settings.

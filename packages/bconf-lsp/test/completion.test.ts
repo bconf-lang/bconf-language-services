@@ -6,7 +6,7 @@ import {
 } from "vscode-languageserver/node";
 import { connection, open, startServer, stopServer } from "./client.ts";
 
-beforeAll(startServer);
+beforeAll(() => startServer());
 afterAll(stopServer);
 
 async function complete(marked: string): Promise<CompletionItem[]> {

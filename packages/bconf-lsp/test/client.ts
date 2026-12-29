@@ -34,7 +34,7 @@ export let folder: string;
 /** The open documents by their URI. */
 export const documents = new Map<string, TextDocument>();
 
-export async function startServer(): Promise<void> {
+export async function startServer(initializationOptions?: object): Promise<void> {
     folder = await mkdtemp(join(tmpdir(), "bconf-lsp-"));
     await writeFile(join(folder, "base.bconf"), BASE);
     server = spawn(process.execPath, [MAIN], {
@@ -48,6 +48,7 @@ export async function startServer(): Promise<void> {
     connection.listen();
     initialized = await connection.sendRequest(InitializeRequest.type, {
         processId: process.pid,
+        initializationOptions,
         rootUri: null,
         capabilities: {
             textDocument: { completion: { completionItem: { snippetSupport: true } } },
@@ -68,11 +69,11 @@ export type Opened = { textDocument: { uri: string }; position: Position; docume
  * Opens a document next to `base.bconf`. The position is where `|` is in the text, or `‸` for text
  * that has a `|` of its own.
  */
-export async function open(marked: string): Promise<Opened> {
+export async function open(marked: string, name?: string): Promise<Opened> {
     const offset = marked.indexOf(marked.includes("‸") ? "‸" : "|");
     const text = offset === -1 ? marked : marked.slice(0, offset) + marked.slice(offset + 1);
     count += 1;
-    const uri = pathToFileURL(join(folder, `test${count}.bconf`)).href;
+    const uri = pathToFileURL(join(folder, name ?? `test${count}.bconf`)).href;
     const document = TextDocument.create(uri, "bconf", 1, text);
     documents.set(uri, document);
     await connection.sendNotification(DidOpenTextDocumentNotification.type, {

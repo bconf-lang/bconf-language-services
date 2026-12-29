@@ -19,16 +19,21 @@ export async function definition(
     const occurrence = analysis.occurrenceAt(offset);
     if (occurrence !== undefined) {
         const target = occurrence.definition;
-        const document = target && (await load(target.file));
+        const document = target && (await loadLocal(target.file, load));
         return target && document
             ? { uri: document.uri, range: toRange(target.range, document) }
             : null;
     }
 
     const file = importAt(analysis, offset)?.file;
-    const document = file === undefined ? undefined : await load(file);
+    const document = file === undefined ? undefined : await loadLocal(file, load);
     const start = { line: 0, character: 0 };
     return document ? { uri: document.uri, range: { start, end: start } } : null;
+}
+
+/** @returns The text of a file that the editor can open, which a remote one is not */
+async function loadLocal(file: string, load: Load): Promise<TextDocument | undefined> {
+    return /^https?:/i.test(file) ? undefined : load(file);
 }
 
 /** @returns The import whose path is at an offset */
@@ -56,7 +61,15 @@ export function documentLinks(
     target: (file: string) => string | undefined,
 ): DocumentLink[] {
     return analysis.imports.flatMap(({ path, file, status }) => {
-        const isString = analysis.nodesAt(path.from).some(({ type }) => type === "string");
+        const isRemote = /^https?:/i.test(file ?? "");
+        // Following a link to a URL with values in it would send them to its host.
+        const isString = analysis
+            .nodesAt(path.from)
+            .some(
+                (node) =>
+                    node.type === "string" &&
+                    (!isRemote || node.chunks.every(({ type }) => type !== "embeddedValueChunk")),
+            );
         const address =
             file !== undefined && status !== "not-found" && status !== "unknown" && isString
                 ? target(file)

@@ -129,8 +129,13 @@ export function codeSpan(text: string): string {
     return `${fence}${pad}${code}${pad}${fence}`;
 }
 
+/** @returns Text that means nothing in Markdown */
+export function escapeMarkdown(text: string): string {
+    return text.replaceAll(/[\\`*_{}[\]<>()#+\-.!|~]/g, "\\$&");
+}
+
 export function link(label: string, url: string): string {
-    const text = label.replaceAll(/[\\`*_{}[\]<>()#+\-.!|~]/g, "\\$&");
+    const text = escapeMarkdown(label);
     const target = url.replaceAll(
         /[\s()<>\\]/g,
         (char) => `%${char.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`,

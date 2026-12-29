@@ -19,9 +19,27 @@ It also has:
   directives, with help for the arguments of a modifier
 - highlighting of every use of a variable or key, an outline, and folding ranges
 
-It never reads environment variables, makes a request, or runs custom modifiers and directives. What
-depends on them is not known, and is never reported as a problem. Documents are not checked against
-`@type` and `@schema` yet.
+It never reads environment variables or runs custom modifiers and directives. What depends on them is
+not known, and is never reported as a problem. Documents are not checked against `@type` and `@schema`
+yet.
+
+## Remote imports
+
+The server makes no requests unless you allow them, so the values of an import such as
+`@import "https://example.com/app.bconf"` are unknown at first. The list `allowedImports` says what may
+be downloaded:
+
+```json
+{ "allowedImports": ["https://example.com/app.bconf"] }
+```
+
+Each entry allows one URL. There is no way to allow a whole host, because a file can put values from
+other files into a URL.
+
+Set it in the initialization options of your editor, or in its settings under `bconf`, which are sent
+with `workspace/didChangeConfiguration`. Only put it where a project cannot change it. Every redirect
+and every import in a remote file needs to be allowed too. Downloads are kept until the server stops,
+and the command `bconf.reloadRemoteImports` gets them again. Proxies are not supported.
 
 ## Use it in an editor
 
@@ -62,6 +80,20 @@ tls = $ports.https
 url = "http://\${env("HOST")}"`,
 );
 const analysis = await workspace.analyze("file:///app/main.bconf");
+```
+
+A workspace never downloads anything. A host that should can use `RemoteFiles`, which only downloads
+the URLs that it is told to allow:
+
+```js
+import { RemoteFiles, Workspace } from "bconf-lsp/service";
+
+const remote = new RemoteFiles();
+// Only what a person allowed, one URL at a time.
+remote.allow(["https://example.com/app.bconf"]);
+const workspace = new Workspace({
+    read: (file) => (/^https?:/i.test(file) ? remote.read(file) : { status: "not-found" }),
+});
 ```
 
 An analysis is about one version of a file, and never changes. `open()`, `close()` and `refresh()`

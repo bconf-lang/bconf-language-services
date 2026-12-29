@@ -1,5 +1,7 @@
 import { TextDocument } from "vscode-languageserver-textdocument";
 import {
+    CodeActionKind,
+    CodeLensRefreshRequest,
     DiagnosticSeverity,
     DiagnosticTag,
     DidChangeWatchedFilesNotification,
@@ -10,7 +12,14 @@ import {
     type InitializeParams,
     type InitializeResult,
 } from "vscode-languageserver/node";
-import { Workspace, type Analysis, type Problem } from "../service/index.ts";
+import {
+    RemoteFiles,
+    Workspace,
+    type Analysis,
+    type FileResult,
+    type Problem,
+} from "../service/index.ts";
+import { RELOAD_COMMAND, codeActions, codeLenses, explainProblem } from "./allow.ts";
 import { complete } from "./completion.ts";
 import { DISK, toFile } from "./files.ts";
 import { hover, type Load } from "./hover.ts";
@@ -31,11 +40,23 @@ const SEVERITIES = {
  */
 export function startServer(connection: Connection, { version }: { version: string }): void {
     const documents = new TextDocuments(TextDocument);
-    const workspace = new Workspace(DISK);
+    const remote = new RemoteFiles();
+    const workspace = new Workspace({
+        read: (file): FileResult | Promise<FileResult> =>
+            /^https?:/i.test(file) ? remote.read(file) : DISK.read(file),
+    });
     let canWatchFiles = false;
     let hasSnippets = false;
+    let canRefreshLenses = false;
+    /** Whether the editor can keep what the user allows. */
+    let canAllowImports = false;
 
-    connection.onInitialize(({ capabilities }: InitializeParams): InitializeResult => {
+    connection.onInitialize((params: InitializeParams): InitializeResult => {
+        const { capabilities } = params;
+        const options = params.initializationOptions as InitializationOptions | undefined;
+        remote.allow(toStrings(options?.allowedImports));
+        canAllowImports = options?.canAllowImports === true;
+        canRefreshLenses = capabilities.workspace?.codeLens?.refreshSupport ?? false;
         canWatchFiles = capabilities.workspace?.didChangeWatchedFiles?.dynamicRegistration ?? false;
         hasSnippets =
             capabilities.textDocument?.completion?.completionItem?.snippetSupport ?? false;
@@ -54,6 +75,9 @@ export function startServer(connection: Connection, { version }: { version: stri
                 documentLinkProvider: {},
                 completionProvider: { triggerCharacters: [".", "$", "@", '"', "'"] },
                 signatureHelpProvider: { triggerCharacters: ["(", ","] },
+                codeLensProvider: {},
+                codeActionProvider: { codeActionKinds: [CodeActionKind.QuickFix] },
+                executeCommandProvider: { commands: [RELOAD_COMMAND] },
             },
             serverInfo: { name: "bconf-lsp", version },
         };
@@ -79,7 +103,10 @@ export function startServer(connection: Connection, { version }: { version: stri
                     uri: document.uri,
                     version: document.version,
                     diagnostics: analysis.problems.map((problem) =>
-                        toDiagnostic(problem, document),
+                        toDiagnostic(
+                            { ...problem, reason: explainProblem(analysis, problem, remote) },
+                            document,
+                        ),
                     ),
                 });
             }
@@ -97,6 +124,30 @@ export function startServer(connection: Connection, { version }: { version: stri
                 .map(check),
         );
     }
+
+    /** Checks everything again after what can be downloaded changed. */
+    async function refresh(): Promise<void> {
+        await checkOpen(workspace.refresh());
+        if (canRefreshLenses) {
+            await connection.sendRequest(CodeLensRefreshRequest.type);
+        }
+    }
+
+    connection.onDidChangeConfiguration(async ({ settings }) => {
+        const bconf = (settings as { bconf?: InitializationOptions } | null)?.bconf;
+        // Some editors send this about other things, or without the settings.
+        if (bconf !== undefined) {
+            remote.allow(toStrings(bconf.allowedImports));
+            await refresh();
+        }
+    });
+
+    connection.onExecuteCommand(async ({ command }) => {
+        if (command === RELOAD_COMMAND) {
+            remote.reload();
+            await refresh();
+        }
+    });
 
     /**
      * Answers a request about a document with what is known about the text that it has now. The
@@ -168,6 +219,28 @@ export function startServer(connection: Connection, { version }: { version: stri
         ),
     );
 
+    const analyze = (file: string): Promise<Analysis | undefined> => workspace.analyze(file);
+
+    connection.onCodeLens(({ textDocument }) =>
+        answer(textDocument.uri, (analysis, document) =>
+            codeLenses({ analysis, document, remote, analyze, canAllow: canAllowImports }),
+        ),
+    );
+
+    connection.onCodeAction(({ textDocument, context }) =>
+        answer(textDocument.uri, (analysis, document) =>
+            canAllowImports
+                ? codeActions({
+                      analysis,
+                      document,
+                      diagnostics: context.diagnostics,
+                      remote,
+                      analyze,
+                  })
+                : [],
+        ),
+    );
+
     documents.onDidChangeContent(({ document }) =>
         checkOpen(workspace.open(toFile(document.uri), document.getText())),
     );
@@ -188,6 +261,18 @@ export function startServer(connection: Connection, { version }: { version: stri
 
     documents.listen(connection);
     connection.listen();
+}
+
+/** What an editor can set when it starts the server, and in the settings under `bconf`. */
+type InitializationOptions = {
+    /** The URLs and hosts that may be downloaded, such as `https://example.com/*`. */
+    allowedImports?: unknown;
+    /** Whether the editor runs `bconf.allowImport`, which only its own extension does. */
+    canAllowImports?: unknown;
+};
+
+function toStrings(value: unknown): string[] {
+    return Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
 }
 
 function describe(error: unknown): string {

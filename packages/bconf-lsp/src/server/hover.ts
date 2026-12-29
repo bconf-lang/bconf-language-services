@@ -8,7 +8,7 @@ import {
     type Occurrence,
     type TracedStatement,
 } from "../service/index.ts";
-import { codeBlock, codeSpan, describeEntry, link } from "./format.ts";
+import { codeBlock, codeSpan, describeEntry, escapeMarkdown, link } from "./format.ts";
 import { writeSignature } from "./signature.ts";
 
 /** How many of the statements that a value comes from are listed. */
@@ -124,7 +124,10 @@ async function describeOrigin(
         if (target !== undefined) {
             const line = target.positionAt(range.from).line + 1;
             const name = file === analysis.file ? "line " : `${fileName(file)}:`;
-            place = ` (${link(`${name}${line}`, `${target.uri}#L${line}`)})`;
+            const label = `${name}${line}`;
+            // Editors cannot open a remote file, and a browser would download it once more.
+            const isRemote = /^https?:/i.test(target.uri);
+            place = ` (${isRemote ? escapeMarkdown(label) : link(label, `${target.uri}#L${line}`)})`;
         }
         lines.push(`- ${STATUSES[status]} ${codeSpan(source)}${place}`);
     }
