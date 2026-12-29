@@ -1,9 +1,6 @@
 import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
-import { resolveImport, type FileHost } from "../service/index.ts";
-
-/** Bytes of a file. A larger one is not a configuration that somebody wrote. */
-const MAX_SIZE = 5_000_000;
+import { MAX_SIZE, resolveImport, type FileHost } from "../service/index.ts";
 
 /**
  * @param uri What an editor calls a document
