@@ -26,14 +26,72 @@ other tool gets the same features.
   modifiers, and reading and checking types.
 
 What the service says a value is has to be what `bconfjs` evaluates it to. A test compares both for
-the examples in the spec, wherever the service claims to know the value.
+every example in the spec, wherever the service claims to know the value, and checks that there is no
+error in what `bconfjs` accepts.
+
+### How a file is evaluated
+
+Each file goes through these steps once, and the result is kept until the file or something that it
+imports changes. Then only that file and the ones that import it are evaluated again.
+
+```
+source ─ syntax.js ─ evaluate.js ─ problems.js ─ analysis.js
+                          │                          └─ trace.js
+                          ├─ state.js      what was written, and when
+                          ├─ directives.js @import, @export, ...
+                          └─ builtins.js   ref(), len(), ...
+```
+
+`evaluate.js` goes through the statements in the order in which `bconfjs` evaluates them. It does not
+change values. Every key, variable and item is a **slot** with a list of its **writes**, each of which
+has a time and the statement that made it. This one list answers several questions:
+
+- The value at a position is the last write before the time of that position, so a value can be read as
+  it was at any place in the document.
+- A copy, a spread or an import is a **view** of a block at a time, which costs nothing until a part of
+  it is read.
+- Where a value comes from is found by following its writes back, only when somebody asks.
+
+What is not known is part of this. An **unknown** value has the kinds that it can still be. A write can
+be certain or only possible, such as a `?=` on a key that may exist, or a statement in a branch that
+depends on an unknown condition. When the key itself is not known, such as in `"${env("NAME")}" = 1`, it
+may have changed every key of the block.
+
+Problems are only reported for parts that are certainly evaluated. An error leaves an unknown value
+behind, so that one mistake is one problem.
+
+### What the service cannot know
+
+- The results of `env()`, of custom modifiers and directives, and of `@type`.
+- What is in a file that could not be loaded.
+- A statement with a syntax error, and the values that depend on it. While one is being written, a name
+  that is mentioned in it is not reported as undefined or unused.
+- Where a value comes from beyond a limit, and the values in documents that copy or build far more than
+  anybody writes. These limits keep it fast for every document.
+
+### Adding to it
+
+- Something that needs names or values, such as finding references or completion, only needs
+  `Analysis`. Its `occurrences` are every part of every path in the document, with the variable and the
+  value of each one.
+- Directives are in the `DIRECTIVES` map in `directives.js`. A directive gets its unevaluated
+  arguments, and returns its result. `createContext()` in `functions.js` makes a context for the
+  directives of `bconfjs`, so that they check their own arguments.
+- A problem goes through `Reporter`, which knows whether the statement is evaluated at all.
+
+## The server
+
+The server holds a `Workspace` and publishes the problems of open documents. A document that is open
+is used instead of the file on the disk. When a file changes, every open document that imports it is
+checked again. Editors that can watch files say when one changes on the disk, and saving a document
+also reads the others again.
 
 ## Safety
 
 - **Environment variables are never read.** The result of `env()` is unknown, so that a secret cannot
   end up in a hover or a log.
-- **Remote files are never loaded without permission**, because opening a document should not make
-  requests.
+- **Remote files are not loaded**, because opening a document should not make requests. An import of
+  one is marked, and its values are unknown. The same goes for files on another computer.
 - **Custom functions are never run.** They are described with `@declare`. A call to one that is not
   declared is a warning and not an error, because the application may still provide it.
 
