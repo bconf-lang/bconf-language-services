@@ -1,8 +1,7 @@
 // Finds every use of a name, in one file or in all of them.
 //
-// A name can have more than one definition: `{ port = 80; ...$base }` makes one key out of two, and a
-// resolver can give a block that is one of a few. All of them are the same name here, because a change
-// to only one of them would change what the others mean.
+// A name that is read can stand for more than one key, because a resolver can result in one of a few
+// blocks. All of them are the same name here, because the one that reads them can only have one name.
 
 import type { Analysis, Location, Occurrence, Reference, Segment, Variable } from "./types.ts";
 import { formatPath } from "./syntax.ts";
@@ -18,10 +17,7 @@ export class NameGroups {
     #parents = new Map<string, string>();
 
     /** Adds the names of a file that have a name. */
-    add({ name, type }: Name, { occurrences, links }: Analysis): void {
-        for (const [left, right] of links) {
-            this.#join(idOf(left), idOf(right));
-        }
+    add({ name, type }: Name, { occurrences }: Analysis): void {
         for (const occurrence of occurrences) {
             const { segment } = occurrence;
             if (segment.type === type && segment.name === name) {
@@ -125,11 +121,15 @@ export type Uses = {
     analyses: Map<string, Analysis>;
 };
 
-/** @returns `undefined` if there is no name at the offset, or nothing is known about it */
+/**
+ * @param newName What it will be renamed to, to also look at the files that already use that
+ * @returns `undefined` if there is no name at the offset, or nothing is known about it
+ */
 export async function findUses(
     snapshot: Snapshot,
     file: string,
     offset: number,
+    newName?: string,
 ): Promise<Uses | undefined> {
     const analysis = await snapshot.analyze(file);
     const target = analysis?.occurrenceAt(offset);
@@ -139,7 +139,7 @@ export async function findUses(
     const name = target.segment;
     const analyses = new Map([[analysis.file, analysis]]);
     if (!isLocal(target, analysis)) {
-        await loadProject(snapshot, name, target.definitions, analyses);
+        await loadProject(snapshot, name, newName, target.definitions, analyses);
     }
 
     const groups = new NameGroups();
@@ -176,18 +176,25 @@ function isLocal({ segment, definitions }: Occurrence, { file, variables }: Anal
     );
 }
 
-/** Analyzes every file that could have the name, or make it the same as another one. */
+/** Analyzes every file that could have the name. */
 async function loadProject(
     snapshot: Snapshot,
     { type, name }: Name,
+    newName: string | undefined,
     definitions: readonly Location[],
     analyses: Map<string, Analysis>,
 ): Promise<void> {
     const sources = await snapshot.list();
-    // A file has nothing to do with the others unless it imports one or is imported. Two keys can also
-    // become the same in a file that does not mention them, but variables cannot.
+    // A file has nothing to do with the others unless it imports one or is imported. The name of a key
+    // can be written in several ways, but the one of a variable cannot.
     const queue = sources
-        .filter(([, text]) => text.includes("@import") && (type === "key" || text.includes(name)))
+        .filter(
+            ([, text]) =>
+                text.includes("@import") &&
+                (type === "key" ||
+                    text.includes(name) ||
+                    (newName !== undefined && text.includes(newName))),
+        )
         .map(([file]) => file);
     queue.push(...definitions.map(({ file }) => file));
     for (const { imports } of analyses.values()) {

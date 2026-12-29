@@ -24,7 +24,6 @@ import type {
     Import,
     LintOptions,
     Location,
-    NameLink,
     Occurrence,
     OpenDirective,
     Problem,
@@ -179,10 +178,6 @@ export class FileAnalysis implements Analysis {
     isInInvalidText(name: string): boolean {
         this.#isHidden ??= findHidden(this.module, ["declare", "write", "read", "export"]);
         return this.#isHidden(name);
-    }
-
-    get links(): readonly NameLink[] {
-        return this.module.links;
     }
 
     occurrencesOf(target: Variable | Location | Occurrence): Occurrence[] {

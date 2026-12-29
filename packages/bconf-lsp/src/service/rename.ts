@@ -39,7 +39,7 @@ export async function renameIn(
     offset: number,
     text: string,
 ): Promise<RenameResult> {
-    const uses = await findUses(snapshot, file, offset);
+    const uses = await findUses(snapshot, file, offset, text.trim());
     const start = await snapshot.analyze(file);
     if (uses === undefined || start === undefined || !renameableAt(start, offset)) {
         return { status: "refused", reason: "There is no key or variable here to rename" };

@@ -83,7 +83,6 @@ export function evaluateFile(file: string, syntax: Syntax, loader: ImportLoader)
         declared: new Map(),
         customCalls: [],
         schemas: [],
-        links: [],
         hasUnknownReads: false,
     };
     const evaluation = new Evaluation(module, loader);
@@ -237,6 +236,7 @@ export class Evaluation {
                 },
                 isDirect: place === undefined,
                 definition: found.slot?.definition,
+                source: view,
             });
         }
     }

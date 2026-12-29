@@ -94,15 +94,49 @@ describe("references in one file", () => {
     });
 
     test("finds a key in paths, strings and copies", async () => {
-        expect(
-            await findAll('$b = { ‸port = 1 }\nc = { ...$b; "port" = 2 }\nd = ref("c.port")'),
-        ).toBe('$b = { <port> = 1 }\nc = { ...$b; <"port"> = 2 }\nd = ref("c.<port>")');
+        const source = '$b = { "port" = 1 }\nc = { ...$b }\nd = ref("c.‸port")\ne = $b.port';
+        expect(await findAll(source)).toBe(
+            '$b = { <"port"> = 1 }\nc = { ...$b }\nd = ref("c.<port>")\ne = $b.<port>',
+        );
     });
 
-    test("finds both keys if a spread makes one out of them", async () => {
-        const expected = "$b = { <port> = 1 }\nc = { <port> = 2; ...$b }";
-        expect(await findAll("$b = { ‸port = 1 }\nc = { port = 2; ...$b }")).toBe(expected);
-        expect(await findAll("$b = { port = 1 }\nc = { ‸port = 2; ...$b }")).toBe(expected);
+    test("does not mix up a key with one that a spread brings", async () => {
+        const read = '\nx = ref("c.port")\ny = $b.port';
+        const [before, after] = ["c = { port = 2; ...$b }", "c = { ...$b; port = 2 }"];
+        // A key that is read is the one that has the value.
+        expect(await findAll(`$b = { ‸port = 1 }\n${before}${read}`)).toBe(
+            `$b = { <port> = 1 }\n${before}\nx = ref("c.<port>")\ny = $b.<port>`,
+        );
+        expect(await findAll(`$b = { port = 1 }\n${before.replace("p", "‸p")}${read}`)).toBe(
+            `$b = { port = 1 }\n${before.replace("port", "<port>")}${read}`,
+        );
+        expect(await findAll(`$b = { ‸port = 1 }\n${after}${read}`)).toBe(
+            `$b = { <port> = 1 }\n${after}\nx = ref("c.port")\ny = $b.<port>`,
+        );
+        expect(await findAll(`$b = { port = 1 }\n${after.replace("port", "‸port")}${read}`)).toBe(
+            `$b = { port = 1 }\n${after.replace("port", "<port>")}\nx = ref("c.<port>")\ny = $b.port`,
+        );
+    });
+
+    test("does not mix up a key of a copy that is set again", async () => {
+        const source =
+            '$b = { l = { cpu = 1 } }\nc = $b\nc.l.cpu = 2\nx = ref("c.l.cpu")\ny = $b.l.cpu';
+        expect(await findAll(source.replace("cpu = 2", "‸cpu = 2"))).toBe(
+            source.replace("cpu = 2", "<cpu> = 2").replace('c.l.cpu"', 'c.l.<cpu>"'),
+        );
+        // The statement uses the block that is already there, and does not set it.
+        expect(await findAll(source.replace("{ l", "{ ‸l"))).toBe(
+            source.replace("{ l =", "{ <l> =").replaceAll(/([cb])\.l\./g, "$1.<l>."),
+        );
+    });
+
+    test("finds a key that is set more than once in a block", async () => {
+        expect(await findAll('‸p = 1\np = 2\np ?= 3\nx = ref("p")')).toBe(
+            '<p> = 1\n<p> = 2\n<p> ?= 3\nx = ref("<p>")',
+        );
+        expect(await findAll('$b = { p = 1 }\nc = { ...$b; ‸p ?= 3 }\nx = ref("c.p")')).toBe(
+            '$b = { p = 1 }\nc = { ...$b; <p> ?= 3 }\nx = ref("c.p")',
+        );
     });
 
     test("does not mix up keys of other blocks", async () => {
@@ -127,13 +161,13 @@ describe("references in one file", () => {
         const c = '$c = (eq(env("E"), "p") => { port = 1 } | { port = 2 })';
         const found = c.replaceAll("port", "<port>");
         expect(await findAll(`${c}\n$c.‸port = 3\nx = $c.port`)).toBe(
-            `${found}\n$c.<port> = 3\nx = $c.<port>`,
+            `${c}\n$c.<port> = 3\nx = $c.<port>`,
         );
         expect(await findAll(`${c}\na = { ...$c }\nx = ref("a.‸port")`)).toBe(
             `${found}\na = { ...$c }\nx = ref("a.<port>")`,
         );
         expect(await findAll(`${c}\na = { ...$c; port = 4 }\nx = ref("a.‸port")`)).toBe(
-            `${found}\na = { ...$c; <port> = 4 }\nx = ref("a.<port>")`,
+            `${c}\na = { ...$c; <port> = 4 }\nx = ref("a.<port>")`,
         );
     });
 
@@ -186,7 +220,7 @@ describe("references in other files", () => {
             "lib.bconf": "<port> = 1",
             "mid.bconf": '...@import "./lib.bconf"',
             "app.bconf": '$m = @import "./mid.bconf"\nx = $m.<port>',
-            "side.bconf": '<port> = 3\n...@import "./mid.bconf"',
+            "side.bconf": 'port = 3\n...@import "./mid.bconf"',
         });
     });
 
@@ -339,8 +373,8 @@ describe("rename", () => {
         ["hides one that is used", "$b = 1\ns = { ‸$a = 2; x = $b }", "a.bconf:2"],
         ["is another key of the block", "s = { ‸a = 1; b = 2 }", "a.bconf:1"],
         [
-            "is a key of a copy",
-            "$x = { ‸a = 1 }\n$y = { b = 2 }\ns = { ...$x; ...$y }",
+            "changes what is read",
+            '$x = { ‸a = 1 }\n$y = { b = 2 }\ns = { ...$x; ...$y }\nr = ref("s.a")',
             "a.bconf:2",
         ],
     ])("is refused if the new name %s", async (_, source, place) => {
@@ -353,9 +387,14 @@ describe("rename", () => {
     test("is refused if another file has the new name", async () => {
         const files = {
             "lib.bconf": "‸a = 1",
-            "app.bconf": '...@import "./lib.bconf"\nb = 2',
+            "app.bconf": 'b = 2\n...@import "./lib.bconf"\nx = ref("b")',
         };
-        expect(await rename(files, "b")).toBe("refused: `b` is already used here app.bconf:2");
+        expect(await rename(files, "b")).toBe("refused: `b` is already used here app.bconf:3");
+        const exported = {
+            "lib.bconf": "s = { $b = 2; @export { $b } }\n‸$a = 1\n@export { $a }",
+            "app.bconf": '$l = @import "./lib.bconf"\nx = $l.$b',
+        };
+        expect(await rename(exported, "b")).toMatch(/refused: `\$b` is already used here/);
     });
 
     test("allows the name of something else", async () => {

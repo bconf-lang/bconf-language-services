@@ -109,10 +109,13 @@ other value is worked out from it.
 
 ### Names in all files
 
-An occurrence has the definitions of its name, which are the places that write it first. There can be more
-than one: a resolver can result in one of a few blocks, which an unknown value has as its `candidates`, and
-the `links` of a file say which definitions became the same key, such as after a spread over a key.
-`NameGroups` puts all of these together, and everything in one group is the same name.
+A key belongs to the block that it is written in, also if a spread or import brings one with the same name.
+Each write has the key that its value is from, so the `definitions` of a key that is read are the ones that
+give it its value. `definition` is simpler: it is where the name was written first, for going there.
+
+There can be more than one of the `definitions`, because a resolver can result in one of a few blocks, which
+an unknown value has as its `candidates`. `NameGroups` puts them together, and everything in one group is the
+same name.
 
 `Workspace.references()` and `rename()` use a `Snapshot`, which has its own workspace that reads every file
 once and is thrown away afterwards. So nothing can change on the way, and the files of a large project are

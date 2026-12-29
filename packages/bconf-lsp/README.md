@@ -80,8 +80,10 @@ or a spread is fine.
 ## Renaming
 
 A name is changed in every `.bconf` file of the folders that are open, other than the ones in hidden folders
-and `node_modules`. This includes the paths in `ref("server.port")` and `defined("server.port")`. If two keys
-become the same one, such as in `{ port = 80; ...$base }`, both are renamed.
+and `node_modules`. This includes the paths in `ref("server.port")` and `defined("server.port")`.
+
+A key belongs to the block that it is written in. In `{ ...$base; port = 80 }`, renaming the `port` of `$base`
+does not change the one that is written here, and the other way around.
 
 These stay as they are, so check them yourself:
 

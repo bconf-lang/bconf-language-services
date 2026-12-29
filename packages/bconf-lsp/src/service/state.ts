@@ -19,7 +19,6 @@ import type {
     Existence,
     Import,
     Location,
-    NameLink,
     Problem,
     Range,
     Resolver,
@@ -32,8 +31,6 @@ import {
     View,
     canBe,
     shouldBe,
-    findDefinitions,
-    isSameLocation,
     join,
     lookup,
     normalizeIndex,
@@ -75,7 +72,6 @@ export type Module = {
     /** The calls of functions that are not built in. */
     customCalls: CustomCall[];
     schemas: SchemaRecord[];
-    links: NameLink[];
     /** Whether a `ref()` reads a path that is not known, so that it can be any key or variable. */
     hasUnknownReads: boolean;
 };
@@ -185,11 +181,6 @@ export class State {
                 const target = normalizeIndex(view, segment);
                 const before = lookup(view, segment);
                 role = before.exists === "no" ? "declare" : "write";
-                // Only one of them is kept in the slot.
-                const others =
-                    before.exists === "maybe" || container.unclear.length > 0
-                        ? findDefinitions({ view, path: [segment] })
-                        : [];
                 let child: Container | undefined;
                 if (target === undefined) {
                     if (before.exists === "no") {
@@ -202,12 +193,16 @@ export class State {
                         status,
                         assigned,
                         exists: "yes",
+                        assignedKey: { file: this.#module.file, range },
                     });
                 } else {
                     child = this.#openChild(view, target, before, node, next, status, frame);
                 }
                 const slot = target && container.slotOf(target);
                 if (slot !== undefined) {
+                    if (before.exists === "no") {
+                        slot.key ??= { file: this.#module.file, range };
+                    }
                     slot.definition ??= before.slot?.definition ?? {
                         file: this.#module.file,
                         range,
@@ -222,7 +217,6 @@ export class State {
                         );
                         ({ variable } = slot);
                     }
-                    others.forEach((other) => this.link(variable ?? slot.definition, other));
                 }
                 container = child;
             }
@@ -293,12 +287,18 @@ export class State {
             isDirect = false,
             exists,
             definition,
+            assignedKey,
+            source,
         }: {
             status: Write["status"];
             assigned: Result;
             isDirect?: boolean;
             exists?: Write["exists"];
             definition?: Location | undefined;
+            /** The key in the statement, if it has one for this. */
+            assignedKey?: Location | undefined;
+            /** The block that it was copied from by a spread, or the key that it was read from. */
+            source?: View | Location | undefined;
         },
     ): Slot {
         let { value } = assigned;
@@ -324,18 +324,12 @@ export class State {
             exists: existence,
         });
         slot.definition ??= definition;
-        this.link(slot.definition, definition);
-        return slot;
-    }
-
-    /** Keeps that two names are the same one from now on, although both are defined. */
-    link(left: Location | undefined, right: Location | undefined): void {
-        if (left !== undefined && right !== undefined && !isSameLocation(left, right)) {
-            this.#module.links.push([
-                { file: left.file, range: left.range },
-                { file: right.file, range: right.range },
-            ]);
+        if (assignedKey !== undefined) {
+            slot.key ??= assignedKey;
         }
+        const write = slot.writes.at(-1) as Write;
+        write.key = source ?? slot.key;
+        return slot;
     }
 
     /**

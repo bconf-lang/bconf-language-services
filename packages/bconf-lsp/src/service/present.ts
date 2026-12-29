@@ -19,6 +19,7 @@ import {
     Container,
     Unknown,
     View,
+    findAssigned,
     findDefinitions,
     isComplete,
     namesIn,
@@ -57,10 +58,12 @@ export class OccurrenceRecord implements Occurrence {
     }
 
     get definitions(): Location[] {
-        const { place, variable } = this;
-        return variable === undefined
-            ? findDefinitions(place)
-            : [{ file: variable.file, range: variable.range }];
+        const { place, role, variable } = this;
+        if (variable !== undefined) {
+            return [{ file: variable.file, range: variable.range }];
+        }
+        const assigned = role === "declare" || role === "write" ? findAssigned(place) : undefined;
+        return assigned === undefined ? findDefinitions(place) : [assigned];
     }
 
     get entry(): Entry {

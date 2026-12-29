@@ -210,6 +210,8 @@ export type Write = {
     // What the slot has after it.
     value: StoredValue;
     exists: "yes" | "maybe";
+    /** The key that the value is from, or the block that a spread copied it from. */
+    key?: Location | View | undefined;
 };
 
 /** Everything that was written to one key, variable or item. */
@@ -219,6 +221,8 @@ export class Slot {
     variable: VariableRecord | undefined;
     /** Where its key was written first, also if it was copied since. */
     definition: Location | undefined;
+    /** Where a statement in this block sets it first, and not only a part of it that it copied. */
+    key: Location | undefined;
 
     constructor(write: Write) {
         // Most have only one, and an array that grows reserves space for many more.
@@ -431,77 +435,112 @@ export function resolvePlace({ view, path }: Place): Found {
 const MAX_DEFINITION_WORK = 1000;
 
 /**
- * Finds every place that defines what is at the end of a path. There can be more than one if the
- * path goes through a value that is only known to be one of a few, such as the result of a
- * resolver.
+ * Finds the keys or variables that the end of a path stands for, which are the ones that its value
+ * comes from. There can be more than one if a part of the path is only known to be one of a few
+ * values, such as the result of a resolver.
  */
 export function findDefinitions({ view, path }: Place): Location[] {
-    let work = MAX_DEFINITION_WORK;
-    let slots = new Set<Slot>();
+    const finder = new DefinitionFinder();
     let values: StoredValue[] = [view];
-
-    const read = (value: StoredValue, segment: Segment, found: StoredValue[]): void => {
-        work -= 1;
-        if (work < 0 || isPrimitive(value)) {
-            return;
-        }
-        if (value instanceof Unknown) {
-            value.candidates.forEach((candidate) => read(candidate, segment, found));
-            return;
-        }
-        const start = value instanceof Container ? new View(value, Infinity) : value;
-        const target = fits(segment, start) ? normalizeIndex(start, segment) : undefined;
-        if (target === undefined) {
-            return;
-        }
-        let isCopy = false;
-        let current: View | undefined = start;
-        while (current !== undefined) {
-            const { container, time }: View = current;
-            isCopy ||= current.isCopy;
-            if (target.type === "variable" && isCopy) {
-                return;
-            }
-            const slot = container.slotOf(target);
-            const write = slot && lastUntil(slot.writes, time);
-            if (target.type !== "variable") {
-                for (const unclear of container.unclear) {
-                    if (unclear.time <= time && unclear.time > (write?.time ?? -1)) {
-                        read(unclear.assigned?.value ?? ANYTHING, segment, found);
-                    }
-                }
-            }
-            if (slot !== undefined && write !== undefined) {
-                slots.add(slot);
-                found.push(readStored(write.value, time, isCopy));
-                return;
-            }
-            if (container.unknownBase !== undefined) {
-                read(container.unknownBase, segment, found);
-            }
-            current = target.type === "variable" ? container.variableBase : container.base;
-        }
-    };
-
     for (const segment of path) {
-        slots = new Set();
-        const found: StoredValue[] = [];
-        values.forEach((value) => read(value, segment, found));
-        values = found;
+        finder.definitions.clear();
+        values = values.flatMap((value) => finder.read(value, segment));
     }
-    return [...slots].flatMap(({ variable, definition }) =>
-        variable === undefined
-            ? (definition ?? [])
-            : { file: variable.file, range: variable.range },
-    );
+    return [...finder.definitions.values()];
 }
 
-export function isSameLocation(left: Location, right: Location): boolean {
-    return (
-        left.file === right.file &&
-        left.range.from === right.range.from &&
-        left.range.to === right.range.to
-    );
+/** @returns The key that a statement assigns to at the end of a path, which it may have added */
+export function findAssigned({ view, path }: Place): Location | undefined {
+    const segment = path.at(-1);
+    const { value } = resolvePlace({ view, path: path.slice(0, -1) });
+    const slot =
+        segment !== undefined && value instanceof View
+            ? value.container.slotOf(segment)
+            : undefined;
+    const write = slot && lastUntil(slot.writes, view.time);
+    // One that only changes a part of the value uses the key that is already there.
+    return write?.time === view.time && write.type === "whole" ? slot?.key : undefined;
+}
+
+class DefinitionFinder {
+    /** By place, because the same one can be found on several ways. */
+    definitions = new Map<string, Location>();
+    #work = MAX_DEFINITION_WORK;
+
+    /** Adds what a key, variable or item of a value stands for, and returns what it can be. */
+    read(value: StoredValue, segment: Segment): StoredValue[] {
+        this.#work -= 1;
+        if (this.#work < 0 || isPrimitive(value)) {
+            return [];
+        }
+        if (value instanceof Unknown) {
+            return value.candidates.flatMap((candidate) => this.read(candidate, segment));
+        }
+        const view = value instanceof Container ? new View(value, Infinity) : value;
+        const target = fits(segment, view) ? normalizeIndex(view, segment) : undefined;
+        return target === undefined ? [] : this.#readView(view, target);
+    }
+
+    #readView(view: View, segment: Segment): StoredValue[] {
+        const { container, time, isCopy } = view;
+        const isVariable = segment.type === "variable";
+        if (isVariable && isCopy) {
+            return [];
+        }
+        const slot = container.slotOf(segment);
+        const count = slot === undefined ? 0 : countUntil(slot.writes, time);
+        const write = slot?.writes[count - 1];
+        const unclear = isVariable
+            ? []
+            : container.unclear
+                  .filter((other) => other.time <= time && other.time > (write?.time ?? -1))
+                  .flatMap(({ assigned }) => this.read(assigned?.value ?? ANYTHING, segment));
+        if (slot === undefined || write === undefined) {
+            return [...unclear, ...this.#readBase(view, segment)];
+        }
+        if (slot.variable !== undefined) {
+            this.#add(slot.variable);
+        } else {
+            this.#addKeys(slot, count - 1, view, segment);
+        }
+        return [...unclear, readStored(write.value, time, isCopy)];
+    }
+
+    #readBase({ container, isCopy }: View, segment: Segment): StoredValue[] {
+        const { base, unknownBase, variableBase } = container;
+        const before = segment.type === "variable" ? variableBase : base;
+        return [
+            ...(unknownBase === undefined ? [] : this.read(unknownBase, segment)),
+            ...(before === undefined ? [] : this.read(isCopy ? asCopy(before) : before, segment)),
+        ];
+    }
+
+    /** Adds the keys that the value after a write is from. */
+    #addKeys(slot: Slot, last: number, view: View, segment: Segment): void {
+        for (let index = last; index >= 0; index -= 1) {
+            const { key, type, status } = slot.writes[index] as Write;
+            if (type === "whole" && status !== "skipped") {
+                if (key instanceof View) {
+                    this.read(key, segment);
+                } else if (key !== undefined) {
+                    this.#add(key);
+                }
+                if (status === "used") {
+                    return;
+                }
+            }
+        }
+        const { size } = this.definitions;
+        this.#readBase(view, segment);
+        // A path such as `server.port` also adds `server`.
+        if (this.definitions.size === size && slot.key !== undefined) {
+            this.#add(slot.key);
+        }
+    }
+
+    #add({ file, range }: Location): void {
+        this.definitions.set(`${file} ${range.from}`, { file, range });
+    }
 }
 
 /**

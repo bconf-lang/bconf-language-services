@@ -318,8 +318,10 @@ export interface Occurrence {
      */
     readonly definition: Location | undefined;
     /**
-     * Every place that can be the definition, such as one in each branch of a resolver.
-     * `definition` is missing if that is not certain.
+     * The keys or variables that it stands for, which `Workspace.rename()` changes together. A key
+     * belongs to the block that it is written in, so in `{ ...$base; port = 80 }` it is not the
+     * same one as the `port` of `$base`, although that is its `definition`. One that is read is the
+     * key that its value comes from. There are more if that depends on a condition.
      */
     readonly definitions: readonly Location[];
     /** The value that it read, or that it has after the statement that sets it. */
@@ -366,12 +368,6 @@ export interface Resolver {
     /** Whether it is evaluated. */
     readonly isReached: Existence;
 }
-
-/**
- * Two definitions of what became the same key or variable. In `{ port = 80; ...$base }`, the `port`
- * of the block and the one of `$base` are.
- */
-export type NameLink = readonly [Location, Location];
 
 /** A name that can be used at a position. It may not exist if a condition decides that. */
 export type VisibleVariable = Entry & { variable: Variable };
@@ -532,8 +528,6 @@ export interface Analysis {
     readonly calls: readonly Call[];
     /** Every `@declare` in the file and in the files that it imports. */
     readonly declarations: readonly FunctionDeclaration[];
-    /** Names that have more than one definition because of a statement in the file. */
-    readonly links: readonly NameLink[];
     /**
      * Whether a `ref()` or `defined()` reads a path that is not written in the document as it is.
      * No occurrence shows what it reads.
