@@ -133,6 +133,9 @@ export const BUILTIN_MODIFIERS = new Map(
  */
 const FUNCTIONS = new Map([
     ["env", core.env],
+    // These only check their arguments here, because nothing can be looked up.
+    ["ref", core.ref],
+    ["defined", core.defined],
     ["string", core.string],
     ["number", core.number],
     ["int", core.int],
@@ -180,7 +183,7 @@ export async function callModifier(name, args, ctx, statement, time) {
         checkArguments(name, signature, values, args.isComplete, ctx);
     }
     const partial = args.isComplete
-        ? await callPartly(name, args.results, values, statement, time)
+        ? await callPartly(name, args.results, values, ctx, statement, time)
         : undefined;
     if (partial !== undefined) {
         return partial;
@@ -254,12 +257,13 @@ function checkArguments(name, { parameters }, values, hasAll, ctx) {
  * @param {string} name
  * @param {readonly Result[]} results
  * @param {readonly StoredValue[]} values The values of `results`
+ * @param {FunctionContext} ctx
  * @param {StatementRef} statement
  * @param {number} time
  * @returns {Promise<Result | undefined>} `undefined` if it is not one of those modifiers, or the
  *   arguments are wrong
  */
-async function callPartly(name, results, values, statement, time) {
+async function callPartly(name, results, values, ctx, statement, time) {
     const [first, second] = values;
     const block = values.length === 1 && first instanceof View && first.kind === "block" && first;
     const array = first instanceof View && first.kind === "array" && first;
@@ -270,8 +274,18 @@ async function callPartly(name, results, values, statement, time) {
             /** @type {Result[]} */
             const candidates = [];
             for (const result of results) {
-                if (canBe(result.value, returns)) {
-                    candidates.push(result);
+                const { value } = result;
+                if (canBe(value, returns)) {
+                    candidates.push(
+                        value instanceof Unknown
+                            ? {
+                                  ...result,
+                                  value: new Unknown(
+                                      value.kinds.filter((kind) => returns.includes(kind)),
+                                  ),
+                              }
+                            : result,
+                    );
                 }
                 if (!canBe(result.value, ["null"])) {
                     return join(candidates);
@@ -279,6 +293,22 @@ async function callPartly(name, results, values, statement, time) {
             }
             // Every argument can be null, so it may also fail.
             return candidates.length === 0 ? undefined : { value: new Unknown(returns) };
+        }
+        case "all":
+        case "some": {
+            // One of these decides it, whatever the others are.
+            const decisive = name === "some";
+            const isValid = values.every((value) => canBe(value, ["boolean"]));
+            return isValid && values.includes(decisive) ? { value: decisive } : undefined;
+        }
+        case "clamp":
+        case "trim": {
+            // The other arguments can be wrong whatever the first one is.
+            const [, ...others] = values;
+            if (first instanceof Unknown && others.every(isPrimitive)) {
+                await run(name, [name === "trim" ? "" : 0, ...others], ctx);
+            }
+            return undefined;
         }
         case "eq": {
             const isContainer = values.some((value) => !canBe(value, PRIMITIVE));

@@ -58,7 +58,9 @@ export class State {
     }
 
     /**
-     * Writes a value through a key path. Missing blocks are created on the way.
+     * Writes a value through a key path. Missing blocks are created on the way. Even if it is not
+     * certain that this sets the value, it exists afterwards, because it was already set
+     * otherwise.
      *
      * @param {readonly PathPart[]} parts
      * @param {Result} assigned
@@ -100,7 +102,11 @@ export class State {
                         this.writeUnclear(container, frame.statement);
                     }
                 } else if (next === undefined) {
-                    this.writeSlot(container, target, frame.statement, { status, assigned });
+                    this.writeSlot(container, target, frame.statement, {
+                        status,
+                        assigned,
+                        exists: "yes",
+                    });
                 } else {
                     child = this.#openChild(container, target, node, next, status, frame);
                 }
@@ -158,7 +164,7 @@ export class State {
             type: "inside",
             status,
             value: child,
-            exists: status === "used" || exists === "yes" ? "yes" : "maybe",
+            exists: "yes",
         });
         return child;
     }
@@ -167,17 +173,20 @@ export class State {
      * @param {Container} container
      * @param {Segment} segment With a positive index
      * @param {StatementRef} statement
-     * @param {{ status: Write["status"]; assigned: Result; isDirect?: boolean }} write
+     * @param {Pick<Write, "status" | "isDirect"> & {
+     *     assigned: Result;
+     *     exists?: Write["exists"];
+     * }} write
      * @returns {void}
      */
-    writeSlot(container, segment, statement, { status, assigned, isDirect }) {
+    writeSlot(container, segment, statement, { status, assigned, isDirect, exists }) {
         /** @type {StoredValue} */
         let value = assigned.value;
         /** @type {Write["exists"]} */
-        let exists = "yes";
+        let existence = "yes";
         if (status !== "used") {
             const before = this.#read(container, segment);
-            exists = before.exists === "yes" ? "yes" : "maybe";
+            existence = exists ?? (before.exists === "yes" ? "yes" : "maybe");
             if (status === "skipped") {
                 value = before.value;
             } else if (before.exists !== "no") {
@@ -192,7 +201,7 @@ export class State {
             assigned,
             isDirect,
             value,
-            exists,
+            exists: existence,
         });
     }
 

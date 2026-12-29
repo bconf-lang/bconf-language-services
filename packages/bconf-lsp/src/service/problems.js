@@ -7,6 +7,7 @@
  *   UndefinedName,
  *   VariableRecord
  * } from "./internal.d.ts"
+ * @import {Syntax} from "./syntax.js"
  * @import {Problem} from "./types.d.ts"
  */
 
@@ -24,9 +25,15 @@ export function findProblems(module, loader) {
     const imported = collectImports(module);
     const broken = [...imported.modules].filter((other) => other.syntax.hasErrors);
 
+    const reads = countNames(module, ["read"]);
     const uncertain = new Set(
         undefinedNames
-            .filter(({ names }) => names.some((name) => mayExist(name, module, broken)))
+            .filter(
+                ({ names, problem: { range } }) =>
+                    // Only a part of the name could be there, such as in `$ho+st`.
+                    syntax.isInterrupted({ end: range.to }) ||
+                    names.some((name) => mayExist(name, syntax, reads, broken)),
+            )
             .map(({ problem }) => problem),
     );
     for (const undefinedName of undefinedNames) {
@@ -72,28 +79,34 @@ export function collectImports(module) {
  * out, and a bracket that is not closed can move a declaration to another block.
  *
  * @param {string} name
- * @param {Module} module
+ * @param {Syntax} syntax
+ * @param {ReadonlyMap<string, number>} reads How often each name is read in the valid parts
  * @param {readonly Module[]} broken The imported files that are not valid
  * @returns {boolean}
  */
-function mayExist(name, module, broken) {
+function mayExist(name, syntax, reads, broken) {
     return (
-        broken.some(({ syntax }) => syntax.countMentions(name) > 0) ||
-        (module.syntax.hasErrors &&
-            module.syntax.countMentions(name) > countOccurrences(module, name, ["read"]))
+        broken.some((other) => other.syntax.countMentions(name) > 0) ||
+        (syntax.hasErrors && syntax.countMentions(name) > (reads.get(name) ?? 0))
     );
 }
 
 /**
  * @param {Module} module
- * @param {string} name
  * @param {readonly string[]} roles
- * @returns {number} How often the name is written in the parts of the file that are valid
+ * @returns {Map<string, number>} How often each name is written in the parts of the file that are
+ *   valid
  */
-function countOccurrences({ occurrences, syntax: { source } }, name, roles) {
-    return occurrences.filter(
-        ({ role, range }) => roles.includes(role) && source.slice(range.from, range.to) === name,
-    ).length;
+function countNames({ occurrences, syntax: { source } }, roles) {
+    /** @type {Map<string, number>} */
+    const counts = new Map();
+    for (const { role, range } of occurrences) {
+        if (roles.includes(role)) {
+            const name = source.slice(range.from, range.to);
+            counts.set(name, (counts.get(name) ?? 0) + 1);
+        }
+    }
+    return counts;
 }
 
 /**
@@ -189,7 +202,7 @@ function findUnused(module) {
         }
     }
 
-    const roles = ["declare", "write", "read", "export"];
+    const written = countNames(module, ["declare", "write", "read", "export"]);
     return variables
         .filter(
             (variable) =>
@@ -199,8 +212,7 @@ function findUnused(module) {
                 !(hasUnknownReads && variable.container === root) &&
                 !(
                     syntax.hasErrors &&
-                    syntax.countMentions(variable.name) >
-                        countOccurrences(module, variable.name, roles)
+                    syntax.countMentions(variable.name) > (written.get(variable.name) ?? 0)
                 ),
         )
         .map(({ name, range }) => ({

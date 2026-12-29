@@ -87,6 +87,7 @@ const exportVariables = async (evaluation, node, frame) => {
         const isReached = both(frame.isReached, "maybe");
         const args = await evaluation.evaluateArguments(node, { ...frame, isReached });
         const ctx = contextFor(evaluation, node, args);
+        ctx.scoped = () => ({ ...ctx, run: async () => {} });
         await attempt(reporter, frame, () => exportDirective(node.args, ctx));
         return undefined;
     }

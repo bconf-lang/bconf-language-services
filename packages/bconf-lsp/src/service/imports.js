@@ -34,10 +34,22 @@ export function resolveImport(specifier, from) {
     const isOnWindows = WINDOWS_DRIVE.test(specifier) || /^file:\/\/\/[a-z](?::|%3a)\//i.test(from);
     const path = escapePath(isOnWindows ? specifier.replaceAll("\\", "/") : specifier);
     if (WINDOWS_DRIVE.test(specifier)) {
-        return URL.parse(`file:///${path.charAt(0).toLowerCase()}${path.slice(1)}`)?.href;
+        return URL.parse(normalizeDrive(`file:///${path}`))?.href;
     }
     // Without these, `a:b` would be a URL, and the first part of `//a/b` would be a host.
-    return URL.parse(path.startsWith("/") ? path.replace(/^\/+/, "/") : `./${path}`, from)?.href;
+    const reference = path.startsWith("/") ? path.replace(/^\/+/, "/") : `./${path}`;
+    return URL.parse(reference, normalizeDrive(from))?.href;
+}
+
+/**
+ * @param {string} url
+ * @returns {string} With the drive of a Windows path in lower case and not escaped
+ */
+function normalizeDrive(url) {
+    return url.replace(
+        /^file:\/\/\/([a-z])(?::|%3a)\//i,
+        (_, drive) => `file:///${String(drive).toLowerCase()}:/`,
+    );
 }
 
 /**

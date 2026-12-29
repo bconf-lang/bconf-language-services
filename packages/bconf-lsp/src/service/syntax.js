@@ -14,6 +14,9 @@
 
 import { Lexer, parseTokens } from "bconfjs/tooling";
 
+/** A name of a key or variable, wherever it is. */
+const NAME = /\$?[^\s"#$'(),./:;<=>?@[\\\]`{|}]+/g;
+
 /** The syntax of one version of a file. */
 export class Syntax {
     /** @type {string} */ source;
@@ -32,8 +35,16 @@ export class Syntax {
         this.tokens = tokens;
         this.document = parsed.document;
         this.problems = toProblems([...diagnostics, ...parsed.diagnostics], tokens);
-        for (const { range } of this.problems) {
-            this.#interruptions.add(source.slice(0, range.from).trimEnd().length);
+        for (const { code, range } of this.problems) {
+            // A bracket that is missing at the end says nothing about the statement before it.
+            if (code === "syntax.unclosed") {
+                continue;
+            }
+            let end = range.from;
+            while (source[end - 1] === " " || source[end - 1] === "\t") {
+                end -= 1;
+            }
+            this.#interruptions.add(end);
         }
     }
 
@@ -55,13 +66,14 @@ export class Syntax {
 
     /**
      * @param {string} name
-     * @returns {number} How often a name is written in the file, also in text that is not valid
+     * @returns {number} How often a name is written in the file, also in text that is not valid,
+     *   such as a string that is never closed
      */
     countMentions(name) {
         if (this.#mentions === undefined) {
             this.#mentions = new Map();
-            for (const { literal } of this.tokens) {
-                this.#mentions.set(literal, (this.#mentions.get(literal) ?? 0) + 1);
+            for (const [mention] of this.source.matchAll(NAME)) {
+                this.#mentions.set(mention, (this.#mentions.get(mention) ?? 0) + 1);
             }
         }
         return this.#mentions.get(name) ?? 0;

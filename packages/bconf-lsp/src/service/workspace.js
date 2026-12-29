@@ -21,6 +21,8 @@ export class Workspace {
     /** @type {Map<string, string>} The text of the files that are held here */ #open = new Map();
     /** @type {Map<string, Promise<FileResult>>} What the host said about the others */
     #read = new Map();
+    /** @type {Map<string, string>} Where the host found a file, if that was somewhere else */
+    #redirects = new Map();
     /** @type {Map<string, FileAnalysis>} */ #analyses = new Map();
     /** @type {Map<string, Set<string>>} The files that each file imports, also if they don't exist */
     #imports = new Map();
@@ -61,11 +63,17 @@ export class Workspace {
     refresh(file) {
         if (file === undefined) {
             this.#read.clear();
+            this.#redirects.clear();
             this.#analyses.clear();
             this.#version += 1;
             return [...this.#imports.keys()];
         }
         this.#read.delete(file);
+        for (const [from, to] of this.#redirects) {
+            if (to === file) {
+                this.#read.delete(from);
+            }
+        }
         // What the host has does not matter while the file is held here.
         return this.#open.has(file) ? [] : this.#invalidate(file);
     }
@@ -103,6 +111,8 @@ export class Workspace {
      * @returns {Promise<LoadedImport & { analysis?: FileAnalysis }>}
      */
     async #load(file, active) {
+        // What was read is already old if something changes in the meantime.
+        const version = this.#version;
         const result = await this.#readFile(file);
         if (result.status !== "loaded") {
             return { status: result.status };
@@ -116,7 +126,6 @@ export class Workspace {
             return { status: "loaded", file: id, module: known.module, analysis: known };
         }
 
-        const version = this.#version;
         /** @type {Set<string>} */
         const imports = new Set();
         this.#imports.set(id, imports);
@@ -169,10 +178,12 @@ export class Workspace {
         }
         const found = await result;
         const target = found.status === "loaded" ? found.file : undefined;
-        const held = target === undefined ? undefined : this.#open.get(target);
-        return held === undefined || target === undefined
-            ? found
-            : { status: "loaded", source: held, file: target };
+        if (target === undefined) {
+            return found;
+        }
+        this.#redirects.set(file, target);
+        const held = this.#open.get(target);
+        return held === undefined ? found : { status: "loaded", source: held, file: target };
     }
 
     /**
