@@ -76,6 +76,42 @@ test(`a document with ${CONFIG.split("\n").length} lines`, async ({ bench }) => 
     );
 });
 
+const TYPED = `$port = @type int : { min = 1; max = 65535; desc = "A port" }
+$service = @type {
+    name = @type string : { min = 1 }
+    image = @type string
+    replicas ?= @type int : { default = 1 }
+    ports = @type array :: $port
+    env = @type block :: (@type string | @type array)
+    limits ?= { cpu = @type number }
+    health ?= { path = @type string; interval = @type int; port = $port }
+    labels ?= @type block :: string
+}
+@schema {
+    services = @type block :: $service
+    ports = @type block :: $port
+    edit ?= @type int
+}
+${CONFIG}`;
+
+test("a document with a schema", async ({ bench }) => {
+    const workspace = new Workspace(createHost({}));
+    workspace.open(APP, TYPED);
+    const analysis = (await workspace.analyze(APP))!;
+    const offset = TYPED.indexOf("LOG_LEVEL");
+
+    await bench.compare(
+        bench("analyze after an edit", async () => {
+            workspace.open(APP, `${TYPED}\nedit = ${(edit += 1)}`);
+            await workspace.analyze(APP);
+        }),
+        bench("find the types at a position", () => {
+            analysis.blockTypesAt(offset);
+            analysis.valueTypesAt(offset);
+        }),
+    );
+});
+
 test(`a project with ${Object.keys(FILES).length + 1} files`, async ({ bench }) => {
     const host = createHost(FILES);
     const slowHost: FileHost = { read: async (file) => host.read(file) };

@@ -3,6 +3,7 @@
 import { FloatValue } from "bconfjs";
 import type { DocumentNode, Node, Token } from "bconfjs/tooling";
 import { BUILTIN_MODIFIERS } from "./builtins.ts";
+import { findBlockTypes, findDirective, findTypes, typesOfArgument } from "./expected.ts";
 import { collectImports } from "./problems.ts";
 import type { Module, OccurrenceRecord, Scope } from "./state.ts";
 import { Tracer } from "./trace.ts";
@@ -17,6 +18,7 @@ import type {
     Import,
     Location,
     Occurrence,
+    OpenDirective,
     Problem,
     Range,
     Segment,
@@ -192,6 +194,35 @@ export class FileAnalysis implements Analysis {
         return place === undefined || place.path.length === 0
             ? { steps: [], isComplete: true }
             : this.#tracer.trace(place);
+    }
+
+    typesOf({ role, range, entry }: Occurrence): readonly TypeInfo[] {
+        if (role === "read" || role === "export") {
+            return entry.value.kind === "unknown" ? entry.value.types : [];
+        }
+        const nodes = this.nodesAt(range.from);
+        return findTypes(this.module, nodes, range.from);
+    }
+
+    blockTypesAt(offset: number): readonly TypeInfo[] {
+        const nodes = this.nodesAt(offset);
+        const { node } = this.#scopeAt(offset).scope;
+        return findBlockTypes(this.module, nodes.slice(0, nodes.indexOf(node) + 1), offset);
+    }
+
+    valueTypesAt(offset: number): readonly TypeInfo[] {
+        const directive = this.directiveAt(offset);
+        if (directive === undefined) {
+            return findTypes(this.module, this.nodesAt(offset), offset);
+        }
+        const node = this.nodesAt(directive.start).findLast(({ type }) => type === "directive");
+        return node?.type === "directive"
+            ? typesOfArgument(this.module, node, directive.args.length)
+            : [];
+    }
+
+    directiveAt(offset: number): OpenDirective | undefined {
+        return findDirective(this.module.syntax, offset);
     }
 
     signatureOf(type: "modifier" | "directive", name: string): Signature | undefined {

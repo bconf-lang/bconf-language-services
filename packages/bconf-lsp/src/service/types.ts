@@ -263,6 +263,21 @@ export interface Call {
     readonly name: string | undefined;
 }
 
+/** A directive whose arguments are being written. */
+export type OpenDirective = {
+    /** With its `@`. */
+    name: string;
+    /** The offset of the name. */
+    start: number;
+    /** The arguments before the position, as they are written. */
+    args: readonly string[];
+    /**
+     * What the next argument of `@type`, `@schema` or `@declare` is for. The `kind` and the `name`
+     * are the ones of a declaration.
+     */
+    role: "kind" | "name" | "type" | "details" | "separator" | undefined;
+};
+
 /** An `@declare` in the document or in a file it imports. */
 export type FunctionDeclaration = {
     type: "modifier" | "directive";
@@ -386,6 +401,22 @@ export interface Analysis {
 
     /** Reads a path from the root of the file, after everything in it was evaluated. */
     get(path: readonly Segment[]): Entry;
+
+    /**
+     * What a name has to match: the types that a schema or the details of a type have for a key
+     * that is set, or the ones that a declaration has for a value that is read. The branches of a
+     * union are left out if the other keys do not fit them. Empty if nothing describes it.
+     */
+    typesOf(occurrence: Occurrence): readonly TypeInfo[];
+
+    /** The types of the keys that can be written in the block around an offset. */
+    blockTypesAt(offset: number): readonly TypeInfo[];
+
+    /** The types that a value at an offset has to match, also if it is not written yet. */
+    valueTypesAt(offset: number): readonly TypeInfo[];
+
+    /** The directive that an argument at an offset would be for, also if it is not written yet. */
+    directiveAt(offset: number): OpenDirective | undefined;
 
     /** The signature of a function that is built in or declared. The name has no `@`. */
     signatureOf(type: "modifier" | "directive", name: string): Signature | undefined;

@@ -4,5 +4,13 @@ export { resolveImport } from "./imports.ts";
 export { MAX_SIZE, RemoteFiles, urlEntry, type RemoteOptions } from "./remote.ts";
 export { findSyntaxProblems, formatPath, parseKeyPath } from "./syntax.ts";
 export { countChanges, listStatements } from "./trace.ts";
+export {
+    BUILTIN_TYPES,
+    DECLARATION_DETAILS,
+    DIRECTIVE_OPTIONS,
+    alternatives,
+    detailsOf,
+    writeData,
+} from "./type-info.ts";
 export { Workspace } from "./workspace.ts";
 export type * from "./types.ts";

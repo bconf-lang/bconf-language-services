@@ -70,6 +70,61 @@ describe("is fast for", () => {
         expect((await analyze(source)).root.kind).toBe("block");
     });
 
+    /** Writes types that each have the one before in them, up to `$t60`. */
+    const grow = (write: (type: string) => string): string =>
+        `$t0 = @type int\n${repeat(60, (i) => `$t${i + 1} = @type ${write(`$t${i}`)}`)}`;
+
+    test.each([
+        ["blocks", `${grow((type) => `{ a = ${type}; b = ${type} }`)}\n@schema $t60\na = 1`, true],
+        [
+            "arrays",
+            `${grow((type) => `[${type}, ${type}]`)}\n@schema { a = $t60 }\na = [["x"]]`,
+            false,
+        ],
+        [
+            "unions",
+            `${grow((type) => `(${type} | ${type})`)}\n@schema { a = $t60 }\na = "x"`,
+            false,
+        ],
+        [
+            "a union that nests in itself",
+            `@schema { next = (@type self | @type self | 1) }\nnext = ${"{ next = ".repeat(100)}"x"${" }".repeat(100)}`,
+            false,
+        ],
+        [
+            "a schema with many keys",
+            `@schema { ${repeat(3000, (i) => `k${i} = @type int`)} }\n${repeat(3000, (i) => `k${i} = "x"`)}`,
+            true,
+        ],
+        [
+            "many blocks with a schema",
+            repeat(3000, (i) => `b${i} = { @schema { a = @type int }\na = "x" }`),
+            true,
+        ],
+        [
+            "many calls of a declared modifier",
+            `@declare modifier f : { params = [{ type = @type { a = @type int } }] }\n${repeat(5000, (i) => `a${i} = f({ a = "x" })`)}`,
+            true,
+        ],
+        [
+            "a declaration that is there twice",
+            `${grow((type) => `{ a = ${type}; b = ${type} }`)}\n${grow((type) => `{ a = ${type}; b = ${type} }`).replaceAll("$t", "$u")}
+@declare modifier f : { returns = $t60 }\n@declare modifier f : { returns = $u60 }\na = f()`,
+            false,
+        ],
+        [
+            "a long array of wrong items",
+            `@schema { a = @type array :: int }\na = [${repeat(50_000, () => '"s",')}]`,
+            true,
+        ],
+    ])("types: %s", { timeout: 5000 }, async (_name, source, isReported) => {
+        const analysis = await analyze(source);
+        expect(analysis.problems.length > 0).toBe(isReported);
+        const [type] = analysis.typesOf(analysis.occurrences.at(-1)!);
+        expect(String(type).length).toBeLessThan(100_000);
+        expect(analysis.valueTypesAt(source.length - 1).length).toBeLessThan(10);
+    });
+
     test("arrays and strings that would not fit in memory", { timeout: 5000 }, async () => {
         const { problems } = await analyze(
             `$a0 = [1, 2]\n$s0 = "ab"\n${repeat(
