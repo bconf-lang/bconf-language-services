@@ -1,20 +1,30 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import {
     DidChangeTextDocumentNotification,
+    DidChangeWatchedFilesNotification,
     DidCloseTextDocumentNotification,
     DidOpenTextDocumentNotification,
+    DidSaveTextDocumentNotification,
     ExitNotification,
+    FileChangeType,
     InitializeRequest,
+    InitializedNotification,
     PublishDiagnosticsNotification,
+    RegistrationRequest,
     ShutdownRequest,
     StreamMessageReader,
     StreamMessageWriter,
     createProtocolConnection,
+    type Diagnostic,
     type InitializeResult,
     type ProtocolConnection,
     type PublishDiagnosticsParams,
+    type RegistrationParams,
 } from "vscode-languageserver/node";
 
 // These run the real command, so that they also cover how an editor starts it.
@@ -25,28 +35,36 @@ let server: ChildProcess;
 let connection: ProtocolConnection;
 let initialized: InitializeResult;
 
-/** Resolves with the next problems that the server sends. Call it before the change. */
-function nextDiagnostics(): Promise<PublishDiagnosticsParams> {
+/** Resolves with the next problems that the server sends for a document. Call it before the change. */
+function nextDiagnostics(target = uri): Promise<PublishDiagnosticsParams> {
     return new Promise((resolve) => {
         const listener = connection.onNotification(
             PublishDiagnosticsNotification.type,
             (params) => {
-                listener.dispose();
-                resolve(params);
+                if (params.uri === target) {
+                    listener.dispose();
+                    resolve(params);
+                }
             },
         );
     });
 }
 
-async function open(text: string): Promise<PublishDiagnosticsParams> {
-    const diagnostics = nextDiagnostics();
+async function open(text: string, target = uri): Promise<PublishDiagnosticsParams> {
+    const diagnostics = nextDiagnostics(target);
     await connection.sendNotification(DidOpenTextDocumentNotification.type, {
-        textDocument: { uri, languageId: "bconf", version: 1, text },
+        textDocument: { uri: target, languageId: "bconf", version: 1, text },
     });
     return diagnostics;
 }
 
+function reasons({ diagnostics }: PublishDiagnosticsParams): Diagnostic["message"][] {
+    return diagnostics.map(({ message }) => message);
+}
+
 describe("the server", () => {
+    let registered: Promise<RegistrationParams>;
+
     beforeEach(async () => {
         server = spawn(process.execPath, [MAIN], { stdio: ["pipe", "pipe", "inherit"] });
         connection = createProtocolConnection(
@@ -57,8 +75,14 @@ describe("the server", () => {
         initialized = await connection.sendRequest(InitializeRequest.type, {
             processId: process.pid,
             rootUri: null,
-            capabilities: {},
+            capabilities: { workspace: { didChangeWatchedFiles: { dynamicRegistration: true } } },
         });
+        registered = new Promise((resolve) => {
+            connection.onRequest(RegistrationRequest.type, (params) => {
+                resolve(params);
+            });
+        });
+        await connection.sendNotification(InitializedNotification.type, {});
     });
 
     afterEach(() => {
@@ -107,6 +131,104 @@ describe("the server", () => {
             textDocument: { uri },
         });
         expect((await closed).diagnostics).toEqual([]);
+    });
+
+    test("marks an unused variable as unnecessary", async () => {
+        expect((await open("$port = 8080")).diagnostics).toMatchObject([
+            { severity: 4, code: "lint.unused-variable", tags: [1] },
+        ]);
+    });
+
+    test("checks a document again when an open one that it imports changes", async () => {
+        const ports = "file:///ports.bconf";
+        await open("@export { $http = 80 }", ports);
+        const source = '$ports = @import "ports.bconf"\nport = $ports.$https';
+        expect(reasons(await open(source))).toEqual(["Undefined variable `$https`"]);
+
+        const checked = nextDiagnostics();
+        await connection.sendNotification(DidChangeTextDocumentNotification.type, {
+            textDocument: { uri: ports, version: 2 },
+            contentChanges: [{ text: "@export { $https = 443 }" }],
+        });
+        expect((await checked).diagnostics).toEqual([]);
+    });
+
+    test("does not load a remote file", async () => {
+        const { diagnostics } = await open('a = @import "https://example.com/a.bconf"');
+        expect(diagnostics).toMatchObject([{ severity: 3, code: "import.not-loaded" }]);
+    });
+
+    describe("with files on the disk", () => {
+        let folder: string;
+        let main: string;
+
+        beforeEach(async () => {
+            folder = await mkdtemp(join(tmpdir(), "bconf-lsp-"));
+            // Editors escape more than they have to.
+            main = pathToFileURL(join(folder, "main.bconf")).href.replaceAll("-", "%2D");
+        });
+
+        afterEach(async () => {
+            await rm(folder, { recursive: true });
+        });
+
+        test("reads what a document imports", async () => {
+            await writeFile(join(folder, "ports.bconf"), "http = 80");
+            const source = '$ports = @import "ports.bconf"\na = $ports.http\nb = $ports.https';
+            expect(reasons(await open(source, main))).toEqual(["Undefined key `https`"]);
+        });
+
+        test("prefers the text of an open document, until it is closed", async () => {
+            const ports = pathToFileURL(join(folder, "ports.bconf")).href;
+            await writeFile(join(folder, "ports.bconf"), "http = 80");
+            await open("https = 443", ports);
+            const source = '$ports = @import "ports.bconf"\na = $ports.http';
+            expect(reasons(await open(source, main))).toEqual(["Undefined key `http`"]);
+
+            const checked = nextDiagnostics(main);
+            await connection.sendNotification(DidCloseTextDocumentNotification.type, {
+                textDocument: { uri: ports },
+            });
+            expect((await checked).diagnostics).toEqual([]);
+        });
+
+        test("checks a document again when a file that it imports is created", async () => {
+            expect(await registered).toMatchObject({
+                registrations: [{ registerOptions: { watchers: [{ globPattern: "**/*.bconf" }] } }],
+            });
+            expect((await open('a = @import "new.bconf"', main)).diagnostics).toMatchObject([
+                { severity: 1, code: "eval.file-load-failed" },
+            ]);
+
+            await writeFile(join(folder, "new.bconf"), "a = 1");
+            const checked = nextDiagnostics(main);
+            await connection.sendNotification(DidChangeWatchedFilesNotification.type, {
+                changes: [
+                    {
+                        uri: pathToFileURL(join(folder, "new.bconf")).href,
+                        type: FileChangeType.Created,
+                    },
+                ],
+            });
+            expect((await checked).diagnostics).toEqual([]);
+        });
+
+        test("reads files again when a document is saved", async () => {
+            expect((await open('a = @import "new.bconf"', main)).diagnostics).toHaveLength(1);
+
+            await writeFile(join(folder, "new.bconf"), "a = 1");
+            const checked = nextDiagnostics(main);
+            await connection.sendNotification(DidSaveTextDocumentNotification.type, {
+                textDocument: { uri: main },
+            });
+            expect((await checked).diagnostics).toEqual([]);
+        });
+
+        test("does not read what is not a file", async () => {
+            expect((await open('a = @import "."', main)).diagnostics).toMatchObject([
+                { severity: 1, code: "eval.file-load-failed" },
+            ]);
+        });
     });
 
     test("stops when the editor asks it to", async () => {

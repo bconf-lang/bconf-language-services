@@ -33,6 +33,13 @@ export declare class Workspace {
     analyze(file: string): Promise<Analysis | undefined>;
 }
 
+/**
+ * The URL of a file that is imported with a path or URL. It is always written in the same way for
+ * the same file, unlike what editors use, which `resolveImport(url, url)` turns into it. Returns
+ * `undefined` if `from` has no location, such as a document that was never saved.
+ */
+export declare function resolveImport(specifier: string, from: string): string | undefined;
+
 /** The parameters and results of the built-in modifiers, by name. */
 export declare const BUILTIN_MODIFIERS: ReadonlyMap<string, Signature>;
 

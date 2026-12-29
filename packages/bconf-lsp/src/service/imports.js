@@ -13,23 +13,50 @@ export function isRemote(file) {
 }
 
 /**
+ * The result is always written in the same way for the same file, so that it can be compared.
+ *
  * @param {string} specifier A path, a `file:` URL, or the full URL of a remote file
  * @param {string} from URL of the file that has the import
- * @returns {string | undefined} The URL of the imported file, or `undefined` if the file that has
- *   the import has no location, such as one that was never saved
+ * @returns {string | undefined} The URL of the imported file. `undefined` if the file that has the
+ *   import has no location, such as one that was never saved, or is a remote file that imports a
+ *   local one
  */
 export function resolveImport(specifier, from) {
-    if (isRemote(specifier) || isRemote(from) || /^file:/i.test(specifier)) {
-        return URL.parse(specifier, from)?.href;
+    if (isRemote(specifier) || isRemote(from)) {
+        // A remote file cannot name one on the disk.
+        const file = URL.parse(specifier, from)?.href;
+        return file !== undefined && isRemote(file) ? file : undefined;
+    }
+    if (/^file:/i.test(specifier)) {
+        return normalizeFile(URL.parse(specifier, from));
     }
     // Backslashes only separate the parts of a path on Windows.
     const isOnWindows = WINDOWS_DRIVE.test(specifier) || /^file:\/\/\/[a-z](?::|%3a)\//i.test(from);
     const path = escapePath(isOnWindows ? specifier.replaceAll("\\", "/") : specifier);
     if (WINDOWS_DRIVE.test(specifier)) {
-        return URL.parse(`file:///${path}`)?.href;
+        return URL.parse(`file:///${path.charAt(0).toLowerCase()}${path.slice(1)}`)?.href;
     }
     // Without these, `a:b` would be a URL, and the first part of `//a/b` would be a host.
     return URL.parse(path.startsWith("/") ? path.replace(/^\/+/, "/") : `./${path}`, from)?.href;
+}
+
+/**
+ * Editors and systems escape different characters, such as `file:///c%3A/app.bconf`.
+ *
+ * @param {URL | null} url
+ * @returns {string | undefined}
+ */
+function normalizeFile(url) {
+    if (url === null || url.host !== "") {
+        return url?.href;
+    }
+    try {
+        const path = decodeURIComponent(url.pathname);
+        return resolveImport(path.replace(/^\/(?=[a-z]:\/)/i, ""), "file:///");
+    } catch {
+        // It has a `%` that does not escape anything.
+        return url.href;
+    }
 }
 
 /**
@@ -39,5 +66,5 @@ export function resolveImport(specifier, from) {
  * @returns {string}
  */
 function escapePath(path) {
-    return path.replaceAll(/[%?#\\]/g, encodeURIComponent);
+    return path.replaceAll(/[%?#\\\t\n\r]/g, encodeURIComponent);
 }
