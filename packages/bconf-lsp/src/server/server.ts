@@ -11,8 +11,15 @@ import {
     type InitializeResult,
     type Range,
 } from "vscode-languageserver/node";
-import { Workspace, type Problem, type Range as ServiceRange } from "../service/index.ts";
+import {
+    Workspace,
+    type Analysis,
+    type Problem,
+    type Range as ServiceRange,
+} from "../service/index.ts";
+import { complete } from "./completion.ts";
 import { DISK, toFile } from "./files.ts";
+import { signatureHelp } from "./signature.ts";
 
 const SEVERITIES = {
     error: DiagnosticSeverity.Error,
@@ -29,9 +36,12 @@ export function startServer(connection: Connection, { version }: { version: stri
     const documents = new TextDocuments(TextDocument);
     const workspace = new Workspace(DISK);
     let canWatchFiles = false;
+    let hasSnippets = false;
 
     connection.onInitialize(({ capabilities }: InitializeParams): InitializeResult => {
         canWatchFiles = capabilities.workspace?.didChangeWatchedFiles?.dynamicRegistration ?? false;
+        hasSnippets =
+            capabilities.textDocument?.completion?.completionItem?.snippetSupport ?? false;
         return {
             capabilities: {
                 textDocumentSync: {
@@ -39,6 +49,8 @@ export function startServer(connection: Connection, { version }: { version: stri
                     change: TextDocumentSyncKind.Incremental,
                     save: true,
                 },
+                completionProvider: { triggerCharacters: [".", "$", "@", '"', "'"] },
+                signatureHelpProvider: { triggerCharacters: ["(", ","] },
             },
             serverInfo: { name: "bconf-lsp", version },
         };
@@ -82,6 +94,39 @@ export function startServer(connection: Connection, { version }: { version: stri
                 .map(check),
         );
     }
+
+    /**
+     * Answers a request about a document with what is known about the text that it has now. The
+     * answer is `null` if it changes in the meantime, because the positions would not fit anymore.
+     */
+    async function answer<T>(
+        uri: string,
+        produce: (analysis: Analysis, document: TextDocument) => T | Promise<T>,
+    ): Promise<T | null> {
+        const document = documents.get(uri);
+        if (document === undefined) {
+            return null;
+        }
+        const asked = document.version;
+        const analysis = await workspace.analyze(toFile(uri));
+        if (analysis?.source !== document.getText() || document.version !== asked) {
+            return null;
+        }
+        const result = await produce(analysis, document);
+        return document.version === asked ? result : null;
+    }
+
+    connection.onCompletion(({ textDocument, position }) =>
+        answer(textDocument.uri, (analysis, document) =>
+            complete({ analysis, document, offset: document.offsetAt(position), hasSnippets }),
+        ),
+    );
+
+    connection.onSignatureHelp(({ textDocument, position }) =>
+        answer(textDocument.uri, (analysis, document) =>
+            signatureHelp(analysis, document, document.offsetAt(position)),
+        ),
+    );
 
     documents.onDidChangeContent(({ document }) =>
         checkOpen(workspace.open(toFile(document.uri), document.getText())),
