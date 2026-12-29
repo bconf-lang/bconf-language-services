@@ -8,20 +8,24 @@ It reports problems while you write:
 - variables and keys that do not exist, and variables that are never used
 - values of the wrong type, and wrong arguments of the built-in modifiers and directives
 - imports of files that do not exist, or that import each other
-- modifiers and directives that are neither built in nor declared with `@declare`
+- values that do not match a `@schema`, also if they come from an imported file, and mistakes in types
+- modifiers and directives that are neither built in nor declared with `@declare`, and calls that do not
+  fit the declaration
+- the use of what a type or declaration says is deprecated
 
 It also has:
 
-- hover, with the value of a key or variable and where it comes from, and the signatures of the
-  built-in modifiers
+- hover, with the value of a key or variable, where it comes from, its type and the `desc` of that, and
+  the signatures of built-in modifiers and declared functions
 - go to definition, also in imported files, and links on the paths of imports
-- completion of variables, of keys after a dot and in `ref()`, and of the built-in modifiers and
-  directives, with help for the arguments of a modifier
+- completion of variables, of keys after a dot and in `ref()`, of the keys and values that a schema
+  allows, of types and their details, and of built-in and declared functions, with help for their
+  arguments
 - highlighting of every use of a variable or key, an outline, and folding ranges
 
 It never reads environment variables or runs custom modifiers and directives. What depends on them is
-not known, and is never reported as a problem. Documents are not checked against `@type` and `@schema`
-yet.
+not known, and is never an error. If an `@declare` says what a function returns, it is a warning to use
+the result as something else.
 
 ## Remote imports
 
@@ -117,6 +121,38 @@ analysis.variablesAt(41); // Everything that can be used there
 // Where a value comes from, including the statements in other files.
 const { steps } = analysis.trace(occurrence);
 ```
+
+Types can be read as well. A type that is not completely known has `isComplete: false`, and matches at
+least everything that it could.
+
+```js
+workspace.open(
+    "file:///app/typed.bconf",
+    `@schema {
+    mode = ("dev" | "prod")
+    port ?= @type int : { min = 1; desc = "Where it listens" }
+}
+mode = "test"
+`,
+);
+const typed = await workspace.analyze("file:///app/typed.bconf");
+typed.problems[0].reason; // Expected one of `dev`, `prod` at `mode` but found string `test`
+
+// What can be written at an offset. Also `valueTypesAt()`, `typesOf()` and `directiveAt()`.
+const [type] = typed.blockTypesAt(typed.source.length);
+const [, port] = type.keys;
+port.isOptional; // true
+port.type.description; // Where it listens
+String(port.type); // int : { min = 1 }
+
+// Every `@declare`, also in imported files, and the signature of one function.
+typed.declarations;
+typed.signatureOf("modifier", "upper");
+```
+
+`BUILTIN_TYPES`, `detailsOf()`, `DECLARATION_DETAILS` and `DIRECTIVE_OPTIONS` describe what the language
+itself has, and `alternatives()` lists the types in a union. The `data` of a type is what
+`findMismatches()` from `bconfjs/tooling` compares values with.
 
 [`types.ts`](src/service/types.ts) describes all of it. `findSyntaxProblems(source)` only looks for
 syntax errors, and needs no workspace.
