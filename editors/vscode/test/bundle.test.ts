@@ -1,6 +1,8 @@
 import { fork, type ChildProcess } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "rolldown";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import config from "../rolldown.config.js";
@@ -8,6 +10,7 @@ import config from "../rolldown.config.js";
 const fromRoot = (path: string): string => fileURLToPath(new URL(`../${path}`, import.meta.url));
 
 let server: ChildProcess | undefined;
+let folder: string | undefined;
 
 beforeAll(async () => {
     await build(config);
@@ -15,6 +18,9 @@ beforeAll(async () => {
 
 afterAll(() => {
     server?.kill();
+    if (folder !== undefined) {
+        rmSync(folder, { recursive: true });
+    }
 });
 
 /** Resolves with the next message from the server that matches. */
@@ -37,7 +43,10 @@ interface Message {
     result?: unknown;
 }
 
-test("the bundled server reports problems", async () => {
+test("the bundled server reports problems, also about imported files", async () => {
+    folder = mkdtempSync(join(tmpdir(), "bconf-"));
+    writeFileSync(join(folder, "ports.bconf"), "http = 80\n");
+
     // The extension starts the server like this, and talks to it over the channel of Node.js.
     server = fork(fromRoot("dist/bconf-lsp/src/server/main.js"), ["--node-ipc"]);
     const initialized = next((message) => message.id === 1);
@@ -61,14 +70,17 @@ test("the bundled server reports problems", async () => {
         method: "textDocument/didOpen",
         params: {
             textDocument: {
-                uri: "file:///app.bconf",
+                uri: pathToFileURL(join(folder, "app.bconf")).href,
                 languageId: "bconf",
                 version: 1,
-                text: "port = ]",
+                text: '$ports = @import "./ports.bconf"\ntls = $ports.https\nport = ]',
             },
         },
     });
     expect((await published).params).toMatchObject({
-        diagnostics: [{ source: "bconf", code: "syntax.unexpected" }],
+        diagnostics: [
+            { source: "bconf", message: "Undefined key `https`" },
+            { source: "bconf", code: "syntax.unexpected" },
+        ],
     });
 });

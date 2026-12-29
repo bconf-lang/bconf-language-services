@@ -6,11 +6,21 @@ complex configurations. It supports version 0.7 of the spec.
 ## Features
 
 - Highlighting of `.bconf` files.
-- Every syntax error in a document, as you type.
+- Problems while you type:
+    - every syntax error, not only the first one
+    - variables and keys that do not exist, and variables that are never used
+    - values of the wrong type, and wrong arguments of the built-in modifiers and directives
+    - imports of files that do not exist, or that import each other
+    - modifiers and directives that are neither built in nor declared with `@declare`
 - Toggling comments, matching and closing brackets and quotes, and indentation.
 
+Documents are not checked against `@type` and `@schema` yet. Environment variables are never read, no
+requests are made, and custom modifiers and directives are never run. What depends on them is not
+known, and is never reported as a problem. To check imports, the files that a document imports are read
+from your disk.
+
 The extension comes with the [bconf language server](https://github.com/bconf-lang/bconf-language-services/tree/main/packages/bconf-lsp),
-so there is nothing else to install. It needs VS Code 1.91 or newer.
+so there is nothing else to install. It needs VS Code 1.101 or newer.
 
 ## Commands
 

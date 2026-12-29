@@ -12,8 +12,9 @@ import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL(".", import.meta.url));
 const serverPackage = readPackage(join(root, "node_modules/bconf-lsp"));
 
-// The Node.js of the oldest VS Code that "engines" in package.json allows.
-const transform = { target: "node20" };
+// The Node.js of the oldest VS Code that "engines" in package.json allows. The server and bconfjs need
+// Node.js 22, so that version cannot be older than the first VS Code with it.
+const transform = { target: "node22" };
 
 // Comments would only make the package bigger, including the ones that rolldown adds itself.
 const output = { comments: false };
