@@ -9,7 +9,7 @@ import type { Evaluation } from "./evaluate.ts";
 import { checkImport, isRemote, resolveImport } from "./imports.ts";
 import { describe, describeNode, wrongCount } from "./problems.ts";
 import type { Frame, ImportRecord } from "./state.ts";
-import { quote, rangeOf } from "./syntax.ts";
+import { quote, rangeOf, shorten } from "./syntax.ts";
 import { hasOpenSelf, typeOfType } from "./type-data.ts";
 import { readType } from "./type-reader.ts";
 import type { Existence, Kind, ProblemCode, Segment } from "./types.ts";
@@ -60,11 +60,20 @@ const createType: DirectiveFn = (evaluation, node, frame) =>
     readType(evaluation, node.args, node, frame);
 
 const checkSchema: DirectiveFn = (evaluation, node, frame) => {
+    const { module, reporter } = evaluation;
     const type = typeOfType(readType(evaluation, node.args, node, frame).value);
     if (hasOpenSelf(type.data)) {
         const reason = "Expected `self` inside a block type but found it outside one";
-        evaluation.reporter.report(frame, "eval.invalid-type", reason, node.args[0] ?? node);
+        reporter.report(frame, "eval.invalid-type", reason, node.args[0] ?? node);
+        return undefined;
     }
+    // Blocks are checked as they are at the end of the file.
+    module.schemas.push({
+        container: frame.scope.container,
+        type,
+        range: shorten(node, module.syntax.source),
+        isReached: frame.isReached === "yes",
+    });
     return undefined;
 };
 

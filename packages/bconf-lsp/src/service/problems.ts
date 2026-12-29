@@ -3,6 +3,7 @@
 
 import { FloatValue } from "bconfjs";
 import type { Expression, KeyComponent, Severity, WordNode } from "bconfjs/tooling";
+import { checkSchemas } from "./schema.ts";
 import type {
     Frame,
     ImportRecord,
@@ -19,6 +20,7 @@ import {
     both,
     isPrimitive,
     kindsOf,
+    type Budget,
     type PathPart,
     type StoredValue,
     type View,
@@ -184,13 +186,18 @@ export function wrongCount(count: number, min: number, max: number): string {
 // --- After it was evaluated
 
 /** @param isCircular Whether an imported file imports the one it is imported in, directly or not */
-export function findProblems(module: Module, isCircular: (file: string) => Existence): void {
+export function findProblems(
+    module: Module,
+    budget: Budget,
+    isCircular: (file: string) => Existence,
+): void {
     const imported = collectImports(module);
     module.problems = [
         ...module.syntax.problems,
         ...checkNames(module, imported.modules),
         ...module.imports.flatMap((record) => checkCircular(record, module, isCircular)),
         ...(imported.isComplete ? findUnknownFunctions(module, imported.modules) : []),
+        ...findMismatched(module, imported.modules, budget),
         ...findUnused(module),
     ].toSorted((left, right) => left.range.from - right.range.from);
 }
@@ -213,6 +220,28 @@ export function collectImports(module: Module): { modules: Set<Module>; isComple
         }
     }
     return { modules, isComplete };
+}
+
+/** @returns What does not match a schema, unless text that is not valid could be why */
+function findMismatched(
+    module: Module,
+    imported: ReadonlySet<Module>,
+    budget: Budget,
+): readonly Problem[] {
+    // A bracket that is not closed can move every key after it to another block.
+    if (
+        module.schemas.length === 0 ||
+        [module, ...imported].some(({ syntax }) => syntax.isUnclosed)
+    ) {
+        return [];
+    }
+    const broken = [...imported].filter(({ syntax }) => syntax.hasErrors);
+    const isHidden = findHidden(module, ["declare", "write", "read", "export"]);
+    return checkSchemas(
+        module,
+        budget,
+        (name) => isHidden(name) || broken.some(({ syntax }) => syntax.countMentions(name) > 0),
+    );
 }
 
 /** @returns The problems that were found so far, without the names that may exist after all */

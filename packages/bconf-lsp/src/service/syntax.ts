@@ -45,6 +45,11 @@ export class Syntax {
         return this.problems.length > 0;
     }
 
+    /** Whether a bracket or string is not closed, so that what follows may belong somewhere else. */
+    get isUnclosed(): boolean {
+        return this.problems.some(({ code }) => code === "syntax.unclosed");
+    }
+
     /**
      * Whether something that could not be parsed follows directly. The parser leaves it out, so
      * what comes before it may not mean what it seems to.

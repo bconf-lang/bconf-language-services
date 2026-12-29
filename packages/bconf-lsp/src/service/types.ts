@@ -25,6 +25,8 @@ export type ProblemCode =
     | ErrorCode
     /** A file that could not be loaded without permission. What it has is unknown. */
     | "import.not-loaded"
+    /** A key, value or function that its type or declaration says should no longer be used. */
+    | "lint.deprecated"
     | "lint.unused-variable";
 
 /** Something wrong in a document. */

@@ -8,6 +8,14 @@ function errors(analysis: Analysis): string[] {
     return listProblems(analysis).filter((problem) => problem.startsWith("error"));
 }
 
+/** The text of each value that does not match a schema, in any order. */
+function mismatched(analysis: Analysis): string[] {
+    return analysis.problems
+        .filter(({ code }) => code === "eval.schema-mismatch")
+        .map(({ range }) => analysis.source.slice(range.from, range.to))
+        .toSorted();
+}
+
 async function typeAt(
     source: string,
     path: string,
@@ -325,6 +333,202 @@ describe("invalid types", () => {
 });
 
 /** Each value that is wrong is what the source has between `«` and `»`. */
+function marked(text: string): { source: string; wrong: string[] } {
+    const wrong = [...text.matchAll(/«([^»]*)»/g)].map((match) => match[1] ?? "");
+    return { source: text.replaceAll(/[«»]/g, ""), wrong: wrong.toSorted() };
+}
+
+async function expectMarked(text: string, files?: Record<string, string>): Promise<Analysis> {
+    const { source, wrong } = marked(text);
+    const analysis = await analyze(source, files);
+    expect(mismatched(analysis)).toEqual(wrong);
+    expect(errors(analysis)).toHaveLength(wrong.length);
+    return analysis;
+}
+
+describe("values that do not match", () => {
+    test.each([
+        "@schema { a = @type string }\na = «1»",
+        "@schema { a = @type int }\na = «1.0»",
+        "@schema { a = @type float }\na = «1»",
+        "@schema { a = @type number; b = @type number }\na = 1; b = 1.5",
+        "@schema { a = @type boolean }\na = «null»",
+        "@schema { a = @type int : { min = 1 }; b = @type int : { max = 9 } }\na = «0»; b = «10»",
+        "@schema { a = @type int : { min = 1; max = 1 } }\na = 1",
+        '@schema { a = @type string : { min = 2 }; b = @type string : { max = 2 } }\na = «"x"»; b = «"xyz"»',
+        '@schema { a = @type string : { max = 1 } }\na = "😀"',
+        '@schema { a = @type string : { values = ["x"] } }\na = «"y"»',
+        '@schema { a = @type any : { values = ["dev", 1, null] } }\na = «2»',
+        "@schema { a = @type 2 }\na = 2.0",
+        "@schema { a = @type 2.0 }\na = 2",
+        '@schema { a = @type 2 }\na = «"2"»',
+        "@schema { a = @type array : { unique } }\na = [1, «1.0»]",
+        "@schema { a = null }\na = «false»",
+        "@schema { a = @type array : { min = 1 } }\na = «[]»",
+        "@schema { a = @type array : { max = 1 } }\na = «[1, 2]»",
+        '@schema { a = @type array :: string }\na = ["x", «1», "y", «2»]',
+        "@schema { a = @type [@type int, @type int] }\na = «[1, 2, 3]»",
+        '@schema { a = @type [@type int] :: string }\na = [«"x"», «2»]',
+        "@schema { a = @type [@type int, @type int] }\na = «[1]»",
+        "@schema { a = @type array : { unique } }\na = [1, «1»]",
+        "@schema { a = @type block : { min = 1 } }\na = «{}»",
+        "@schema { a = @type block : { max = 1 } }\na = «{ b = 1; c = 2 }»",
+        "@schema { a = @type block :: string }\na = { b = «1»; c = «true» }",
+        "@schema { a = @type { b = @type int } : { strict } }\na = { b = 1; «c» = 2 }",
+        "@schema { a = @type { b = @type int } }\na = { b = 1; c = 2 }",
+        "@schema { a = @type { b ?= @type int } }\na = {}",
+        "@schema { a = @type { b ?= @type int } }\na = { b = «null» }",
+        "@schema { a = @type int : { default = 1 } }\na = «null»",
+        '@schema { "x-${@type string}" = @type int } : { strict }\nx-a = 1; x- = «"b"»; «y» = 1',
+        '$R = @type ("eu" | "us")\n@schema { "${$R}-p" = @type int } : { strict }\neu-p = 1; «de-p» = 2',
+        '@schema { "a${@type string}" = @type int; "${@type string}z" = @type 1 }\naz = «2»',
+        "@schema { a = @type (@type int | null) }\na = «true»",
+        '@schema { a = @type ("x" | "y") }\na = «"z"»',
+        '@schema { a = @type type }\na = { kind = «"integer"» }',
+        "@schema { a = @type type }\na = @type array :: string",
+        '@schema block :: int\na = 1; b = «"x"»',
+        "@schema { a = @type int } : { strict } : string\na = 1; b = «2»",
+    ])("%s", async (text) => {
+        // What is wrong in a type can be pointed at in more than one way.
+        if (text.includes('"integer"')) {
+            const analysis = await analyze(marked(text).source);
+            expect(mismatched(analysis).length).toBeGreaterThan(0);
+            return;
+        }
+        await expectMarked(text);
+    });
+
+    test.each([
+        "@schema { a = @type int }",
+        "@schema { a = @type int }\nb = 1",
+        "@schema { a = @type int; b = @type int }\n",
+    ])("reports each missing key of the document: %s", async (source) => {
+        const analysis = await analyze(source);
+        const count = source.includes("b = @type") ? 2 : 1;
+        expect(mismatched(analysis)).toHaveLength(count);
+    });
+
+    test("reports a missing key at the block that misses it", async () => {
+        const analysis = await analyze("@schema { s = @type { p = @type int } }\ns = {}");
+        const [text] = mismatched(analysis);
+        expect(["s", "{}"]).toContain(text);
+    });
+
+    test("has severity and code", async () => {
+        const analysis = await analyze('@schema { a = @type int }\na = "x"');
+        expect(listProblems(analysis)).toEqual(['error eval.schema-mismatch "x"']);
+    });
+});
+
+describe("when and where a schema is checked", () => {
+    test.each([
+        'a = «"x"»\n@schema { a = @type int }',
+        '@schema { a = @type int }\na = "x"\na = 1',
+        '@schema { a = @type int }\na = 1\na = «"x"»',
+        '@schema { s = @type { p = @type int } }\ns = { p = 1 }\ns.p = «"8"»',
+        '@schema { a = @type { b = @type { c = @type int } } }\na.b.c = «"x"»',
+        "s = {\n    @schema { h = @type string }\n    h = «1»\n}",
+        "s = {\n    @schema { h = @type string }\n}\ns.h = «1»",
+        's = {\n    @schema { h = @type string }\n    h = "a"\n}\ns = { h = 1 }',
+        's = {\n    @schema { h = @type string }\n    h = "a"\n}\nt = { ...ref("s") }',
+        '$s = {\n    @schema { h = @type string }\n    h = "a"\n}\nt = $s\nt.h = 1',
+        "@schema { a = @type int }\n@schema { a = @type int : { min = 5 } }\na = «1»",
+        "@schema { a = @type int } : { strict }\n@schema { b = @type int }\na = 1; «b» = 2",
+        '@schema { a = @type int }\n$a = "x"\na = 1',
+        '@schema { a = @type int } : { strict }\n$v = "x"\na = 1',
+        "$n = 1\n@schema { a = $n }\n$n = 2\na = «2»",
+        '$d = { p = «"x"» }\n@schema { p = @type int }\n...$d',
+        '@schema { p = @type int }\np = 1\np ?= "x"',
+        '@schema { p = @type int }\np ?= «"x"»',
+        '@schema { p = @type int }\n$v = «"x"»\np = $v',
+        'x = (true => 1 | { @schema { h = @type int }; h = "a" })',
+        "@schema { l = @type array :: { n = @type string } }\nl = [{ n = «1» }, { n = «2» }]",
+        '@schema {\n    a = @type int\n    b = @type string\n}\na = «"1"»\nb = «2»',
+        '@schema { a = @type int }\nb = { a = "x" }\na = 1',
+    ])("%s", async (text) => {
+        // A value that is set through a variable or spread may be reported where it is used.
+        if (text.startsWith("$d =") || text.includes("p = $v") || text.startsWith("$n =")) {
+            const analysis = await analyze(marked(text).source);
+            expect(mismatched(analysis)).toHaveLength(1);
+            return;
+        }
+        await expectMarked(text);
+    });
+
+    test("matches nested and self types", async () => {
+        const NODE = `$Node = @type { value = @type int; children ?= @type array :: self }
+$Named = @type { ...$Node; name = @type string }
+@schema { node = $Named }
+`;
+        await expectMarked(
+            `${NODE}node = { value = 1; name = "a"; children = [{ value = «"2"»; name = "b" }] }`,
+        );
+        const analysis = await analyze(
+            `${NODE}node = { value = 1; name = "a"; children = [{ value = 2 }] }`,
+        );
+        expect(mismatched(analysis)).toHaveLength(1);
+    });
+
+    test("accepts the examples of the spec", async () => {
+        const source = `$types = @import "./types.bconf"
+@schema $types.$Config
+
+servers = [{ host = "localhost"; port = 8080; labels = { team = "web" } }]`;
+        const files = {
+            "types.bconf": `$Port = @type int : { min = 1; max = 65535 }
+$Server = @type {
+    host = @type string : { desc = "The address to listen on" }
+    port ?= $Port
+    mode ?= ("dev" | "prod")
+    labels ?= @type block :: string
+}
+$Config = @type { servers = @type array :: $Server }
+@export { $Config }`,
+        };
+        expect((await analyze(source, files)).problems).toEqual([]);
+        const bad = await analyze(source.replace("8080", "70000"), files);
+        expect(mismatched(bad)).toEqual(["70000"]);
+    });
+
+    test("reports an imported value at the import, with the other file", async () => {
+        const source = '@schema { p = @type int }\n...(@import "./b.bconf")';
+        const analysis = await analyze(source, { "b.bconf": 'p = "x"' });
+        const [problem] = analysis.problems;
+        expect(analysis.problems).toHaveLength(1);
+        expect(problem?.code).toBe("eval.schema-mismatch");
+        expect(problem?.range.from).toBeGreaterThanOrEqual(source.indexOf("..."));
+        expect(problem?.related.map((place) => place.file)).toContain("file:///b.bconf");
+    });
+
+    test("does not carry the schema of an imported file to the importer", async () => {
+        const source = '$b = @import "./b.bconf"\n...$b\np = "x"';
+        const analysis = await analyze(source, { "b.bconf": "@schema { p = @type int }\np = 1" });
+        expect(analysis.problems).toEqual([]);
+    });
+
+    test("hints at a deprecated value", async () => {
+        const analysis = await analyze(
+            "@schema { a ?= @type int : { deprecated }; b ?= @type int }\na = 1",
+        );
+        expect(analysis.problems.map((p) => [p.severity, p.code])).toEqual([
+            ["hint", "lint.deprecated"],
+        ]);
+    });
+});
+
+test("does not know where the entries of a type are after an unknown spread", async () => {
+    const { root } = await analyze(
+        `$t = (eq(env("X"), "0") => @type [@type string] | @type [@type string])
+$u = (eq(env("X"), "0") => @type { c ?= 1 } | @type { c ?= 1 })
+$a = @type [@type boolean, ...$t, @type int]
+$b = @type { x ?= @type int; ...$u }
+first = $a.items[0].kind
+second = $a.items[1].kind
+optional = $b.optional[0]`,
+    );
+    expect(show(root)).toMatchObject({ first: "boolean", second: "?", optional: "?" });
+});
+
 test("shows where another file has a detail that does not fit", async () => {
     const other = "$T = @type int : { min = 5 }\n@export { $T }";
     const { problems } = await analyze('$m = @import "./t.bconf"\na = @type $m.$T : { max = 1 }', {

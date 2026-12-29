@@ -8,6 +8,7 @@ import type {
     Node,
 } from "bconfjs/tooling";
 import type { Reporter } from "./problems.ts";
+import type { SchemaRecord } from "./schema.ts";
 import { rangeOf, type Syntax } from "./syntax.ts";
 import type {
     Call,
@@ -59,6 +60,7 @@ export type Module = {
     imports: ImportRecord[];
     calls: Call[];
     declarations: FunctionDeclaration[];
+    schemas: SchemaRecord[];
     /** Whether a `ref()` reads a path that is not known, so that it can be any key or variable. */
     hasUnknownReads: boolean;
 };

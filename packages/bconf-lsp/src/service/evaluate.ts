@@ -73,10 +73,12 @@ export function evaluateFile(file: string, syntax: Syntax, loader: ImportLoader)
         imports: [],
         calls: [],
         declarations: [],
+        schemas: [],
         hasUnknownReads: false,
     };
-    new Evaluation(module, loader).run();
-    findProblems(module, loader.isCircular);
+    const evaluation = new Evaluation(module, loader);
+    evaluation.run();
+    findProblems(module, evaluation.budget, loader.isCircular);
     return module;
 }
 
