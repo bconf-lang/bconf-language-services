@@ -1,5 +1,7 @@
+import { BconfError } from "bconfjs/core";
 import { describe, expect, test } from "vitest";
 import type { Analysis, Kind, Value } from "@bconf/language-service";
+import { compare, evaluate, type Actual } from "../test/compare.ts";
 import { analyze, listProblems, readPath, show } from "../test/helpers.ts";
 
 const ALL_KINDS: Kind[] = ["string", "int", "float", "boolean", "null", "array", "block"];
@@ -98,8 +100,8 @@ describe("values that are partly unknown", () => {
         expect(analysis.get(readPath("a.c")).exists).toBe("maybe");
     });
 
-    test("may have any key after a conditional spread", async () => {
-        const analysis = await analyze("...(x() => { a = 1 } | {})");
+    test("may have any key after a spread that can be of something unknown", async () => {
+        const analysis = await analyze("...(x() => { a = 1 } | y())");
         expect(analysis.get(readPath("a")).exists).toBe("maybe");
         expect(analysis.root.isComplete).toBe(false);
     });
@@ -162,6 +164,69 @@ describe("values that are partly unknown", () => {
 
     test("writes through a negative index", async () => {
         expect(await root('a = [1, env("A")]\na[-1] = 2\na[-2] = 3')).toEqual({ a: [3, 2] });
+    });
+});
+
+/** Like `show`, but with what a value can be if it is not known. */
+function showKinds(value: Value): unknown {
+    if (value.kind === "unknown") {
+        return `?${value.kinds.join()}`;
+    }
+    return value.kind === "block"
+        ? Object.fromEntries(
+              value.keys().map((name) => {
+                  const entry = value.get({ type: "key", name });
+                  return [entry.exists === "yes" ? name : `${name}?`, showKinds(entry.value)];
+              }),
+          )
+        : show(value);
+}
+
+describe("a spread of one of a few blocks", () => {
+    const IS_PROD = 'eq(env("A"), "1")';
+
+    test.each<[string, unknown]>([
+        [`a = 1\n...(${IS_PROD} => { b = 2 } | {})\nc = 3`, { a: 1, "b?": 2, c: 3 }],
+        [`a = 1\n...(${IS_PROD} => { a = 2 } | {})`, { a: "?int" }],
+        [`a = "x"\n...(${IS_PROD} => { a = 2 } | { a = 3; b = 4 })`, { a: "?int", "b?": 4 }],
+        [`a = "x"\n...(${IS_PROD} => { a = 2 } | { a = 2 })`, { a: 2 }],
+        [`...(${IS_PROD} => { a.b = 1 } | {})\na.c = 2`, { a: { "b?": 1, c: 2 } }],
+        [
+            `a.b = 1\n...(${IS_PROD} => { a = { d = 1 } } | {})\na.c = 2`,
+            { a: { "b?": 1, "d?": 1, c: 2 } },
+        ],
+        [`...(${IS_PROD} => { a = 1 } | {})\na ?= 2\nb = defined("a")`, { a: "?int", b: true }],
+        [
+            `$p = { a = 1 }\n$q = (${IS_PROD} => $p | {})\n...$q\nb = keys($q)`,
+            { "a?": 1, b: "?array" },
+        ],
+        [
+            `$p = (${IS_PROD} => (eq(env("B"), "1") => { a = 1 } | { b = 1 }) | {})\n...$p`,
+            { "a?": 1, "b?": 1 },
+        ],
+    ])("keeps what is known in %j", async (source, expected) => {
+        const analysis = await analyze(source);
+        expect(errors(analysis)).toEqual([]);
+        expect(analysis.root.isComplete).toBe(true);
+        expect(showKinds(analysis.root)).toEqual(expected);
+        for (const [A, B] of [
+            ["1", "1"],
+            ["1", "0"],
+            ["0", "0"],
+        ] as const) {
+            // oxlint-disable-next-line no-await-in-loop -- there are only three
+            const actual = await evaluate(source, {}, { env: { A, B } });
+            expect(actual).not.toBeInstanceOf(BconfError);
+            expect(compare(analysis, actual as Actual).wrong).toEqual([]);
+        }
+    });
+
+    test("finds what is wrong whichever one it is", async () => {
+        const source = `@schema { port = @type int }\nport = "x"\n...(${IS_PROD} => { debug = true } | {})\na = ref("prot")`;
+        expect(errors(await analyze(source))).toEqual([
+            'error eval.schema-mismatch "x"',
+            "error eval.undefined-key prot",
+        ]);
     });
 });
 

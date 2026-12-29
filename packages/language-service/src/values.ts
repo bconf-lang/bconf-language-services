@@ -50,17 +50,21 @@ export class Unknown {
     kinds: readonly Kind[];
     /** Every type that it matches, as far as a declaration says so. */
     types: readonly TypeInfo[];
-    /** Blocks and arrays that it can be. There can be others. */
+    /** Blocks and arrays that it can be. There can be others, unless `hasAll` is set. */
     candidates: readonly (Container | View)[];
+    /** Whether `candidates` has every block and array that it can be. */
+    hasAll: boolean;
 
     constructor(
         kinds: readonly Kind[],
         types: readonly TypeInfo[] = [],
         candidates: readonly (Container | View)[] = [],
+        hasAll = !kinds.includes("block") && !kinds.includes("array"),
     ) {
         this.kinds = kinds;
         this.types = types;
         this.candidates = candidates;
+        this.hasAll = hasAll;
     }
 
     /** @returns What is known about a value that matches the types */
@@ -125,11 +129,14 @@ export function join(results: readonly Result[]): Result {
         return { value: ANYTHING };
     }
     const kinds = new Set(results.flatMap(({ value }) => kindsOf(value)));
+    const candidates = findCandidates(results);
     return {
         value: new Unknown(
             KINDS.filter((kind) => kinds.has(kind)),
             [],
-            findCandidates(results),
+            candidates,
+            candidates.length < MAX_CANDIDATES &&
+                results.every(({ value }) => !(value instanceof Unknown) || value.hasAll),
         ),
     };
 }
@@ -204,6 +211,8 @@ export type Write = {
     status: Exclude<TraceStep["status"], "replaced">;
     /** What it assigned. Also set if the assignment was skipped. */
     assigned: Result | undefined;
+    /** Whether it is one of a few writes that together replace what was there before the first one. */
+    isOneOf?: boolean | undefined;
     /** Whether a trace goes from `assigned` to here without mentioning the statement. */
     isDirect: boolean;
 

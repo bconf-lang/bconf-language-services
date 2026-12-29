@@ -95,6 +95,10 @@ be certain or only possible, such as a `?=` on a key that may exist, or a statem
 depends on an unknown condition. When the key itself is not known, such as in `"${env("NAME")}" = 1`, it
 may have changed every key of the block.
 
+A value can also be known to be **one of a few blocks**, such as what `(eq($env, "production") => $prod | {})`
+gives. Spreading it copies the keys of all of them, where each key can have any of its values, and may not
+exist if one of the blocks does not have it. The other keys of the target stay as they were.
+
 Files that import each other cannot all be evaluated before each other. What is found out about the
 others while one of them is analyzed is only used for that one, so that the result does not depend on
 which file was opened first.

@@ -30,14 +30,21 @@ import {
     Container,
     Unknown,
     View,
+    asCopy,
     canBe,
+    isComplete,
+    kindsOf,
     shouldBe,
     join,
     lookup,
+    namesIn,
     normalizeIndex,
+    placeIn,
     resolvePlace,
+    type Budget,
     type Found,
     type PathPart,
+    type Place,
     type Result,
     type Slot,
     type StatementRef,
@@ -140,10 +147,12 @@ export class State {
     time = 0;
     #module: Module;
     #reporter: Reporter;
+    #budget: Budget;
 
-    constructor(module: Module, reporter: Reporter) {
+    constructor(module: Module, reporter: Reporter, budget: Budget) {
         this.#module = module;
         this.#reporter = reporter;
+        this.#budget = budget;
     }
 
     /** @returns The container as it is now */
@@ -274,11 +283,15 @@ export class State {
             child = new Container("block");
         } else if (before.exists === "yes" && !canBe(value, [kind])) {
             return undefined;
-        } else if (value instanceof Container && value.kind === kind && value.type === undefined) {
+        } else if (
+            before.exists === "yes" &&
+            value instanceof Container &&
+            value.kind === kind &&
+            value.type === undefined
+        ) {
             child = value;
         } else {
-            const base = value instanceof Container ? this.view(value) : value;
-            child = Container.from(kind, base);
+            child = this.#copyForChange(value, before, kind, frame.statement);
         }
 
         view.container.write(segment, {
@@ -294,6 +307,99 @@ export class State {
         return child;
     }
 
+    /** @returns A container that can be changed, and has what is known about a value */
+    #copyForChange(
+        value: StoredValue,
+        { exists, write }: Found,
+        kind: "block" | "array",
+        statement: StatementRef,
+    ): Container {
+        const base = value instanceof Container ? this.view(value) : value;
+        if (exists === "yes" && !(base instanceof Unknown)) {
+            return Container.from(kind, base);
+        }
+        // It is one of a few blocks, or a new one if there was nothing.
+        const isBlock = kind === "block" && kindsOf(base).every((some) => some === "block");
+        const blocks = isBlock ? this.findBlocks(base) : undefined;
+        // A copy would not have the variables.
+        if (
+            blocks !== undefined &&
+            blocks.every((view) => namesIn(view, "variable").length === 0)
+        ) {
+            const container = new Container("block");
+            const all = exists === "yes" ? blocks : [...blocks, this.view(new Container("block"))];
+            if (this.copyBlocks(container, all, write?.statement ?? statement)) {
+                return container;
+            }
+        }
+        return Container.from(kind, base instanceof Unknown ? base : new Unknown([kind]));
+    }
+
+    /** @returns The blocks that a value can be, or `undefined` if there can be others */
+    findBlocks(value: StoredValue): View[] | undefined {
+        if (value instanceof Unknown && !value.hasAll) {
+            return undefined;
+        }
+        const blocks = value instanceof Unknown ? value.candidates : [value];
+        return blocks.flatMap((block) => {
+            const view = block instanceof Container ? this.view(block) : block;
+            return view instanceof View && view.kind === "block" ? view : [];
+        });
+    }
+
+    /**
+     * Copies the keys of a block into another one.
+     *
+     * @param blocks More than one if it is one of them, but not known which one
+     * @param place Where the block was read from, if there is only one
+     * @returns Whether it did, because it could take too long
+     */
+    copyBlocks(
+        container: Container,
+        blocks: readonly View[],
+        statement: StatementRef,
+        place?: Place,
+    ): boolean {
+        const names = new Set<string>();
+        for (const view of blocks) {
+            // The first check is not about the names, which already take long to find.
+            if (!this.#budget.take(1)) {
+                return false;
+            }
+            namesIn(view, "key").forEach((name) => names.add(name));
+        }
+        if (!this.#budget.take(names.size * blocks.length)) {
+            return false;
+        }
+
+        for (const view of blocks) {
+            if (!isComplete(view)) {
+                this.writeUnclear(container, statement, view);
+            }
+        }
+        for (const name of names) {
+            const segment: Segment = { type: "key", name };
+            const all = blocks.map((view) => ({ view, found: lookup(view, segment) }));
+            const isCertain = all.every(({ found }) => found.exists === "yes");
+            const existing = all.filter(({ found }) => found.exists !== "no");
+            for (const [index, { view, found }] of existing.entries()) {
+                this.writeSlot(container, segment, statement, {
+                    // Together, the ones that are certain replace what was there before.
+                    status: isCertain && index === 0 ? "used" : "possible",
+                    assigned: {
+                        value: asCopy(found.value),
+                        place: placeIn(view, segment, place),
+                    },
+                    isDirect: place === undefined && !(blocks.length > 1 && view.isCopy),
+                    isOneOf: blocks.length > 1 && isCertain,
+                    definition: found.slot?.definition,
+                    source: view,
+                });
+            }
+        }
+        return true;
+    }
+
     /** @param segment With a positive index */
     writeSlot(
         container: Container,
@@ -303,6 +409,7 @@ export class State {
             status,
             assigned,
             isDirect = false,
+            isOneOf,
             exists,
             definition,
             assignedKey,
@@ -311,6 +418,7 @@ export class State {
             status: Write["status"];
             assigned: Result;
             isDirect?: boolean;
+            isOneOf?: boolean;
             exists?: Write["exists"];
             definition?: Location | undefined;
             /** The key in the statement, if it has one for this. */
@@ -338,6 +446,7 @@ export class State {
             status,
             assigned,
             isDirect,
+            isOneOf,
             value,
             exists: existence,
         });

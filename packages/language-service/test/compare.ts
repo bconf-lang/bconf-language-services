@@ -142,7 +142,7 @@ function compareValue(claimed: Value, actual: ActualValue, path: string, result:
                 const entry = claimed.get({ type, name });
                 compareEntry(entry, entries.get(name), `${path}.${name}`, result);
             }
-            if (type === "key" && claimed.isComplete && names.length !== entries.size) {
+            if (type === "key" && claimed.isComplete && names.length < entries.size) {
                 result.wrong.push(`${path}: found ${entries.size} keys instead of ${names.length}`);
             }
         }

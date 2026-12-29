@@ -413,13 +413,19 @@ function callPartly(
             if (names === undefined || !budget.take(names.length)) {
                 return { value: new Unknown(["array"]) };
             }
-            const items = sortNames(names).map((key): Result => {
+            const found = sortNames(names).map((key) => {
+                const segment = { type: "key", name: key } as const;
+                return { key, segment, entry: lookup(block, segment) };
+            });
+            if (found.some(({ entry }) => entry.exists !== "yes")) {
+                return { value: new Unknown(["array"]) };
+            }
+            const items = found.map(({ key, segment, entry }): Result => {
                 if (name === "keys") {
                     return { value: key };
                 }
-                const segment = { type: "key", name: key } as const;
                 const value: Result = {
-                    value: lookup(block, segment).value,
+                    value: entry.value,
                     place: placeIn(block, segment, args[0]?.place),
                 };
                 return name === "values"

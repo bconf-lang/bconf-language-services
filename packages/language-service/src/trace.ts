@@ -125,7 +125,10 @@ export class Tracer {
                 if (write.status === "used") {
                     const replaced = concat(parts);
                     this.#work += replaced.steps.length;
-                    parts = [setStatus(without(replaced, steps), "replaced"), steps];
+                    parts = [
+                        setStatus(without(replaced, steps), "replaced"),
+                        write.isOneOf ? setStatus(steps, "possible") : steps,
+                    ];
                 } else {
                     parts.push(setStatus(steps, write.status));
                 }

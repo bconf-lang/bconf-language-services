@@ -163,6 +163,20 @@ describe("trace", () => {
         expect(await trace("a = x()\na.b = 1", "a.c")).toEqual(["possible a = x()"]);
     });
 
+    test("has every place that a value can come from after a conditional spread", async () => {
+        expect(
+            await trace("b = 1\n$p = { b = 2 }\n$q = { b = 3 }\n...(x() => $p | $q)", "b"),
+        ).toEqual([
+            "replaced b = 1",
+            "possible b = 2 < ...(x() => $p | $q)",
+            "possible b = 3 < ...(x() => $p | $q)",
+        ]);
+        expect(await trace("b = 1\n$p = { b = 2 }\n...(x() => $p | {})", "b")).toEqual([
+            "used b = 1",
+            "possible b = 2 < ...(x() => $p | {})",
+        ]);
+    });
+
     test("returns nothing for a value that does not exist", async () => {
         expect(await traceValue("a = 1", "b")).toEqual({ steps: [], isComplete: true });
         expect(await trace("a = 1", "a.b")).toEqual([]);

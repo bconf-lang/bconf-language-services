@@ -38,11 +38,9 @@ import {
     shouldBe,
     createArray,
     fits,
-    isComplete,
     isPrimitive,
     join,
     lookup,
-    namesIn,
     placeIn,
     type PathPart,
     type ReadValue,
@@ -109,7 +107,7 @@ export class Evaluation {
         this.module = module;
         this.loader = loader;
         this.reporter = new Reporter(module);
-        this.state = new State(module, this.reporter);
+        this.state = new State(module, this.reporter, this.budget);
     }
 
     run(): void {
@@ -216,29 +214,13 @@ export class Evaluation {
         if (!canBe(value, ["block"])) {
             return;
         }
-        const view = value instanceof Container ? this.state.view(value) : value;
-        // The first check is not about the names, which already take long to find.
-        const names = view instanceof View && this.budget.take(1) ? namesIn(view, "key") : [];
-        if (!(view instanceof View) || !this.budget.take(names.length)) {
-            this.state.writeUnclear(container, frame.statement, view);
-            return;
-        }
-        if (!isComplete(view)) {
-            this.state.writeUnclear(container, frame.statement, view);
-        }
-        for (const name of names) {
-            const segment: Segment = { type: "key", name };
-            const found = lookup(view, segment);
-            this.state.writeSlot(container, segment, frame.statement, {
-                status: found.exists === "yes" ? "used" : "possible",
-                assigned: {
-                    value: asCopy(found.value),
-                    place: placeIn(view, segment, place),
-                },
-                isDirect: place === undefined,
-                definition: found.slot?.definition,
-                source: view,
-            });
+        const blocks = this.state.findBlocks(value);
+        if (
+            blocks === undefined ||
+            !this.state.copyBlocks(container, blocks, frame.statement, place)
+        ) {
+            const source = value instanceof Container ? this.state.view(value) : value;
+            this.state.writeUnclear(container, frame.statement, source);
         }
     }
 

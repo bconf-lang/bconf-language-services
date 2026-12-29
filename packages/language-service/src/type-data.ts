@@ -340,7 +340,10 @@ class TypeReader {
         const pattern = new BlockValue();
         let isKnown = true;
         for (const name of namesIn(value, "key")) {
-            const { value: item } = lookup(value, { type: "key", name });
+            const { exists, value: item } = lookup(value, { type: "key", name });
+            if (exists !== "yes") {
+                return UNREADABLE;
+            }
             const entry =
                 name === "type"
                     ? this.read(item)
