@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import { urlEntry } from "../../../packages/bconf-lsp/src/service/remote.ts";
+import { urlEntry } from "../../../packages/language-service/src/remote.ts";
 import {
     allowImport,
     allowedImports,

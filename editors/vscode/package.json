@@ -36,7 +36,7 @@
         "package": "rolldown -c && vsce package --no-dependencies --out bconf.vsix"
     },
     "dependencies": {
-        "bconf-lsp": "workspace:*",
+        "@bconf/lsp": "workspace:*",
         "vscode-languageclient": "^12.0.0"
     },
     "devDependencies": {

@@ -3,9 +3,10 @@
 Editor support for [bconf](https://bconf-lang.org), a configuration language made for composing large or
 complex configurations.
 
-| Package                           | What it is                                                                    |
-| --------------------------------- | ----------------------------------------------------------------------------- |
-| [`bconf-lsp`](packages/bconf-lsp) | The language server, and the service behind it for other tools and web pages. |
+| Package                                                | What it is                                                     |
+| ------------------------------------------------------ | -------------------------------------------------------------- |
+| [`@bconf/language-service`](packages/language-service) | What a document means, for editors, other tools and web pages. |
+| [`@bconf/lsp`](packages/lsp)                           | The language server, which is built on the language service.   |
 
 | Extension                 | What it is               |
 | ------------------------- | ------------------------ |

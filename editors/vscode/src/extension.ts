@@ -114,7 +114,7 @@ function createClient(
 function serverOptions(context: vscode.ExtensionContext): ServerOptions {
     const path = vscode.workspace.getConfiguration("bconf").get("server.path", "").trim();
     if (path === "") {
-        const module = context.asAbsolutePath("dist/bconf-lsp/src/server/main.js");
+        const module = context.asAbsolutePath("dist/server/src/main.js");
         return { module, transport: TransportKind.ipc };
     }
     if (/\.[cm]?js$/.test(path)) {

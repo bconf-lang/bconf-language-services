@@ -18,8 +18,8 @@ machine.
 
 `pnpm --filter bconf run package` makes `editors/vscode/bconf.vsix`, which VS Code can install with
 **Extensions: Install from VSIX...**. To see a change of the server in VS Code, make the package again,
-or run `pnpm --filter bconf-lsp build` and point the `bconf.server.path` setting at
-`packages/bconf-lsp/dist/server/main.js`.
+or run `pnpm --filter @bconf/lsp build` and point the `bconf.server.path` setting at
+`packages/lsp/dist/main.js`.
 
 ## Conventions
 
@@ -30,6 +30,6 @@ or run `pnpm --filter bconf-lsp build` and point the `bconf.server.path` setting
   `package.json` points to them. `npm publish` does not do this.
 - What is published is not a bundle, so that a tool which also uses `bconfjs` has only one copy of it.
   Values such as `FloatValue` are compared with `instanceof`.
-- Code in `packages/bconf-lsp/src/service` can only import `bconfjs`, because it also runs in browsers.
+- Code in `packages/language-service/src` can only import `bconfjs`, because it also runs in browsers.
   The linter checks this.
 - Keep runtime dependencies to a minimum.

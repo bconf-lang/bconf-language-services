@@ -10,8 +10,9 @@ bconfjs           lexer, parser, built-in functions, types
 
 ## The service
 
-`bconf-lsp/service` has everything that is about bconf. The server only translates, so that every
-other tool gets the same features.
+The service is the package `@bconf/language-service`, and the server is `@bconf/lsp`. The service has
+everything that is about bconf. The server only translates, so that every other tool gets the same
+features.
 
 - **It runs in browsers.** It only imports `bconfjs`. Files are given to it, and it never reads them
   itself.

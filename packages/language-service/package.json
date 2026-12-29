@@ -1,0 +1,52 @@
+{
+    "name": "@bconf/language-service",
+    "version": "0.0.0",
+    "description": "What a bconf document means, for editors and other tools",
+    "keywords": [
+        "bconf",
+        "language-service"
+    ],
+    "homepage": "https://github.com/bconf-lang/bconf-language-services/tree/main/packages/language-service#readme",
+    "bugs": {
+        "url": "https://github.com/bconf-lang/bconf-language-services/issues"
+    },
+    "license": "MIT",
+    "author": "Brody Neumann",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/bconf-lang/bconf-language-services.git",
+        "directory": "packages/language-service"
+    },
+    "files": [
+        "dist",
+        "src",
+        "!src/**/*.test.*"
+    ],
+    "type": "module",
+    "sideEffects": false,
+    "exports": {
+        ".": "./src/index.ts"
+    },
+    "publishConfig": {
+        "exports": {
+            ".": {
+                "types": "./dist/index.d.ts",
+                "default": "./dist/index.js"
+            }
+        },
+        "access": "public"
+    },
+    "scripts": {
+        "build": "tsc -p tsconfig.build.json",
+        "prepack": "rm -rf dist && pnpm build"
+    },
+    "dependencies": {
+        "bconfjs": "^0.4.0"
+    },
+    "devDependencies": {
+        "rolldown": "^1.6.0"
+    },
+    "engines": {
+        "node": ">=22.18"
+    }
+}

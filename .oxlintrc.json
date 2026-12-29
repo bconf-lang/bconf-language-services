@@ -100,11 +100,11 @@
         },
         {
             // Browsers import the service, so it can only use bconfjs.
-            "files": ["packages/bconf-lsp/src/service/**"],
+            "files": ["packages/language-service/src/**"],
             "rules": {
                 "no-restricted-imports": [
                     "error",
-                    { "patterns": ["node:*", "vscode-*", "**/server/**"] }
+                    { "patterns": ["node:*", "vscode-*", "@bconf/lsp"] }
                 ]
             }
         }

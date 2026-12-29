@@ -1,0 +1,123 @@
+# @bconf/language-service
+
+What a [bconf](https://bconf-lang.org) document means: its problems, values, names and types, and where
+each value comes from. Editors, linters and web pages can build on it. It supports version 0.7 of the
+spec.
+
+[`@bconf/lsp`](https://github.com/bconf-lang/bconf-language-services/tree/main/packages/lsp) is the language server that is built on it.
+
+It never runs a document, reads files or environment variables by itself, or makes requests. It only
+depends on [`bconfjs`](https://www.npmjs.com/package/bconfjs), and works in Node.js 22.18 or newer and
+in browsers that have [`URL.parse()`](https://developer.mozilla.org/en-US/docs/Web/API/URL/parse_static).
+
+## Usage
+
+A workspace holds the files that are open, and asks its host for the ones that they import. Files are
+named by their URL.
+
+```js
+import { Workspace } from "@bconf/language-service";
+
+const workspace = new Workspace({
+    // Can also return a promise, or `{ status: "not-allowed" }`. `source` can also be the bytes of
+    // the file, and then it is a problem if they are not UTF-8.
+    read: (file) =>
+        file === "file:///app/ports.bconf"
+            ? { status: "loaded", source: "http = 80" }
+            : { status: "not-found" },
+});
+
+workspace.open(
+    "file:///app/main.bconf",
+    `$ports = @import "./ports.bconf"
+port = $ports.http
+tls = $ports.https
+url = "http://\${env("HOST")}"`,
+);
+const analysis = await workspace.analyze("file:///app/main.bconf");
+```
+
+A workspace never downloads anything. A host that should can use `RemoteFiles`, which only downloads
+the URLs that it is told to allow:
+
+```js
+import { RemoteFiles, Workspace } from "@bconf/language-service";
+
+const remote = new RemoteFiles();
+// Only what a person allowed, one URL at a time.
+remote.allow(["https://example.com/app.bconf"]);
+const workspace = new Workspace({
+    read: (file) => (/^https?:/i.test(file) ? remote.read(file) : { status: "not-found" }),
+});
+```
+
+An analysis is about one version of a file, and never changes. `open()`, `close()` and `refresh()`
+return the files that have to be analyzed again.
+
+```js
+// Problems. `reason` does not say where it is, and `range` has UTF-16 offsets into the source.
+const [problem] = analysis.problems;
+problem.reason; // Undefined key `https`
+
+// Values. `exists` is "yes", "no", or "maybe" if only an evaluation could tell.
+analysis.get([{ type: "key", name: "port" }]); // { exists: "yes", value: { kind: "int", value: 80 } }
+analysis.get([{ type: "key", name: "url" }]).value; // { kind: "unknown", kinds: [...] }
+
+// Names. Every part of a path is an occurrence, such as `$ports` and `http` in `$ports.http`.
+const occurrence = analysis.occurrenceAt(41);
+occurrence.role; // "read"
+analysis.occurrencesOf(occurrence.variable); // Where the variable is declared and used
+analysis.variablesAt(41); // Everything that can be used there
+
+// Statements. The ones that assign a value also say what was there before.
+analysis.assignments.filter(({ target }) => target?.before.exists === "yes");
+
+// Where a value comes from, including the statements in other files.
+const { steps } = analysis.trace(occurrence);
+```
+
+The problems include the ones of the [lint rules](https://github.com/bconf-lang/bconf-language-services/tree/main/packages/lsp#lint-rules), which a workspace has options for:
+
+```js
+new Workspace(host, { lint: { "lint.type-change": "off" } });
+workspace.setLint({ "lint.type-change": "error" }); // Returns the files to analyze again
+```
+
+The rules only use what an analysis has, so your own rules can do the same. `LINT_RULES` has the built-in
+ones, and `analysis.ignoreComments` what the comments in the document say, also about rules with other
+names.
+
+Types can be read as well. A type that is not completely known has `isComplete: false`, and matches at
+least everything that it could.
+
+```js
+workspace.open(
+    "file:///app/typed.bconf",
+    `@schema {
+    mode = ("dev" | "prod")
+    port ?= @type int : { min = 1; desc = "Where it listens" }
+}
+mode = "test"
+`,
+);
+const typed = await workspace.analyze("file:///app/typed.bconf");
+typed.problems[0].reason; // Expected one of `dev`, `prod` at `mode` but found string `test`
+
+// What can be written at an offset. Also `valueTypesAt()`, `typesOf()` and `directiveAt()`.
+const [type] = typed.blockTypesAt(typed.source.length);
+const [, port] = type.keys;
+port.isOptional; // true
+port.type.description; // Where it listens
+String(port.type); // int : { min = 1 }
+
+// Every `@declare`, also in imported files, and the signature of one function.
+typed.declarations;
+typed.signatureOf("modifier", "upper");
+```
+
+`BUILTIN_TYPES`, `detailsOf()`, `DECLARATION_DETAILS` and `DIRECTIVE_OPTIONS` describe what the language
+itself has, and `alternatives()` lists the types in a union. The `data` of a type is what
+`findMismatches()` from `bconfjs/tooling` compares values with.
+
+[`types.ts`](src/types.ts) describes all of it. `findSyntaxProblems(source)` only looks for
+syntax errors, and needs no workspace.

@@ -6,7 +6,7 @@ import type { BuildOptions, Plugin } from "rolldown";
 type PackageJson = { name?: string; version?: string; dependencies?: Record<string, string> };
 
 const root = fileURLToPath(new URL(".", import.meta.url));
-const serverPackage = readPackage(join(root, "node_modules/bconf-lsp"));
+const serverPackage = readPackage(join(root, "node_modules/@bconf/lsp"));
 
 // The Node.js of the oldest VS Code that "engines" in package.json allows. The server and bconfjs need
 // Node.js 22, so that version cannot be older than the first VS Code with it.
@@ -30,12 +30,12 @@ const config: BuildOptions[] = [
     },
     {
         cwd: root,
-        input: "node_modules/bconf-lsp/src/server/main.ts",
+        input: "node_modules/@bconf/lsp/src/main.ts",
         platform: "node",
         transform,
         experimental,
         // The same layout as in the package, so that the server finds its version.
-        output: { file: "dist/bconf-lsp/src/server/main.js", format: "esm", ...output },
+        output: { file: "dist/server/src/main.js", format: "esm", ...output },
         plugins: [licenses(), packageJson()],
         onLog: failOnWarning,
     },
@@ -60,7 +60,7 @@ function packageJson(): Plugin {
         writeBundle(): void {
             const { name, version } = serverPackage;
             writeFileSync(
-                join(root, "dist/bconf-lsp/package.json"),
+                join(root, "dist/server/package.json"),
                 `${JSON.stringify({ name, version, type: "module" }, null, 4)}\n`,
             );
         },
@@ -120,7 +120,7 @@ function packageFolder(id: string): string | undefined {
         folder = dirname(folder);
     }
     const { name } = readPackage(folder);
-    return name === "bconf" || name === "bconf-lsp" ? undefined : folder;
+    return name === "bconf" || name?.startsWith("@bconf/") ? undefined : folder;
 }
 
 /** Where Node.js would find a dependency of the package in a folder. */

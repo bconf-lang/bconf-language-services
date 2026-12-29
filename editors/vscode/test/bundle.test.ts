@@ -48,7 +48,7 @@ test("the bundled server reports problems, also about imported files", async () 
     writeFileSync(join(folder, "ports.bconf"), "http = 80\n");
 
     // The extension starts the server like this, and talks to it over the channel of Node.js.
-    server = fork(fromRoot("dist/bconf-lsp/src/server/main.js"), ["--node-ipc"]);
+    server = fork(fromRoot("dist/server/src/main.js"), ["--node-ipc"]);
     const initialized = next((message) => message.id === 1);
     server.send({
         jsonrpc: "2.0",
@@ -57,7 +57,7 @@ test("the bundled server reports problems, also about imported files", async () 
         params: { processId: process.pid, rootUri: null, capabilities: {} },
     });
     const { version } = JSON.parse(
-        readFileSync(fromRoot("../../packages/bconf-lsp/package.json"), "utf8"),
+        readFileSync(fromRoot("../../packages/lsp/package.json"), "utf8"),
     ) as { version: string };
     expect((await initialized).result).toMatchObject({
         serverInfo: { name: "bconf-lsp", version },

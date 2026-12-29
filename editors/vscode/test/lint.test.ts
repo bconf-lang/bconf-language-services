@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
-import { LINT_RULES } from "../../../packages/bconf-lsp/src/service/index.ts";
+import { LINT_RULES } from "../../../packages/language-service/src/index.ts";
 
 test("the setting has every lint rule, with its default", () => {
     const { contributes } = JSON.parse(

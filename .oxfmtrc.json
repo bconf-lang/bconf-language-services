@@ -3,7 +3,7 @@
     "arrowParens": "always",
     "endOfLine": "lf",
     "jsdoc": true,
-    "ignorePatterns": ["editors/vscode/syntaxes", "packages/bconf-lsp/test/spec-*"],
+    "ignorePatterns": ["editors/vscode/syntaxes", "packages/language-service/test/spec-*"],
     "insertFinalNewline": true,
     "printWidth": 100,
     "proseWrap": "preserve",

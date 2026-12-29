@@ -1,0 +1,17 @@
+{
+    // Only for publishing. Everything in this repository uses the TypeScript files as they are.
+    "extends": "../../tsconfig.json",
+    "compilerOptions": {
+        "noEmit": false,
+        "rootDir": "src",
+        "outDir": "dist",
+        "sourceMap": true,
+        "rewriteRelativeImportExtensions": true,
+        // Only removes the types, which `pnpm typecheck` checks. Otherwise the TypeScript files of the
+        // language service would be built as a part of this package.
+        "noCheck": true,
+        "noResolve": true
+    },
+    "include": ["src"],
+    "exclude": ["**/*.test.ts"]
+}

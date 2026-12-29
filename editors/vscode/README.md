@@ -84,7 +84,7 @@ redirect or an import in a remote file needs to be allowed too.
 Downloads are kept until the server restarts. `bconf: Reload Remote Imports` gets them again. Proxies are
 not supported.
 
-The extension comes with the [bconf language server](https://github.com/bconf-lang/bconf-language-services/tree/main/packages/bconf-lsp),
+The extension comes with the [bconf language server](https://github.com/bconf-lang/bconf-language-services/tree/main/packages/lsp),
 so there is nothing else to install. It needs VS Code 1.101 or newer.
 
 ## Commands

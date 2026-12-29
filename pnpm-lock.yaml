@@ -206,9 +206,9 @@ importers:
 
   editors/vscode:
     dependencies:
-      bconf-lsp:
+      '@bconf/lsp':
         specifier: workspace:*
-        version: link:../../packages/bconf-lsp
+        version: link:../../packages/lsp
       vscode-languageclient:
         specifier: ^12.0.0
         version: 12.0.0
@@ -223,8 +223,21 @@ importers:
         specifier: ^1.6.0
         version: 1.6.0
 
-  packages/bconf-lsp:
+  packages/language-service:
     dependencies:
+      bconfjs:
+        specifier: ^0.4.0
+        version: 0.4.0
+    devDependencies:
+      rolldown:
+        specifier: ^1.6.0
+        version: 1.6.0
+
+  packages/lsp:
+    dependencies:
+      '@bconf/language-service':
+        specifier: workspace:^
+        version: link:../language-service
       bconfjs:
         specifier: ^0.4.0
         version: 0.4.0
@@ -234,10 +247,6 @@ importers:
       vscode-languageserver-textdocument:
         specifier: ^1.0.16
         version: 1.0.16
-    devDependencies:
-      rolldown:
-        specifier: ^1.6.0
-        version: 1.6.0
 
 packages:
 
