@@ -6,9 +6,9 @@ spec.
 
 [`@bconf/lsp`](https://github.com/bconf-lang/bconf-language-services/tree/main/packages/lsp) is the language server that is built on it.
 
-It never runs a document, reads files or environment variables by itself, or makes requests. It only
-depends on [`bconfjs`](https://www.npmjs.com/package/bconfjs), and works in Node.js 22.18 or newer and
-in browsers that have [`URL.parse()`](https://developer.mozilla.org/en-US/docs/Web/API/URL/parse_static).
+It never runs a document, reads environment variables, or reads or downloads files unless it is told to.
+It only depends on [`bconfjs`](https://www.npmjs.com/package/bconfjs), and works in Node.js 22.18 or
+newer and in browsers that have [`URL.parse()`](https://developer.mozilla.org/en-US/docs/Web/API/URL/parse_static).
 
 ## Usage
 
@@ -118,6 +118,27 @@ String(port.type); // int : { min = 1 }
 typed.declarations;
 typed.signatureOf("modifier", "upper");
 ```
+
+What an editor shows while somebody types is plain data, with offsets like everything else:
+
+```js
+workspace.open("file:///app/new.bconf", "$port = 80\nport = \nhost = env(");
+const draft = await workspace.analyze("file:///app/new.bconf");
+
+// What can be written at an offset, with what a type asks for first.
+const [first] = draft.completionsAt(18);
+first; // { kind: "variable", name: "$port", insert: "$port", range: { from: 18, to: 18 }, entry, ... }
+
+// The call that an argument is for, and which parameter it is.
+const call = draft.callAt(draft.source.length);
+call.parameter; // 0
+writeSignature(call.name, call.signature).text; // env(name: string, fallback?: string): string
+```
+
+A completion for a key of a type also has its `type`, `isRequired`, `isDeprecated` and `description`. A
+description is Markdown if `isBuiltin` is `true`. Otherwise it is text from a document, so escape it
+before you show it as anything else. `functionAt()`, `builtinTypeAt()` and `importAt()` say what is at an
+offset. `writeValue()`, `summarizeValue()` and `summarizeType()` write what the service finds as bconf.
 
 `BUILTIN_TYPES`, `detailsOf()`, `DECLARATION_DETAILS` and `DIRECTIVE_OPTIONS` describe what the language
 itself has, and `alternatives()` lists the types in a union. The `data` of a type is what

@@ -1,0 +1,450 @@
+// What can be written at a position. The tokens say what is around it, because text that is still
+// being written often has no useful syntax tree.
+
+import type { Token, TokenType } from "bconfjs/tooling";
+import { isString, scan, type Open } from "./brackets.ts";
+import { BUILTIN_MODIFIERS } from "./builtins.ts";
+import { BUILTIN_DIRECTIVES } from "./directives.ts";
+import { isBuiltin } from "./functions.ts";
+import { formatPath, parseKeyPath } from "./syntax.ts";
+import { BUILTIN_TYPES, alternatives } from "./type-info.ts";
+import type {
+    Analysis,
+    BlockInfo,
+    Completion,
+    FunctionDeclaration,
+    OpenDirective,
+    Range,
+    Segment,
+    Signature,
+    TypeInfo,
+    Value,
+} from "./types.ts";
+
+/** The name that is being written, with its `$` or `@`. */
+const WORD = /[$@]?[\p{L}\p{N}_-]*$/u;
+
+/** What a value can follow. */
+const BEFORE_VALUE: ReadonlySet<TokenType> = new Set([
+    "AssignOp",
+    "ConditionalAssignmentOp",
+    "LeftParen",
+    "LeftSquareBracket",
+    "DollarLeftCurlyBrace",
+    "Arrow",
+    "Pipe",
+    "Spread",
+]);
+
+/** What a statement can follow. */
+const BEFORE_STATEMENT: ReadonlySet<TokenType> = new Set([
+    "Newline",
+    "Semicolon",
+    "LeftCurlyBrace",
+    "Comma",
+]);
+
+/** What a dot can follow so that it is a part of a path, and not of a number. */
+const BEFORE_DOT: ReadonlySet<TokenType> = new Set([
+    "Identifier",
+    "Variable",
+    "RightSquareBracket",
+    "DoubleQuote",
+    "SingleQuote",
+]);
+
+/** @returns What can be written at an offset, with what fits best first */
+export function findCompletions(analysis: Analysis, offset: number): Completion[] {
+    return new Completer(analysis, offset).find().toSorted((a, b) => rankOf(a) - rankOf(b));
+}
+
+function rankOf({ isExpected, isRequired }: Completion): number {
+    return isExpected ? (isRequired === false ? 1 : 0) : 2;
+}
+
+/** The parts of a completion that most of them have in common. */
+const PLAIN = { isExpected: false, isBuiltin: false, isDeprecated: false };
+
+class Completer {
+    readonly #analysis: Analysis;
+    readonly #offset: number;
+
+    constructor(analysis: Analysis, offset: number) {
+        this.#analysis = analysis;
+        this.#offset = offset;
+    }
+
+    find(): Completion[] {
+        const { tokens, source } = this.#analysis;
+        const offset = this.#offset;
+        const isInComment = tokens.some(
+            (token) =>
+                token.type === "Comment" &&
+                token.offset < offset &&
+                offset <= token.offset + token.literal.length,
+        );
+        if (isInComment) {
+            return [];
+        }
+
+        const inner = scan(tokens, offset).at(-1);
+        if (inner !== undefined && isString(inner)) {
+            const values = this.#listStrings(inner);
+            return values.length > 0 ? values : this.#listReferences(inner);
+        }
+
+        const [word = ""] = WORD.exec(source.slice(0, offset)) ?? [];
+        const range = { from: offset - word.length, to: offset };
+        if (source[range.from - 1] === "." && source[range.from - 2] !== ".") {
+            return this.#listMembers(range);
+        }
+        if (word.startsWith("@")) {
+            return this.#listDirectives(range);
+        }
+        if (word.startsWith("$")) {
+            return this.#listVariables(range);
+        }
+
+        const directive = this.#analysis.directiveAt(offset);
+        if (directive !== undefined) {
+            return this.#listArguments(range, directive);
+        }
+        const previous = tokens.findLast(
+            ({ type, offset: from, literal }) =>
+                type !== "Comment" && type !== "EOF" && from + literal.length <= range.from,
+        );
+        if (isBeforeValue(previous, inner)) {
+            return this.#listValues(range);
+        }
+        if (previous === undefined || BEFORE_STATEMENT.has(previous.type)) {
+            const keys = this.#listNewKeys(range);
+            // Nearly anything can be a new key.
+            return word === ""
+                ? [...keys, ...this.#listVariables(range), ...this.#listDirectives(range)]
+                : keys;
+        }
+        return [];
+    }
+
+    #listValues(range: Range): Completion[] {
+        return [
+            ...this.#listAllowed(range),
+            ...this.#listVariables(range),
+            ...this.#listModifiers(range),
+        ];
+    }
+
+    #listArguments(range: Range, { name, args, role }: OpenDirective): Completion[] {
+        switch (role) {
+            case "kind":
+                return ["modifier", "directive"].map((word) => ({
+                    kind: "word",
+                    name: word,
+                    insert: word,
+                    range,
+                    isExpected: true,
+                    isBuiltin: true,
+                    isDeprecated: false,
+                }));
+            case "type": {
+                const types = Array.from(BUILTIN_TYPES, ([type, { description }]): Completion => ({
+                    kind: "type",
+                    name: type,
+                    insert: type,
+                    range,
+                    isExpected: true,
+                    isBuiltin: true,
+                    isDeprecated: false,
+                    description,
+                }));
+                return [...types, ...this.#listVariables(range)];
+            }
+            case "details":
+                return this.#listVariables(range);
+            case "name":
+            case "separator":
+                return [];
+            default: {
+                const signature = this.#analysis.signatureOf("directive", name.slice(1));
+                const hasMore =
+                    signature !== undefined &&
+                    (args.length < signature.parameters.length ||
+                        signature.parameters.at(-1)?.isVariadic === true);
+                return hasMore ? this.#listValues(range) : [];
+            }
+        }
+    }
+
+    /** Lists the keys that a schema or type describes and that the block does not have yet. */
+    #listNewKeys(range: Range): Completion[] {
+        const analysis = this.#analysis;
+        const node = analysis.nodesAt(this.#offset).findLast(({ type }) => type === "block");
+        const value =
+            (node?.type === "block" ? analysis.valueOf(node) : undefined) ?? analysis.get([]).value;
+        const written = analysis.source.slice(range.from, range.to);
+        return listDescribed(analysis.blockTypesAt(this.#offset), range, (name) => {
+            // The word at the offset is a key as well.
+            if (value.kind !== "block" || name === written) {
+                return true;
+            }
+            const entry = value.get({ type: "key", name });
+            // A block that is there can still get more keys, as in `a.b = 1`.
+            return entry.exists !== "yes" || entry.value.kind === "block";
+        });
+    }
+
+    /** Lists the values that the types at the offset allow, if there is a list of them. */
+    #listAllowed(range: Range): Completion[] {
+        return this.#listFromTypes(range, (value, { kind }) => {
+            const text =
+                typeof value === "string" && kind !== "word" ? quote(value) : String(value);
+            return { name: text, insert: text };
+        });
+    }
+
+    /** Lists the strings that the types allow for one that is in quotes already. */
+    #listStrings(open: Open): Completion[] {
+        const range = { from: open.token.offset + open.token.literal.length, to: this.#offset };
+        const isRaw = isRawString(open);
+        return this.#listFromTypes(range, (value) =>
+            typeof value !== "string" || (isRaw && /['\n\r]/.test(value))
+                ? undefined
+                : { name: value, insert: isRaw ? value : quote(value).slice(1, -1) },
+        );
+    }
+
+    #listFromTypes(
+        range: Range,
+        write: (
+            value: NonNullable<TypeInfo["values"]>[number],
+            type: TypeInfo,
+        ) => Pick<Completion, "name" | "insert"> | undefined,
+    ): Completion[] {
+        const items = new Map<string, Completion>();
+        for (const type of this.#analysis.valueTypesAt(this.#offset).flatMap(alternatives)) {
+            for (const value of type.values ?? []) {
+                const text = write(value, type);
+                if (text !== undefined) {
+                    items.set(text.name, { kind: "value", ...text, range, ...describe(type) });
+                }
+            }
+        }
+        return [...items.values()];
+    }
+
+    #listVariables(range: Range): Completion[] {
+        return Array.from(
+            this.#analysis.variablesAt(range.from),
+            ([name, { exists, value }]): Completion => ({
+                ...PLAIN,
+                kind: "variable",
+                name,
+                insert: name,
+                range,
+                entry: { exists, value },
+            }),
+        );
+    }
+
+    #listModifiers(range: Range): Completion[] {
+        return [
+            ...Array.from(BUILTIN_MODIFIERS, ([name, signature]) =>
+                toFunction("modifier", name, range, signature, true),
+            ),
+            ...this.#listDeclared("modifier", range),
+        ];
+    }
+
+    #listDirectives(range: Range): Completion[] {
+        return [
+            ...BUILTIN_DIRECTIVES.map((name) =>
+                toFunction("directive", `@${name}`, range, undefined, true),
+            ),
+            ...this.#listDeclared("directive", range),
+        ];
+    }
+
+    /** Lists the functions that are declared and not built in. */
+    #listDeclared(kind: FunctionDeclaration["type"], range: Range): Completion[] {
+        // The same function can be declared in more than one file.
+        const signatures = new Map<string, Signature>();
+        for (const { type, name, signature } of this.#analysis.declarations) {
+            if (type === kind && !isBuiltin(type, name)) {
+                signatures.set(name, signature);
+            }
+        }
+        return Array.from(signatures, ([name, signature]) =>
+            toFunction(kind, kind === "directive" ? `@${name}` : name, range, signature, false),
+        );
+    }
+
+    /** Lists the keys and variables of the block before a dot, and the keys that it can have. */
+    #listMembers(range: Range): Completion[] {
+        const analysis = this.#analysis;
+        const dot = range.from - 1;
+        const before = analysis.tokens.findLast(({ offset }) => offset < dot);
+        if (before === undefined || !BEFORE_DOT.has(before.type)) {
+            return [];
+        }
+        const occurrence = analysis.occurrenceAt(dot);
+        if (occurrence?.range.to !== dot) {
+            return [];
+        }
+        const { value } = occurrence.entry;
+        const names = value.kind === "block" ? listNames(value, range) : [];
+        const known = new Set(names.map(({ name }) => name));
+        const types = analysis.typesOf(occurrence);
+        return [...names, ...listDescribed(types, range, (name) => !known.has(name))];
+    }
+
+    /** Lists what can follow in the key path of `ref()` and `defined()`. */
+    #listReferences(open: Open): Completion[] {
+        const { tokens, source } = this.#analysis;
+        const [paren, name] = [tokens[open.index - 1], tokens[open.index - 2]];
+        if (
+            paren?.type !== "LeftParen" ||
+            (name?.literal !== "ref" && name?.literal !== "defined")
+        ) {
+            return [];
+        }
+        const text = source.slice(open.token.offset + open.token.literal.length, this.#offset);
+        const dot = text.lastIndexOf(".");
+        const word = text.slice(dot + 1);
+        // Anything else, such as `[` or `${`, is not a name that is being written.
+        if (!/^\$?[\p{L}\p{N}_-]*$/u.test(word)) {
+            return [];
+        }
+        // The path starts at the root of the document.
+        const root = this.#analysis.rootAt(this.#offset);
+        const block = dot === -1 ? root : blockAt(root, text.slice(0, dot));
+        if (block === undefined) {
+            return [];
+        }
+        const isRaw = isRawString(open);
+        return listNames(block, { from: this.#offset - word.length, to: this.#offset }, (key) =>
+            isRaw ? key : key.replaceAll(/[\\"]/g, "\\$&"),
+        );
+    }
+}
+
+function isBeforeValue(previous: Token | undefined, inner: Open | undefined): boolean {
+    if (previous === undefined) {
+        return false;
+    }
+    const isInList = inner?.token.type === "LeftParen" || inner?.token.type === "LeftSquareBracket";
+    return (
+        BEFORE_VALUE.has(previous.type) ||
+        (isInList && (previous.type === "Comma" || previous.type === "Newline"))
+    );
+}
+
+/** @returns What a completion that comes from a type has */
+function describe(
+    type: TypeInfo,
+): Pick<Completion, "type" | "description" | "isExpected" | "isBuiltin" | "isDeprecated"> {
+    const { description, isDeprecated } = type;
+    return {
+        type,
+        isExpected: true,
+        isBuiltin: false,
+        isDeprecated,
+        ...(description !== undefined && { description }),
+    };
+}
+
+function toFunction(
+    kind: FunctionDeclaration["type"],
+    name: string,
+    range: Range,
+    signature: Signature | undefined,
+    isInBconf: boolean,
+): Completion {
+    return {
+        ...PLAIN,
+        kind,
+        name,
+        insert: name,
+        range,
+        isBuiltin: isInBconf,
+        ...(signature !== undefined && {
+            signature,
+            description: signature.description,
+            isDeprecated: signature.isDeprecated === true,
+        }),
+    };
+}
+
+/** Lists the keys that types describe. */
+function listDescribed(
+    types: readonly TypeInfo[],
+    range: Range,
+    isOffered: (name: string) => boolean,
+): Completion[] {
+    const items = new Map<string, Completion>();
+    for (const { name, isOptional, type } of types
+        .flatMap(alternatives)
+        .flatMap(({ keys }) => keys)) {
+        if (!items.has(name) && isOffered(name)) {
+            const insert = formatPath([{ type: "key", name }]);
+            const isRequired = !isOptional;
+            items.set(name, { kind: "key", name, insert, range, isRequired, ...describe(type) });
+        }
+    }
+    return [...items.values()];
+}
+
+/** @param escape Turns a name into what has to be written, which is more in a string */
+function listNames(
+    block: BlockInfo,
+    range: Range,
+    escape: (name: string) => string = (name) => name,
+): Completion[] {
+    const toCompletion = (segment: Extract<Segment, { name: string }>): Completion => ({
+        ...PLAIN,
+        kind: segment.type,
+        name: segment.name,
+        insert: escape(formatPath([segment])),
+        range,
+        entry: block.get(segment),
+    });
+    return [
+        ...block.keys().map((name) => toCompletion({ type: "key", name })),
+        ...block.variables().map((name) => toCompletion({ type: "variable", name })),
+    ];
+}
+
+/** @returns The block at a key path, if there certainly is or may be one */
+function blockAt(root: BlockInfo, path: string): BlockInfo | undefined {
+    let value: Value = root;
+    for (const node of parseKeyPath(path, 0) ?? [undefined]) {
+        if (node?.type === "indexKey" && value.kind === "array") {
+            value = value.get(node.index).value;
+            continue;
+        }
+        let segment: Segment | undefined;
+        if (node?.type === "identifier") {
+            segment = { type: "key", name: node.name };
+        } else if (node?.type === "variableKey") {
+            segment = { type: "variable", name: node.name };
+        } else if (node?.type === "string" && node.chunks.length === 1) {
+            const [chunk] = node.chunks;
+            if (chunk?.type === "textChunk") {
+                segment = { type: "key", name: chunk.text };
+            }
+        }
+        if (segment === undefined || value.kind !== "block") {
+            return undefined;
+        }
+        value = value.get(segment).value;
+    }
+    return value.kind === "block" ? value : undefined;
+}
+
+function isRawString({ token: { type } }: Open): boolean {
+    return type === "SingleQuote" || type === "TripleSingleQuote";
+}
+
+/** @returns A string the way it is written in a document */
+function quote(text: string): string {
+    return JSON.stringify(text).replaceAll("${", "\\${");
+}

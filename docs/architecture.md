@@ -18,6 +18,9 @@ features.
   itself.
 - **It uses offsets, not lines.** Ranges are UTF-16 offsets, which each tool converts to its own
   positions.
+- **It has no format of its own for showing things.** It says what is there as plain data, such as what can
+  be written at a position with its type and value, and can write values and types as bconf. Markdown,
+  links, icons and everything else that only some tools need is left to them.
 - **It does not run documents.** The `bconfjs` evaluator stops at the first error, and needs a complete
   document with every custom function and environment variable. The service goes through the syntax
   tree itself, continues after errors, and treats what it cannot know as unknown.
@@ -56,8 +59,16 @@ schema.ts     compares values with types
 locate.ts     finds the text that a part of a value comes from
 expected.ts   which types there are for a position, for completion and hover
 
+completions.ts  what can be written at a position
+functions.ts    which function a position is at, and which argument it is in
+brackets.ts     which brackets and quotes are open or belong together, from the tokens
+write.ts        values, types and signatures as text
+
 remote.ts     downloads the remote files that were allowed, for a tool that wants that
 ```
+
+Completion and argument help read the tokens as well, because text that is being written often has no
+useful syntax tree.
 
 All of this is synchronous. Only reading files can take time: `Workspace` evaluates a file with the
 imports that it has, and starts over once the missing ones were read. This way nothing can change in
@@ -167,8 +178,7 @@ also reads the others again. What was found out about them is only thrown away i
 
 For everything else, such as hover and completion, it asks the `Analysis` of the text that the
 document has at that moment. If the text changes before the answer is ready, there is none, because the
-positions would not fit anymore. Completion and argument help read the tokens as well, because text that
-is being written often has no useful syntax tree. What the server shows of a document is in code or
+positions would not fit anymore. What the server shows of a document is in code or
 escaped, so that a viewer of Markdown does not load an image that a file names.
 
 ## Safety

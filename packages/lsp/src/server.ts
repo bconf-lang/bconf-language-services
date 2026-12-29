@@ -227,7 +227,7 @@ export function startServer(connection: Connection, { version }: { version: stri
 
     connection.onSignatureHelp(({ textDocument, position }) =>
         answer(textDocument.uri, (analysis, document) =>
-            signatureHelp(analysis, document, document.offsetAt(position)),
+            signatureHelp(analysis, document.offsetAt(position)),
         ),
     );
 

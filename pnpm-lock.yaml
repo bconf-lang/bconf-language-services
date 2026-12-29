@@ -228,10 +228,6 @@ importers:
       bconfjs:
         specifier: ^0.4.0
         version: 0.4.0
-    devDependencies:
-      rolldown:
-        specifier: ^1.6.0
-        version: 1.6.0
 
   packages/lsp:
     dependencies:
@@ -247,6 +243,10 @@ importers:
       vscode-languageserver-textdocument:
         specifier: ^1.0.16
         version: 1.0.16
+    devDependencies:
+      rolldown:
+        specifier: ^1.6.0
+        version: 1.6.0
 
 packages:
 

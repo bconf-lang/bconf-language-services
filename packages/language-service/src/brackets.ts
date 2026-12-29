@@ -88,3 +88,12 @@ export function scan(
     }
     return stack;
 }
+
+/** Every pair of brackets or quotes, in the order in which they are closed. */
+export function findPairs(tokens: readonly Token[]): { open: Token; close: Token }[] {
+    const pairs: { open: Token; close: Token }[] = [];
+    scan(tokens, Infinity, ({ token }, close) => {
+        pairs.push({ open: token, close });
+    });
+    return pairs;
+}

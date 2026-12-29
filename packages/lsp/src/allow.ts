@@ -142,7 +142,7 @@ export async function codeActions({
         if (diagnostic.source !== "bconf" || diagnostic.code !== "import.not-loaded") {
             continue;
         }
-        const imported = findImport(analysis, document.offsetAt(diagnostic.range.start));
+        const imported = analysis.importAt(document.offsetAt(diagnostic.range.start));
         if (imported === undefined) {
             continue;
         }
@@ -168,7 +168,7 @@ export function explainProblem(
     if (code !== "import.not-loaded" && code !== "eval.file-load-failed") {
         return reason;
     }
-    const file = findImport(analysis, range.from)?.file;
+    const file = analysis.importAt(range.from)?.file;
     if (file === undefined) {
         return reason;
     }
@@ -180,8 +180,4 @@ export function explainProblem(
         return `${reason}. It redirects to \`${download.blocked}\`, which is not allowed`;
     }
     return download.reason === undefined ? reason : `${reason} (${download.reason})`;
-}
-
-function findImport(analysis: Analysis, offset: number): Import | undefined {
-    return analysis.imports.find(({ range }) => range.from <= offset && offset <= range.to);
 }

@@ -1,0 +1,163 @@
+import { describe, expect, test } from "vitest";
+import {
+    findPairs,
+    summarizeType,
+    summarizeValue,
+    writeSignature,
+    writeValue,
+    type Analysis,
+    type Completion,
+} from "@bconf/language-service";
+import { analyze } from "../test/helpers.ts";
+
+/** Analyzes a document in which `‸` marks a position. */
+async function at(marked: string): Promise<{ analysis: Analysis; offset: number }> {
+    const offset = marked.indexOf("‸");
+    return { analysis: await analyze(marked.replace("‸", "")), offset };
+}
+
+async function complete(marked: string): Promise<Completion[]> {
+    const { analysis, offset } = await at(marked);
+    return analysis.completionsAt(offset);
+}
+
+const SCHEMA = `@schema {
+    debug ?= @type boolean
+    port = @type int : { desc = "Where it *listens*"; deprecated }
+    "log level" = ("info" | "it's")
+}
+`;
+
+describe("completionsAt", () => {
+    test("says what is known about a key, with the required ones first", async () => {
+        const items = await complete(`${SCHEMA}‸`);
+        const keys = items.filter(({ kind }) => kind === "key");
+        expect(keys.map(({ name, isRequired }) => [name, isRequired])).toEqual([
+            ["port", true],
+            ["log level", true],
+            ["debug", false],
+        ]);
+        expect(keys[0]).toMatchObject({
+            insert: "port",
+            range: { from: SCHEMA.length, to: SCHEMA.length },
+            isExpected: true,
+            isBuiltin: false,
+            isDeprecated: true,
+            description: "Where it *listens*",
+        });
+        expect(String(keys[0]?.type)).toBe("int");
+        expect(keys[1]?.insert).toBe('"log level"');
+    });
+
+    test.each([
+        ['"log level" = ‸', ['"info"', '"it\'s"'], ['"info"', '"it\'s"']],
+        ['"log level" = "in‸', ["info", "it's"], ["info", "it's"]],
+        // A string in single quotes cannot have one in it.
+        ['"log level" = \'in‸', ["info"], ["info"]],
+    ])("has the values of a type in %j", async (source, names, inserts) => {
+        const values = (await complete(SCHEMA + source)).filter(({ kind }) => kind === "value");
+        expect(values.map(({ name }) => name)).toEqual(names);
+        expect(values.map(({ insert }) => insert)).toEqual(inserts);
+    });
+
+    test("has the value of a key that is there, and not of one that only a type describes", async () => {
+        const items = await complete(
+            "@schema { a = { b = @type int; c = @type int } }\na = { b = 1 }\na.‸",
+        );
+        expect(items.map(({ name, isExpected, entry }) => [name, isExpected, entry])).toEqual([
+            ["c", true, undefined],
+            ["b", false, { exists: "yes", value: { kind: "int", value: 1 } }],
+        ]);
+    });
+
+    test("has functions with their signatures", async () => {
+        const items = await complete('@declare modifier up2 : { desc = "a *b*" }\nx = u‸');
+        const find = (name: string): Completion | undefined =>
+            items.find((item) => item.name === name);
+        expect(find("upper")).toMatchObject({ kind: "modifier", isBuiltin: true, insert: "upper" });
+        expect(find("up2")).toMatchObject({ isBuiltin: false, description: "a *b*" });
+        const { name, signature } = find("upper")!;
+        expect(writeSignature(name, signature!)).toEqual({
+            text: "upper(arg: string): string",
+            parameters: [{ from: 6, to: 17 }],
+        });
+        const directives = await complete("@im‸");
+        expect(directives.find((item) => item.name === "@import")).toMatchObject({
+            kind: "directive",
+            range: { from: 0, to: 3 },
+        });
+    });
+});
+
+describe("functions", () => {
+    test.each([
+        ["x = clamp(1, ‸)", "clamp", 1, 1],
+        ["x = max(1, 2, ‸)", "max", 2, 0],
+        ["x = upper(1, ‸)", "upper", 1, undefined],
+        ["x = nope(‸)", "nope", 0, undefined],
+        ["x = max(min(1), ‸)", "max", 1, 0],
+    ])("finds the call and the parameter in %j", async (source, name, argument, parameter) => {
+        const { analysis, offset } = await at(source);
+        expect(analysis.callAt(offset)).toMatchObject({ name, argument });
+        expect(analysis.callAt(offset)?.parameter).toBe(parameter);
+    });
+
+    test("finds the call of a directive", async () => {
+        const { analysis, offset } = await at("@declare directive log : { deprecated }\n@log ‸");
+        expect(analysis.callAt(offset)).toMatchObject({
+            type: "directive",
+            name: "@log",
+            argument: 0,
+            signature: { isDeprecated: true },
+        });
+    });
+
+    test("finds what is at an offset", async () => {
+        const { analysis, offset } = await at('$v = @import "./a.bconf"\nx = up‸per("a")');
+        expect(analysis.functionAt(offset)).toMatchObject({
+            name: "upper",
+            range: { from: 29, to: 34 },
+            isBuiltin: true,
+        });
+        expect(analysis.functionAt(offset + 5)).toBeUndefined();
+        expect(analysis.functionAt(6)).toMatchObject({ name: "@import", signature: undefined });
+        expect(analysis.importAt(16)?.file).toBe("file:///a.bconf");
+        expect(analysis.importAt(offset)).toBeUndefined();
+
+        const typed = await at("x = @type in‸t");
+        expect(typed.analysis.builtinTypeAt(typed.offset)).toMatchObject({
+            name: "int",
+            range: { from: 10, to: 13 },
+        });
+        expect(typed.analysis.builtinTypeAt(6)).toBeUndefined();
+    });
+});
+
+test("writes values and types", async () => {
+    const analysis = await analyze('a = { b = [1, 2.0]; c = env("X") }\nt = @type array :: string');
+    expect(writeValue(analysis.root)).toBe(
+        [
+            "{",
+            "    a = {",
+            "        b = [ ... ]",
+            "        c = <unknown string>",
+            "    }",
+            "    t = @type array :: string",
+            "}",
+        ].join("\n"),
+    );
+    const { value } = analysis.get([{ type: "key", name: "a" }]);
+    expect(summarizeValue(value)).toBe("block");
+    const type = analysis.get([{ type: "key", name: "t" }]).value;
+    expect(summarizeValue(type)).toBe("@type array :: string");
+    expect(type.kind === "block" && type.type && summarizeType(type.type)).toBe("array :: string");
+});
+
+test("finds the pairs of brackets", async () => {
+    const { tokens } = await analyze('a = { b = ["x"] }\nc = (');
+    expect(findPairs(tokens).map(({ open, close }) => [open.offset, close.offset])).toEqual([
+        [11, 13],
+        [10, 14],
+        [4, 16],
+    ]);
+});

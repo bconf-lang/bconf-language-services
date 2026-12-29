@@ -413,6 +413,59 @@ export type Signature = {
     isDeprecated?: boolean;
 };
 
+/** The name of a modifier or directive in the document. */
+export type FunctionName = {
+    type: "modifier" | "directive";
+    /** With the `@` of a directive. */
+    name: string;
+    range: Range;
+    /** Missing for the built-in directives, and for functions that are not declared. */
+    signature: Signature | undefined;
+    isBuiltin: boolean;
+};
+
+/** A call whose arguments are being written. */
+export type OpenCall = FunctionName & {
+    /** The index of the argument at the position, which may not be written yet. */
+    argument: number;
+    /** The index of the parameter that the argument is for. Missing if there is none. */
+    parameter: number | undefined;
+};
+
+// --- Completion
+
+/** Something that can be written at a position. */
+export type Completion = {
+    /**
+     * - `value`: one that a type lists, such as `"dev"` for `("dev" | "prod")`
+     * - `type`: the name of a built-in type
+     * - `word`: another word that a directive takes
+     */
+    kind: "key" | "variable" | "value" | "modifier" | "directive" | "type" | "word";
+    /** What to show for it. The name of a key has no quotes, and a directive has its `@`. */
+    name: string;
+    /** What to write in place of `range`, with the quotes and escapes that the position needs. */
+    insert: string;
+    range: Range;
+    /**
+     * Whether a type says that it belongs here, or it is one of a few words that can be used. The
+     * others can be used as well, but are only names that exist.
+     */
+    isExpected: boolean;
+    /** Whether bconf has it. Its description is then Markdown, and otherwise plain text. */
+    isBuiltin: boolean;
+    isDeprecated: boolean;
+    description?: string;
+    /** For a variable or key that has a value, or that may have one. */
+    entry?: Entry;
+    /** What a key has to match, or the type that lists a value. */
+    type?: TypeInfo;
+    /** For a key that a type describes, whether the type needs it. */
+    isRequired?: boolean;
+    /** For a function. The built-in directives have none. */
+    signature?: Signature;
+};
+
 // --- Tracing
 
 /** A statement that is a part of where a value comes from. */
@@ -542,6 +595,21 @@ export interface Analysis {
 
     /** The directive that an argument at an offset would be for, also if it is not written yet. */
     directiveAt(offset: number): OpenDirective | undefined;
+
+    /** What can be written at an offset, with what is expected there first. */
+    completionsAt(offset: number): Completion[];
+
+    /** The function whose name is at an offset, also if the offset is just after it. */
+    functionAt(offset: number): FunctionName | undefined;
+
+    /** The innermost call that has an argument at an offset, also if it is not written yet. */
+    callAt(offset: number): OpenCall | undefined;
+
+    /** The built-in type whose name is at an offset, such as `int` in `@type int`. */
+    builtinTypeAt(offset: number): (BuiltinType & { name: string; range: Range }) | undefined;
+
+    /** The import whose directive is around an offset. */
+    importAt(offset: number): Import | undefined;
 
     /** The signature of a function that is built in or declared. The name has no `@`. */
     signatureOf(type: "modifier" | "directive", name: string): Signature | undefined;

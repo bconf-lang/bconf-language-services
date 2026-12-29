@@ -43,9 +43,6 @@
     "dependencies": {
         "bconfjs": "^0.4.0"
     },
-    "devDependencies": {
-        "rolldown": "^1.6.0"
-    },
     "engines": {
         "node": ">=22.18"
     }

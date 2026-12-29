@@ -1,3 +1,4 @@
+export { findPairs } from "./brackets.ts";
 export { BUILTIN_MODIFIERS } from "./builtins.ts";
 export { BUILTIN_DIRECTIVES } from "./directives.ts";
 export { resolveImport } from "./imports.ts";
@@ -13,5 +14,6 @@ export {
     detailsOf,
     writeData,
 } from "./type-info.ts";
+export { summarizeType, summarizeValue, writeSignature, writeValue } from "./write.ts";
 export { Workspace, type WorkspaceOptions } from "./workspace.ts";
 export type * from "./types.ts";

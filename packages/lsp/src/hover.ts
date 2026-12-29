@@ -2,8 +2,8 @@
 import type { TextDocument } from "vscode-languageserver-textdocument";
 import { MarkupKind, type Hover } from "vscode-languageserver/node";
 import {
-    BUILTIN_TYPES,
     listStatements,
+    writeSignature,
     type Analysis,
     type Occurrence,
     type TracedStatement,
@@ -14,11 +14,12 @@ import {
     codeSpan,
     describeEntry,
     describeForPeople,
+    describeFunction,
     describeType,
     escapeMarkdown,
     link,
 } from "./format.ts";
-import { hoverFunction } from "./signature.ts";
+import { toRange } from "./navigation.ts";
 
 /** How many of the statements that a value comes from are listed. */
 const MAX_STATEMENTS = 8;
@@ -49,24 +50,32 @@ export async function hover(
     );
 }
 
-/** Explains a type on its name, such as `int` in `@type int`. */
-function hoverType(analysis: Analysis, document: TextDocument, offset: number): Hover | null {
-    const word = analysis.nodesAt(offset).at(-1);
-    if (word?.type !== "word" || analysis.directiveAt(word.start)?.role !== "type") {
+/** Shows the signature of a function on its name. */
+function hoverFunction(analysis: Analysis, document: TextDocument, offset: number): Hover | null {
+    const found = analysis.functionAt(offset);
+    if (found?.signature === undefined || offset >= found.range.to) {
         return null;
     }
-    const type = BUILTIN_TYPES.get(word.text);
+    const { name, signature, isBuiltin, range } = found;
+    const code = codeBlock(writeSignature(name, signature).text);
+    const text = describeFunction(signature, isBuiltin);
+    return {
+        contents: { kind: MarkupKind.Markdown, value: `${code}\n\n${text}`.trimEnd() },
+        range: toRange(range, document),
+    };
+}
+
+/** Explains a type on its name, such as `int` in `@type int`. */
+function hoverType(analysis: Analysis, document: TextDocument, offset: number): Hover | null {
+    const type = analysis.builtinTypeAt(offset);
     return type === undefined
         ? null
         : {
               contents: {
                   kind: MarkupKind.Markdown,
-                  value: `${codeBlock(`@type ${word.text}`)}\n\n${type.description}`,
+                  value: `${codeBlock(`@type ${type.name}`)}\n\n${type.description}`,
               },
-              range: {
-                  start: document.positionAt(word.start),
-                  end: document.positionAt(word.start + word.text.length),
-              },
+              range: toRange(type.range, document),
           };
 }
 
@@ -99,7 +108,7 @@ async function hoverName(
     }
     return {
         contents: { kind: MarkupKind.Markdown, value: parts.join("\n\n") },
-        range: { start: document.positionAt(range.from), end: document.positionAt(range.to) },
+        range: toRange(range, document),
     };
 }
 

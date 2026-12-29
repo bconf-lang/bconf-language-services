@@ -8,9 +8,8 @@ import {
     type DocumentSymbol,
     type FoldingRange,
 } from "vscode-languageserver/node";
-import type { Analysis } from "@bconf/language-service";
+import { findPairs, type Analysis } from "@bconf/language-service";
 import { toRange } from "./navigation.ts";
-import { scan } from "./scan.ts";
 
 const MAX_DETAIL = 60;
 
@@ -138,9 +137,9 @@ export function foldingRanges(analysis: Analysis, document: TextDocument): Foldi
     };
 
     // The line with the closing bracket stays visible.
-    scan(tokens, Infinity, (open, close) => {
-        add(lineAt(open.token.offset), lineAt(close.offset) - 1);
-    });
+    for (const { open, close } of findPairs(tokens)) {
+        add(lineAt(open.offset), lineAt(close.offset) - 1);
+    }
 
     let first: number | undefined;
     let last = -1;
