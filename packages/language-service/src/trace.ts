@@ -232,7 +232,9 @@ function setStatus(steps: Steps, status: TraceStep["status"]): Steps {
 }
 
 /**
- * @param origin The statement that brought the value on
+ * Adds the statement that brought the value on. One statement can do so more than once, or have
+ * written the value itself, as in `a = [...[1, 2]]`, and is then only there once.
+ *
  * @param isDirect Whether to leave the statement out
  */
 function addLink(steps: Steps, { statement, time }: Origin, isDirect = false): Steps {
@@ -242,7 +244,10 @@ function addLink(steps: Steps, { statement, time }: Origin, isDirect = false): S
             status,
             time,
             statement: source,
-            link: isDirect ? inner : { statement, inner },
+            link:
+                isDirect || (inner?.statement ?? source).node === statement.node
+                    ? inner
+                    : { statement, inner },
         })),
     };
 }

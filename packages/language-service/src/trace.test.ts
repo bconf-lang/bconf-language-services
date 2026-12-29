@@ -243,6 +243,18 @@ describe("listStatements", () => {
             "skipped b ?= 3",
         ]);
     });
+
+    test.each([
+        ["point = @type [@type int, @type float]", "point.items.0.kind"],
+        ["ports = [...[8080, 8443], 9000]", "ports.1"],
+        ["server = @type { port ?= @type int }", "server.keys.port.kind"],
+    ])("has a statement that wrote the value and passed it on once in %j", async (source, path) => {
+        const statements = await list(source, path);
+        expect(new Set(statements.map((text) => text.replace(/^\w+ /, ""))).size).toBe(
+            statements.length,
+        );
+        expect(statements.at(-1)).toContain(source);
+    });
 });
 
 describe("countChanges", () => {
