@@ -255,7 +255,7 @@ function suggestKey(
     const spot = locateValue(module, view, [...place, similar]);
     const range = spot.elsewhere === undefined ? spot.key : undefined;
     if (range !== undefined && module.syntax.source.slice(range.from, range.to) === similar) {
-        problem.reason += `. Is ${quote(similar)} a typing mistake?`;
+        problem.advice = `Is ${quote(similar)} a typing mistake?`;
         problem.related.push({ reason: `${quote(similar)} is here`, range });
         problem.fixes = [{ title: `Rename ${similar} to ${name}`, edits: [{ range, text: name }] }];
     }

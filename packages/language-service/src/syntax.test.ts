@@ -57,7 +57,7 @@ describe("findSyntaxProblems", () => {
 
 describe("a string that is not closed in its line", () => {
     const MISSING = "Expected a closing quote before the end of the line";
-    const SEVERAL_LINES = "A string with several lines needs three quotes: ";
+    const SEVERAL_LINES = "This string has several lines, but only one quote on each side";
 
     test.each([
         ['a = "x\nb = "y"\nc = "z"', '"x'],
@@ -81,10 +81,10 @@ describe("a string that is not closed in its line", () => {
     });
 
     test("says how to write several lines", () => {
-        expect(find('a = "x\ny\nz"\nb = 1')).toEqual([
-            { reason: `${SEVERAL_LINES}\`"""\``, text: '"x' },
-        ]);
-        expect(find("a = 'x\ny'")).toEqual([{ reason: `${SEVERAL_LINES}\`'''\``, text: "'x" }]);
+        const advice = findSyntaxProblems('a = "x\ny\nz"\nb = 1').map((problem) => problem.advice);
+        expect(advice).toEqual(['Use three quotes, as in `"""`']);
+        expect(find('a = "x\ny\nz"\nb = 1')).toEqual([{ reason: SEVERAL_LINES, text: '"x' }]);
+        expect(find("a = 'x\ny'")).toEqual([{ reason: SEVERAL_LINES, text: "'x" }]);
     });
 
     test("is still reported if there are very many", () => {

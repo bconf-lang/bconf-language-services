@@ -102,8 +102,7 @@ describe.each(FILES)("%s", (file) => {
             // The service and `evaluate` always check schemas.
             expect(expected.error !== undefined || checkSchemas !== true).toBe(true);
             const reason = REPORTED_DIFFERENTLY[name] ?? actual.reason;
-            // The service can also say what was probably meant.
-            expect(reasons.map((text) => text.slice(0, reason.length))).toContain(reason);
+            expect(reasons).toContain(reason);
         } else {
             expect(listProblems(analysis).filter((text) => text.startsWith("error"))).toEqual([]);
             const { wrong, unknown } = compare(analysis, actual);

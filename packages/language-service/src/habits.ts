@@ -40,7 +40,7 @@ const OPERATOR = /[!=<>&|?+]+/y;
 /** How many problems get an explanation. */
 const MAX_EXPLAINED = 100;
 
-type Explanation = { hint?: string; fixes?: Fix[]; related?: RelatedPlace[] };
+type Explanation = { advice?: string; fixes?: Fix[]; related?: RelatedPlace[] };
 
 /** Adds what to write instead to the problems of a document, and leaves out what follows from them. */
 export function explainHabits(
@@ -71,17 +71,14 @@ export function explainHabits(
         }
         commentEnd = tokens[index]?.type === "Illegal" ? findCommentEnd(source, from) : 0;
         const {
-            hint,
+            advice,
             fixes = [],
             related: places = [],
         } = commentEnd > 0 ? explainComment(source, from) : explainToken(tokens, index, source);
-        const { severity, code, reason, range, related } = problem;
         explained.push({
-            severity,
-            code,
-            reason: hint === undefined ? reason : `${reason}. ${hint}`,
-            range,
-            related: [...related, ...places],
+            ...problem,
+            related: [...problem.related, ...places],
+            ...(advice !== undefined && { advice }),
             ...(fixes.length > 0 && { fixes }),
         });
     }
@@ -105,12 +102,12 @@ function findCommentEnd(source: string, from: number): number {
 }
 
 function explainComment(source: string, from: number): Explanation {
-    const hint = "A comment starts with `//`";
+    const advice = "A comment starts with `//`";
     let to = from;
     while (source[to] === "#") {
         to += 1;
     }
-    return to === from ? { hint } : { hint, fixes: [replace(from, to, "//")] };
+    return to === from ? { advice } : { advice, fixes: [replace(from, to, "//")] };
 }
 
 // --- Punctuation and operators
@@ -125,7 +122,7 @@ function explainToken(tokens: readonly Token[], index: number, source: string): 
         const space = isAssigned || isSpace(source[end]) ? "" : " ";
         const text = `${start}${isAssigned ? "" : "="}${space}`;
         return {
-            hint: "The value of a key comes after `=`",
+            advice: "The value of a key comes after `=`",
             fixes: [replace(offset, end, text, "Change to =")],
         };
     }
@@ -133,7 +130,7 @@ function explainToken(tokens: readonly Token[], index: number, source: string): 
         const next = tokens[index + 1]?.type ?? "EOF";
         const isLast = ["Newline", "EOF", "RightCurlyBrace", "Comment"].includes(next);
         return {
-            hint: "There are no commas between statements",
+            advice: "There are no commas between statements",
             fixes: [
                 isLast ? replace(offset, end, "", "Remove the comma") : replace(offset, end, ";"),
             ],
@@ -145,7 +142,7 @@ function explainToken(tokens: readonly Token[], index: number, source: string): 
     if (type === "LeftCurlyBrace" && isAfterKey(tokens, index)) {
         const text = isSpace(source[offset - 1]) ? "= " : " = ";
         return {
-            hint: "A block is the value of a key, so it comes after `=`",
+            advice: "A block is the value of a key, so it comes after `=`",
             fixes: [replace(offset, offset, text, "Insert =")],
         };
     }
@@ -166,7 +163,7 @@ function explainOperator(
     OPERATOR.lastIndex = start;
     const [operator = ""] = OPERATOR.exec(source) ?? [];
     if (operator === "+") {
-        return { hint: 'There are no operators. To join text, write `"${a}${b}"`' };
+        return { advice: 'There are no operators. To join text, write `"${a}${b}"`' };
     }
     if (!Object.hasOwn(OPERATORS, operator)) {
         return undefined;
@@ -175,7 +172,7 @@ function explainOperator(
     if (/^={2,3}$/.test(operator) && isAfterKey(tokens, first)) {
         return { fixes: [replace(start, start + operator.length, "=")] };
     }
-    return { hint: `There are no operators. Write \`${OPERATORS[operator]}\` instead` };
+    return { advice: `There are no operators. Write \`${OPERATORS[operator]}\` instead` };
 }
 
 // --- Words
@@ -207,7 +204,7 @@ function explainWord(tokens: readonly Token[], index: number, source: string): E
 
     const text = changeTo(`"${literal}"`, range);
     const guess = (value: string): Explanation => ({
-        hint: `Did you mean ${quote(value)}?`,
+        advice: `Did you mean ${quote(value)}?`,
         fixes: [changeTo(value, range), text],
     });
 
@@ -232,7 +229,7 @@ function explainWord(tokens: readonly Token[], index: number, source: string): E
     }
     const isNumeric = /^\d/.test(literal);
     return {
-        hint: isNumeric ? "Text needs quotes" : "Text needs quotes, and variables start with `$`",
+        advice: isNumeric ? "Text needs quotes" : "Text needs quotes, and variables start with `$`",
         fixes: [text],
     };
 }

@@ -100,32 +100,49 @@ describe("no fix", () => {
     });
 });
 
-/** The reason of the only problem, and the places that it names. */
-async function explain(source: string): Promise<[string, string[]]> {
+/** The only problem: what is wrong, what to do about it, and the places that it names. */
+async function explain(source: string): Promise<[string, string | undefined, string[]]> {
     const [problem, ...others] = await errors(source);
     expect(others).toEqual([]);
     const places = problem?.related.map(
         ({ reason, range }) => `${reason}: ${source.slice(range.from, range.to)}@${range.from}`,
     );
-    return [problem!.reason, places!];
+    return [problem!.reason, problem!.advice, places!];
 }
 
 describe("explanations", () => {
     test("say where a name is that cannot be used", async () => {
         expect(await explain("b = { $x = 1 }\na = $x")).toEqual([
             "Undefined variable `$x`",
+            undefined,
             ["`$x` is declared here, and only exists in this block: $x@6"],
         ]);
         expect(await explain("$port = 1\na = $prot")).toEqual([
-            "Undefined variable `$prot`. Did you mean `$port`?",
+            "Undefined variable `$prot`",
+            "Did you mean `$port`?",
             ["`$port` is declared here: $port@0"],
         ]);
         expect(await explain("s = { port = 1; a = $port }")).toEqual([
             "Undefined variable `$port`. `port` is a key, and only variables can be used here",
+            undefined,
             [],
         ]);
         expect(await explain("port = [1]\na = $port[0]")).toEqual([
-            'Undefined variable `$port`. `port` is a key, which `ref("port")` reads',
+            "Undefined variable `$port`",
+            'Use `ref("port")` to read the key `port`',
+            [],
+        ]);
+    });
+
+    test("say what else could be wrong with a function that is not known", async () => {
+        expect(await explain("a = foo(1)")).toEqual([
+            "Unknown modifier `foo`",
+            "If your application provides it, describe it with `@declare`",
+            [],
+        ]);
+        expect(await explain("a = lowr(1)")).toEqual([
+            "Unknown modifier `lowr`",
+            "Did you mean `lower`? If your application provides it, describe it with `@declare`",
             [],
         ]);
     });
@@ -139,15 +156,18 @@ describe("explanations", () => {
 
     test("say what to write instead of an operator", async () => {
         expect(await explain("a = $b == 1")).toEqual([
-            expect.stringMatching(/There are no operators\. Write `eq\(a, b\)` instead$/),
+            "Expected a newline or semicolon after the statement but found `=`",
+            "There are no operators. Write `eq(a, b)` instead",
             [],
         ]);
         expect(await explain("$b = true\na = !$b")).toEqual([
-            expect.stringMatching(/Write `not\(a\)` instead$/),
+            "Expected a value but found identifier `!`",
+            "There are no operators. Write `not(a)` instead",
             [],
         ]);
         expect(await explain('a = "b" + "c"')).toEqual([
-            expect.stringMatching(/To join text, write `"\$\{a\}\$\{b\}"`$/),
+            "Expected a newline or semicolon after the statement but found identifier `+`",
+            'There are no operators. To join text, write `"${a}${b}"`',
             [],
         ]);
     });

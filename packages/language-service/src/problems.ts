@@ -365,7 +365,8 @@ function findUnknownFunctions({ calls, declared }: Module): Problem[] {
             : {
                   severity: "warning",
                   code: type === "directive" ? "eval.unknown-directive" : "eval.unknown-modifier",
-                  reason: `Unknown ${type} ${quote(name)}. If your application provides it, describe it with \`@declare\``,
+                  reason: `Unknown ${type} ${quote(name)}`,
+                  advice: "If your application provides it, describe it with `@declare`",
                   range: { from: start, to: start + name.length },
                   related: [],
               };

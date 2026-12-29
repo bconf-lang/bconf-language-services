@@ -191,9 +191,11 @@ all assignments or blocks each time that somebody types, so look at what is chea
 - The details of the built-in types and of `@declare`, and the options of directives, are types
   themselves, in `type-info.ts`. Completion and hover read them like any other type.
 - A problem goes through `Reporter`, which knows whether the statement is evaluated at all.
-- A message starts with what `bconfjs` says. What was probably meant comes after that, and a fix for it is
-  in `fixes`, as text to change. Names are only compared for the document that somebody asks for, and not
-  for its imports. A test applies each kind of fix and checks that the document is valid.
+- The `reason` of a problem only says what is wrong, with the same words as `bconfjs`. What to do about it,
+  or what was probably meant, is in `advice`, and a fix is in `fixes`, as text to change. Each tool
+  decides whether it shows them. The server does, after the reason.
+- Names are only compared for the document that somebody asks for, and not for its imports. A test
+  applies each kind of fix and checks that the document is valid.
 
 ## The server
 

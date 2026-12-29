@@ -61,7 +61,9 @@ return the files that have to be analyzed again.
 ```js
 // Problems. `reason` does not say where it is, and `range` has UTF-16 offsets into the source.
 const [problem] = analysis.problems;
-problem.reason; // Undefined key `https`. Did you mean `http`?
+problem.reason; // Undefined key `https`
+// What somebody could do about it, if there is something to say. Showing it is up to you.
+problem.advice; // Did you mean `http`?
 // What could be written instead, if there is a guess. A person has to choose it.
 problem.fixes; // [{ title: "Change to http", edits: [{ range, text: "http" }] }]
 

@@ -675,7 +675,7 @@ export class Evaluation {
             const reason = `Directive ${quote(node.name)} must produce no result as a statement but produced ${produced}`;
             const problem = this.reporter.report(frame, "eval.function-failed", reason, node);
             if (problem !== undefined && node.name === "@import") {
-                problem.reason += ". `...@import` adds the keys of the file to this block";
+                problem.advice = "Write `...@import` to add the keys of the file to this block";
                 const range = { from: node.start, to: node.start };
                 problem.fixes = [
                     { title: "Change to ...@import", edits: [{ range, text: "..." }] },

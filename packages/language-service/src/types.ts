@@ -36,8 +36,13 @@ export type ProblemCode =
 export type Problem = {
     severity: Severity;
     code: ProblemCode;
-    /** Describes the problem, without saying where it is. */
+    /** Says what is wrong, but neither where it is nor what to do about it. */
     reason: string;
+    /**
+     * What somebody could do about it, or what they probably meant. It is written like `reason`, so
+     * that `${reason}. ${advice}` is a message with both.
+     */
+    advice?: string;
     /** Empty if there is no text to point at, such as at the end of the source. */
     range: Range;
     related: RelatedPlace[];
@@ -84,7 +89,7 @@ export type LintCode =
 export type LintOptions = Partial<Record<LintCode | "all", Severity | "off">>;
 
 /** What a rule reports, without what the options decide. */
-export type Finding = Pick<Problem, "reason" | "range" | "related">;
+export type Finding = Pick<Problem, "reason" | "advice" | "range" | "related">;
 
 export type LintRule = {
     /** What its problems are reported as by default. */

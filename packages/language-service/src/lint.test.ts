@@ -100,7 +100,8 @@ describe("a change of the type", () => {
             {
                 severity: "warning",
                 code: TYPE,
-                reason: "`port` was an int, and this replaces it with a block. Use another name if both are needed",
+                reason: "`port` was an int, and this replaces it with a block",
+                advice: "Use another name if both are needed",
                 range: { from: 10, to: 14 },
                 related: [{ reason: "It is set here first", range: { from: 0, to: 4 } }],
             },
@@ -273,7 +274,8 @@ describe("a value that is overwritten", () => {
             {
                 severity: "warning",
                 code: OVERWRITTEN,
-                reason: "`port` is set again before anything uses its first value. Remove one of them",
+                reason: "`port` is set again before anything uses its first value",
+                advice: "Remove one of them",
                 range: { from: 10, to: 14 },
                 related: [{ reason: "It is set here first", range: { from: 0, to: 4 } }],
             },
@@ -404,14 +406,19 @@ describe("a change after an export", () => {
     });
 });
 
+async function explain(source: string): Promise<unknown> {
+    const { problems } = await analyze(source);
+    return problems.map((problem) => [problem.reason, problem.advice]);
+}
+
 describe("a variable in text", () => {
     test("says how to insert the value", async () => {
-        expect(await reason(TEXT, '$n = 1\na = "hi $n"\nb = $n')).toBe(
-            "`$n` is only text here. Write `${$n}` to insert its value",
-        );
-        expect(await reason(TEXT, "$n = 1\na = 'hi ${$n}'\nb = $n")).toBe(
-            "`${$n}` is only text here. Use double quotes to insert the value of `$n`",
-        );
+        expect(await explain('$n = 1\na = "hi $n"\nb = $n')).toEqual([
+            ["`$n` is only text here", "Write `${$n}` to insert its value"],
+        ]);
+        expect(await explain("$n = 1\na = 'hi ${$n}'\nb = $n")).toEqual([
+            ["`${$n}` is only text here", "Use double quotes to insert the value of `$n`"],
+        ]);
     });
 
     test.each([

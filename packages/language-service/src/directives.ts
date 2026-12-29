@@ -210,8 +210,12 @@ const importFile: DirectiveFn = (evaluation, node, frame) => {
         const reason = `${kind} ${quote(specifier)} is not loaded, so its values are not known`;
         reporter.report({ ...frame, isReached: "yes" }, "import.not-loaded", reason, path, "info");
     } else if (specifier !== undefined && file === undefined && !isSkipped) {
-        const reason = `File ${quote(specifier)} is not loaded, because this file has to be saved somewhere first`;
-        reporter.report({ ...frame, isReached: "yes" }, "import.not-loaded", reason, path, "info");
+        const reason = `File ${quote(specifier)} is not loaded, because this file has no location`;
+        const certain = { ...frame, isReached: "yes" as const };
+        const problem = reporter.report(certain, "import.not-loaded", reason, path, "info");
+        if (problem !== undefined) {
+            problem.advice = "Save this file first";
+        }
     }
     return { value: importedBlock(evaluation, loaded, isOptional, frame) };
 };

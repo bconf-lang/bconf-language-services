@@ -69,7 +69,8 @@ export function changeTo(text: string, range: Range): Fix {
 
 /** Adds the name that was probably meant to a problem. */
 export function suggest(problem: Problem, name: string, range = problem.range): void {
-    problem.reason += `. Did you mean ${quote(name)}?`;
+    const question = `Did you mean ${quote(name)}?`;
+    problem.advice = problem.advice === undefined ? question : `${question} ${problem.advice}`;
     problem.fixes = [changeTo(name, range)];
 }
 
@@ -214,7 +215,7 @@ function suggestReference(problem: Problem, name: string, { syntax }: Module): v
     const [rest = ""] = /^(?:\.[\p{L}\p{N}_-]+)*/u.exec(syntax.source.slice(to, to + 1000)) ?? [];
     const target = name + rest;
     const call = `ref("${target}")`;
-    problem.reason += `. ${quote(name)} is a key, which ${quote(call)} reads`;
+    problem.advice = `Use ${quote(call)} to read the key ${quote(name)}`;
     // `ref()` cannot be a part of a longer path.
     if (!/[.[]/.test(syntax.source[to + rest.length] ?? "")) {
         problem.fixes = [changeTo(call, { from, to: to + rest.length })];

@@ -187,7 +187,8 @@ function withoutLineBreaks(parsed: Parsed, strings: readonly OpenString[]): Pars
         ...strings.map(({ from, to, quote: mark }): Problem => ({
             severity: "error",
             code: "syntax.unexpected",
-            reason: `A string with several lines needs three quotes: \`${mark.repeat(3)}\``,
+            reason: "This string has several lines, but only one quote on each side",
+            advice: `Use three quotes, as in \`${mark.repeat(3)}\``,
             range: { from, to },
             related: [],
         })),

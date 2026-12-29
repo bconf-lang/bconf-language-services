@@ -55,7 +55,7 @@ export function lint(analysis: Analysis, options: LintOptions = {}): Problem[] {
                             isFor(comment, code),
                     ),
             )
-            .map(({ reason, range, related }) => ({ severity, code, reason, range, related }));
+            .map((finding) => Object.assign({}, finding, { severity, code }));
     });
 }
 
@@ -89,7 +89,8 @@ export const LINT_RULES: Readonly<Record<LintCode, LintRule>> = {
                     describeKinds(kindsOf(value)),
                 );
                 return {
-                    reason: `${quotePath(analysis, node)} was ${from}, and this replaces it with ${to}. Use another name if both are needed`,
+                    reason: `${quotePath(analysis, node)} was ${from}, and this replaces it with ${to}`,
+                    advice: "Use another name if both are needed",
                     range: rangeOf(node.path),
                     related: firstSet(analysis, definition),
                 };
@@ -150,7 +151,8 @@ export const LINT_RULES: Readonly<Record<LintCode, LintRule>> = {
                         .some((part) => (lastUsed.get(idOf(part)) ?? -1) >= start);
                 if (!isUsed) {
                     findings.push({
-                        reason: `${quotePath(analysis, node)} is set again before anything uses its first value. Remove one of them`,
+                        reason: `${quotePath(analysis, node)} is set again before anything uses its first value`,
+                        advice: "Remove one of them",
                         range: rangeOf(node.path),
                         related: [{ reason: "It is set here first", range: rangeOf(first.path) }],
                     });
@@ -370,9 +372,10 @@ export const LINT_RULES: Readonly<Record<LintCode, LintRule>> = {
                 }
                 const embedded = quote(`\${${name}}`);
                 return {
-                    reason: isRaw
-                        ? `${embedded} is only text here. Use double quotes to insert the value of ${quote(name)}`
-                        : `${quote(name)} is only text here. Write ${embedded} to insert its value`,
+                    reason: `${isRaw ? embedded : quote(name)} is only text here`,
+                    advice: isRaw
+                        ? `Use double quotes to insert the value of ${quote(name)}`
+                        : `Write ${embedded} to insert its value`,
                     range: { from, to: nameStart + name.length },
                     related: [],
                 };

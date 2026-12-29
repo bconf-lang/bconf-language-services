@@ -387,7 +387,7 @@ const TAGS: Partial<Record<Problem["code"], DiagnosticTag>> = {
 };
 
 async function toDiagnostic(
-    { severity, code, reason, range, related }: Problem,
+    { severity, code, reason, advice, range, related }: Problem,
     document: TextDocument,
     load: Load,
 ): Promise<Diagnostic> {
@@ -407,7 +407,7 @@ async function toDiagnostic(
         severity: SEVERITIES[severity],
         source: "bconf",
         code,
-        message: reason,
+        message: advice === undefined ? reason : `${reason}. ${advice}`,
         range: toRange(range, document),
         ...(tag !== undefined && { tags: [tag] }),
         relatedInformation: places.flat(),
