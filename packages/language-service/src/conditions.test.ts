@@ -2,7 +2,7 @@
 // evaluated for every condition, which has to agree with it.
 
 import { describe, expect, test } from "vitest";
-import { summarizeValue, type Analysis } from "@bconf/language-service";
+import { summarizeValue, writeEntry, type Analysis } from "@bconf/language-service";
 import { compare, evaluate } from "../test/compare.ts";
 import { analyze, listProblems, readPath } from "../test/helpers.ts";
 
@@ -68,7 +68,7 @@ describe("reading a value that depends on a condition", () => {
             "1 | 2",
         ],
         ["many values", `a = (${A} => 1 | (${B} => "x" | null))`, '1 | "x" | null'],
-        ["a block or something else", `a = (${A} => { p = 1 } | null)`, "null | block"],
+        ["a block or something else", `a = (${A} => { p = 1 } | null)`, "block | null"],
         ["an import", `${IMPORTS}a = $config.port`, "443 | 80"],
         ["a variable of an import", `${IMPORTS}a = $config.$x`, "1 | 2"],
     ])("knows what %s can be", async (_, source, expected) => {
@@ -170,7 +170,9 @@ describe("names of a block that depends on a condition", () => {
             ["$x", "1 | 2"],
         ]);
         expect(await complete(`$x = (${A} => null | { p = 1 })\na = $x.‸`)).toEqual([["p", "1"]]);
-        expect(await complete(`$x = (x() => y() | { p = 1 })\na = $x.‸`)).toEqual([["p", "any?"]]);
+        expect(await complete(`$x = (x() => y() | { p = 1 })\na = $x.‸`)).toEqual([
+            ["p", "unknown?"],
+        ]);
     });
 
     test("finds where each of them is written", async () => {
@@ -318,6 +320,93 @@ b = (${A} => { c = 1 } | {})`;
             "hint lint.deprecated a",
             "hint lint.deprecated c",
         ]);
+    });
+});
+
+describe("a block that is one of a few", () => {
+    const TLS = `$prod = ${A}
+$config = ($prod => { host = "a"; tls = 1 } | { host = "b" })
+`;
+
+    test.each([
+        [
+            "each of them",
+            TLS,
+            "$config",
+            '| { // if $prod host = "a" tls = 1 } | { // otherwise host = "b" }',
+        ],
+        [
+            "a changed copy",
+            `${TLS}$config.host = "c"`,
+            "$config",
+            '| { // if $prod host = "c" tls = 1 } | { // otherwise host = "c" }',
+        ],
+        [
+            "a key that a spread may add",
+            `${TLS}a = { b = 1; ...($prod => { c = 2 } | {}) }`,
+            "a",
+            "| { // if $prod b = 1 c = 2 } | { // otherwise b = 1 }",
+        ],
+        [
+            "more than two",
+            `a = (${A} => { b = 1 } | ${B} => { c = 1 } | null)`,
+            "a",
+            `| { // if ${A} b = 1 } | { // if ${B} c = 1 } | null // otherwise`,
+        ],
+        [
+            "one in another",
+            `${TLS}a = ($prod => (${B} => { b = 1 } | { b = 2 }) | { b = 3 })`,
+            "a",
+            `| { // if $prod and ${B} b = 1 } | { // if $prod and not ${B} b = 2 } | { // otherwise b = 3 }`,
+        ],
+        [
+            "arrays",
+            `${TLS}a = ($prod => [1] | [2, 3])`,
+            "a",
+            "| [1] // if $prod | [2, 3] // otherwise",
+        ],
+        [
+            "one of which nothing is known",
+            `${TLS}a = ($prod => { b = 1 } | x())`,
+            "a",
+            "| { // if $prod b = 1 } | unknown // otherwise",
+        ],
+        [
+            "what coalesce() returns",
+            `${TLS}a = coalesce(($prod => { b = 1 } | null), { b = 2 })`,
+            "a",
+            "| { b = 1 } | { b = 2 }",
+        ],
+    ])("shows %s", async (_, source, path, expected) => {
+        const text = writeEntry("a", (await analyze(source)).get(readPath(path)));
+        expect(text.replace("a:", "").replaceAll(/\s+/g, " ").trim()).toBe(expected);
+        await countValid(source, await analyze(source));
+    });
+
+    test("shows a copy that depends on the same condition once", async () => {
+        const source = `${TLS}a = ($prod => $config | 1)\nb = ($prod => $config.tls | 2)`;
+        const analysis = await analyze(source);
+        expect(listProblems(analysis)).toEqual([]);
+        expect(read(analysis, "b")).toBe("1 | 2");
+        const { value } = analysis.get(readPath("a"));
+        const [block, other, ...rest] = value.kind === "unknown" ? value.shapes : [];
+        expect(block?.value.kind === "block" && block.value.keys()).toEqual(["host", "tls"]);
+        expect(block?.branches).toMatchObject([{ condition: "$prod", isMet: true }]);
+        expect(other?.branches).toMatchObject([{ condition: "$prod", isMet: false }]);
+        expect(rest).toEqual([]);
+        expect(await countValid(source, analysis)).toBe(4);
+    });
+
+    test("shows all of them as one if there are too many", async () => {
+        const branches = Array.from(
+            { length: 5 },
+            (_, i) => `eq(env("A"), "${i}") => { k${i} = 1 }`,
+        );
+        const { value, exists } = (await analyze(`a = (${branches.join(" | ")})`)).get(
+            readPath("a"),
+        );
+        expect(value.kind === "block" && value.shapes).toEqual([]);
+        expect(writeEntry("a", { value, exists })).toContain("k0? = 1");
     });
 });
 

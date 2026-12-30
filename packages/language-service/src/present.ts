@@ -2,7 +2,9 @@
 // is asked for.
 
 import { FloatValue } from "bconfjs";
+import { Facts, all, not, type Condition } from "./conditions.ts";
 import type { VariableRecord } from "./state.ts";
+import { rangeOf } from "./syntax.ts";
 import { TypeData } from "./type-info.ts";
 import type {
     ArrayInfo,
@@ -11,22 +13,32 @@ import type {
     Location,
     Occurrence,
     PrimitiveValue,
+    UnknownValue,
     Range,
     Segment,
+    Shape,
+    ShapeBranch,
     TypeInfo,
     Value,
 } from "./types.ts";
 import {
+    ChoiceContainer,
     Container,
     Unknown,
     View,
     findAssigned,
     findDefinitions,
+    given,
     isComplete,
+    lastWrites,
     namesIn,
     resolvePlace,
+    type Branch,
+    type Found,
+    type Option,
     type Place,
     type Primitive,
+    type ReadValue,
     type StoredValue,
 } from "./values.ts";
 
@@ -79,16 +91,20 @@ export class OccurrenceRecord implements Occurrence {
         }
         // Every statement has a time of its own.
         const { container, time } = place.view;
-        return find({ view: new View(container, time - 1), path: place.path });
+        return find({ ...place, view: new View(container, time - 1) });
     }
 }
 
 export class ViewInfo implements BlockInfo {
     readonly kind = "block";
     #view: View;
+    #facts: Facts | undefined;
+    #shapes: readonly Shape[] | undefined;
 
-    constructor(view: View) {
-        this.#view = view;
+    /** @param facts What is the case where it is looked at */
+    constructor(view: View, facts?: Facts) {
+        this.#view = given(view, facts) as View;
+        this.#facts = facts;
     }
 
     get isComplete(): boolean {
@@ -101,64 +117,109 @@ export class ViewInfo implements BlockInfo {
     }
 
     keys(): string[] {
-        return namesIn(this.#view, "key");
+        const names = namesIn(this.#view, "key");
+        return this.#facts === undefined
+            ? names
+            : names.filter((name) => this.#read({ type: "key", name }).exists !== "no");
     }
 
     variables(): string[] {
         return namesIn(this.#view, "variable");
     }
 
+    get shapes(): readonly Shape[] {
+        this.#shapes ??= listShapes(this.#view, this.#facts);
+        return this.#shapes;
+    }
+
     get(segment: Segment): Entry {
-        return find({ view: this.#view, path: [segment] });
+        return find(this.#placeOf(segment));
+    }
+
+    #read(segment: Segment): Found {
+        return resolvePlace(this.#placeOf(segment));
+    }
+
+    #placeOf(segment: Segment): Place {
+        return { view: this.#view, path: [segment], facts: this.#facts };
     }
 }
 
 class ArrayViewInfo implements ArrayInfo {
     readonly kind = "array";
     #view: View;
+    #facts: Facts | undefined;
+    #shapes: readonly Shape[] | undefined;
 
-    constructor(view: View) {
-        this.#view = view;
+    constructor(view: View, facts?: Facts) {
+        this.#view = given(view, facts) as View;
+        this.#facts = facts;
     }
 
     get length(): number | undefined {
         return this.#view.container.length;
     }
 
+    get shapes(): readonly Shape[] {
+        this.#shapes ??= listShapes(this.#view, this.#facts);
+        return this.#shapes;
+    }
+
     get(index: number): Entry {
-        return find({ view: this.#view, path: [{ type: "index", index }] });
+        const path: Segment[] = [{ type: "index", index }];
+        return find({ view: this.#view, path, facts: this.#facts });
     }
 }
 
 /** @param time When to read a block or array that is not a view yet */
-export function present(value: StoredValue, time: number = Infinity): Value {
+export function present(value: StoredValue, time: number = Infinity, facts?: Facts): Value {
     if (value instanceof Unknown) {
-        return presentUnknown(value);
+        return new UnknownInfo(value, facts);
     }
     if (value instanceof Container) {
-        return present(new View(value, time));
+        return present(new View(value, time), time, facts);
     }
     if (value instanceof View) {
-        return presentView(value);
+        return presentView(value, facts);
     }
     return presentPrimitive(value);
 }
 
-function presentUnknown(value: Unknown): Value {
-    const { kinds, types, choice } = value;
-    const primitives = choice?.primitives;
-    const containers = [value.as("block"), value.as("array")].filter((view) => view !== undefined);
-    return {
-        kind: "unknown",
-        kinds,
-        types,
-        options: [...(primitives ?? []).map(presentPrimitive), ...containers.map(presentView)],
-        isComplete: primitives !== undefined && choice?.hasContainers === true,
-    };
+class UnknownInfo implements UnknownValue {
+    readonly kind = "unknown";
+    readonly kinds: UnknownValue["kinds"];
+    readonly types: UnknownValue["types"];
+    readonly options: UnknownValue["options"];
+    readonly isComplete: boolean;
+    #value: Unknown;
+    #facts: Facts | undefined;
+    #shapes: readonly Shape[] | undefined;
+
+    constructor(value: Unknown, facts: Facts | undefined) {
+        const { kinds, types, choice } = value;
+        const primitives = choice?.primitives;
+        const containers = [value.as("block"), value.as("array")].filter(
+            (view) => view !== undefined,
+        );
+        this.kinds = kinds;
+        this.types = types;
+        this.options = [
+            ...(primitives ?? []).map(presentPrimitive),
+            ...containers.map((view) => presentView(view, facts)),
+        ];
+        this.isComplete = primitives !== undefined && choice?.hasContainers === true;
+        this.#value = value;
+        this.#facts = facts;
+    }
+
+    get shapes(): readonly Shape[] {
+        this.#shapes ??= listShapes(this.#value, this.#facts);
+        return this.#shapes;
+    }
 }
 
-function presentView(view: View): BlockInfo | ArrayInfo {
-    return view.kind === "block" ? new ViewInfo(view) : new ArrayViewInfo(view);
+function presentView(view: View, facts?: Facts): BlockInfo | ArrayInfo {
+    return view.kind === "block" ? new ViewInfo(view, facts) : new ArrayViewInfo(view, facts);
 }
 
 function presentPrimitive(value: Primitive): PrimitiveValue {
@@ -180,5 +241,108 @@ function presentPrimitive(value: Primitive): PrimitiveValue {
 
 export function find(place: Place): Entry {
     const { exists, value } = resolvePlace(place);
-    return { exists, value: present(value) };
+    return { exists, value: present(value, Infinity, place.facts) };
+}
+
+// --- Shapes
+
+/** How many blocks and arrays one value is split into. More of them are not easier to read. */
+const MAX_SHAPES = 4;
+/** How many conditions can lead to one of them. */
+const MAX_DEPTH = 6;
+
+type Split = { value: ReadValue; facts: Facts | undefined; branches: readonly Branch[] };
+
+/** One of the values that something can be, whatever makes it that one. */
+type Case = Pick<Option, "when" | "branches"> & { value?: ReadValue };
+
+function listShapes(value: View | Unknown, facts: Facts | undefined): readonly Shape[] {
+    const found: Split[] = [];
+    if (!split({ value, facts, branches: [] }, 0, found) || found.length < 2) {
+        return [];
+    }
+    return found.map((shape) => ({
+        value: present(shape.value, Infinity, shape.facts),
+        branches: shape.branches.map(presentBranch),
+    }));
+}
+
+/** @returns Whether all of them were found, because there can be too many */
+function split(from: Split, depth: number, found: Split[]): boolean {
+    const { facts, branches } = from;
+    const value = given(from.value, facts);
+    const cases = casesOf(value, facts);
+    if (cases === undefined) {
+        found.push({ ...from, value });
+        return found.filter((shape) => shape.value instanceof View).length <= MAX_SHAPES;
+    }
+    if (depth === MAX_DEPTH) {
+        return false;
+    }
+    return cases.every((one) => {
+        const others = cases.filter((other) => other !== one).map(({ when }) => not(when));
+        const inner = Facts.with(facts, all(one.when, ...others));
+        const next = {
+            value: one.value ?? value,
+            facts: inner,
+            branches: [...branches, ...one.branches.filter((branch) => !branches.includes(branch))],
+        };
+        // It is not one of them if both cannot be the case.
+        return inner === undefined || split(next, depth + 1, found);
+    });
+}
+
+/** @returns What decides between different values next, or `undefined` if nothing does */
+function casesOf(value: ReadValue, facts: Facts | undefined): readonly Case[] | undefined {
+    if (value instanceof Unknown) {
+        return value.choice?.hasAllParts === true ? value.choice.parts : undefined;
+    }
+    if (!(value instanceof View)) {
+        return undefined;
+    }
+    for (let view: View | undefined = value; view !== undefined; view = view.container.base) {
+        const { container } = view;
+        const sources = [
+            view,
+            ...lastWrites(view).flatMap(({ key }) => (key instanceof View ? key : [])),
+        ];
+        for (const source of sources) {
+            const options = optionsOf(source).filter(({ when }) => canBeMet(when, facts));
+            if (options.length > 1) {
+                // Which one it is decides what the whole value is, but is not that value itself.
+                return options.map(({ when, branches }) => ({ when, branches }));
+            }
+        }
+        if (container instanceof ChoiceContainer) {
+            break;
+        }
+    }
+    return undefined;
+}
+
+function optionsOf(view: View): readonly Option[] {
+    let current: View | undefined = view;
+    while (current !== undefined && !(current.container instanceof ChoiceContainer)) {
+        current = current.container.base;
+    }
+    return current?.container instanceof ChoiceContainer ? current.container.options : [];
+}
+
+function canBeMet(when: Condition, facts: Facts | undefined): boolean {
+    return facts === undefined || facts.decide(when) !== "no";
+}
+
+/** Longer conditions are cut. */
+const MAX_CONDITION = 60;
+
+function presentBranch({ module, condition, otherwise, value }: Branch): ShapeBranch {
+    const { file, syntax } = module;
+    const node = condition ?? otherwise;
+    let text: string | undefined;
+    if (node !== undefined) {
+        const { from, to } = rangeOf(node);
+        text = syntax.source.slice(from, to).replaceAll(/\s+/g, " ");
+        text = text.length > MAX_CONDITION ? `${text.slice(0, MAX_CONDITION - 1)}…` : text;
+    }
+    return { condition: text, isMet: condition !== undefined, file, range: rangeOf(value) };
 }

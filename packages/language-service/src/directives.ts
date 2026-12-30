@@ -17,8 +17,9 @@ import { readType } from "./type-reader.ts";
 import type { Existence, Kind, ProblemCode, Segment } from "./types.ts";
 import {
     ANYTHING,
+    createShared,
     Container,
-    Unknown,
+    type Unknown,
     View,
     both,
     canBe,
@@ -37,7 +38,7 @@ type DirectiveFn = (
     frame: Frame,
 ) => Result | undefined;
 
-const UNKNOWN_BLOCK = new Unknown(["block"]);
+const UNKNOWN_BLOCK = createShared(["block"]);
 
 const checkOptions: DirectiveFn = (evaluation, node, frame) => {
     const call = new DirectiveCall(evaluation, node, frame);

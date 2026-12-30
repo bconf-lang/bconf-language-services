@@ -8,6 +8,8 @@ import type {
     Parameter,
     Range,
     Segment,
+    Shape,
+    ShapeBranch,
     Signature,
     TypeInfo,
     UnknownValue,
@@ -39,16 +41,30 @@ export function summarizeValue(value: Value): string {
 
 /** @returns What a value can be, such as `80 | 443` or `int | float` */
 function writeUnknown(value: UnknownValue): string {
-    const { kinds, types, options, isComplete } = value;
-    if (isComplete && options.length <= MAX_OPTIONS) {
-        const text = options
-            .map((option) => ("value" in option ? writeData(option.value) : option.kind))
-            .join(" | ");
-        if (text.length <= MAX_TYPE) {
-            return text;
+    const { kinds, types, options, isComplete, shapes } = value;
+    const known = shapes.length > 0 ? shapes.map((shape) => shape.value) : options;
+    if (isComplete || shapes.length > 0) {
+        const names = new Set(known.map(nameOf));
+        const text = [...names].join(" | ");
+        if (names.size <= MAX_OPTIONS && text.length <= MAX_TYPE) {
+            return names.has(UNKNOWN) ? UNKNOWN : text;
         }
     }
-    return writeTypeOrKinds(types[0], kinds);
+    return types.length === 0 && kinds.length === KINDS.length
+        ? UNKNOWN
+        : writeTypeOrKinds(types[0], kinds);
+}
+
+/** What is written for a value of which nothing is known. A type is `any` instead. */
+const UNKNOWN = "unknown";
+
+/** @returns One of the values that something can be, or its kind if it has keys or items */
+function nameOf(value: Value): string {
+    return value.kind === "unknown"
+        ? writeUnknown(value)
+        : "value" in value
+          ? writeData(value.value)
+          : value.kind;
 }
 
 /** @returns A type in one line for people, such as `int | "auto"`, or its kind if it is long */
@@ -59,10 +75,39 @@ export function summarizeType(type: TypeInfo): string {
 
 /**
  * Writes a name with its value, such as `port = 80`. If the value is not known, it has what it can
- * be instead, as in `host: string`. A `?` is after a name that may not exist.
+ * be instead, as in `host: string`. A `?` is after a name that may not exist. If it can be one of a
+ * few blocks or arrays, it has each of them, with the condition that decides it.
  */
 export function writeEntry(name: string, entry: Entry): string {
+    const { exists, value } = entry;
+    const shapes = "shapes" in value ? value.shapes : [];
+    if (shapes.some((shape) => shape.value.kind === "block" || shape.value.kind === "array")) {
+        const lines = shapes.map((shape) => `| ${writeShape(shape)}`);
+        return `${name}${exists === "yes" ? "" : "?"}:\n${indent(lines.join("\n"))}`;
+    }
     return writeEntryAt(name, entry, 0);
+}
+
+function writeShape({ value, branches }: Shape): string {
+    const text = value.kind === "unknown" ? writeUnknown(value) : writeValueAt(value, 0);
+    if (branches.length === 0) {
+        return text;
+    }
+    // After the first line, because the last one can be far away.
+    const [first, ...others] = text.split("\n");
+    return [`${first} // ${writeBranches(branches)}`, ...others].join("\n");
+}
+
+/** @returns When a value is used, such as `if $is_prod` */
+function writeBranches(branches: readonly ShapeBranch[]): string {
+    const conditions = branches.flatMap(({ condition, isMet }) =>
+        condition === undefined ? [] : isMet ? condition : `not ${condition}`,
+    );
+    const isOther = conditions.length < branches.length;
+    if (conditions.length === 0 || (branches.length === 1 && branches[0]?.isMet === false)) {
+        return "otherwise";
+    }
+    return `if ${conditions.join(" and ")}${isOther ? ", otherwise" : ""}`;
 }
 
 function writeEntryAt(name: string, { exists, value }: Entry, depth: number): string {

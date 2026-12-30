@@ -19,6 +19,7 @@ import {
     BUILTIN_MODIFIERS,
     type Analysis,
     type Entry,
+    type Shape,
     type UnknownValue,
     type Value,
 } from "@bconf/language-service";
@@ -116,7 +117,7 @@ export type Comparison = {
 const NO_VARIABLES: ReadonlyMap<string, ActualValue> = new Map();
 const MISSING: Entry = {
     exists: "no",
-    value: { kind: "unknown", kinds: [], types: [], options: [], isComplete: false },
+    value: { kind: "unknown", kinds: [], types: [], options: [], isComplete: false, shapes: [] },
 };
 
 /** Checks everything that is claimed about what a document evaluates to, and what it exports. */
@@ -132,6 +133,9 @@ export function compare({ root, exports }: Analysis, actual: Actual): Comparison
 
 function compareValue(claimed: Value, actual: ActualValue, path: string, result: Comparison): void {
     const kind = typeOf(actual);
+    if ("shapes" in claimed) {
+        compareShapes(claimed.shapes, actual, path, result);
+    }
     if (claimed.kind === "unknown") {
         result.unknown += 1;
         if (!claimed.kinds.includes(kind)) {
@@ -191,6 +195,23 @@ function compareOptions(
         result.wrong.push(...(all[index] ?? []));
     } else if (isComplete && !all.some((wrong) => wrong.length === 0)) {
         result.wrong.push(`${path}: found none of the ${options.length} values that it can be`);
+    }
+}
+
+/** Checks that the value is one of the shapes, if there are any. */
+function compareShapes(
+    shapes: readonly Shape[],
+    actual: ActualValue,
+    path: string,
+    result: Comparison,
+): void {
+    const isOne = shapes.some(({ value }) => {
+        const inner: Comparison = { wrong: [], known: 0, unknown: 0 };
+        compareValue(value, actual, path, inner);
+        return inner.wrong.length === 0;
+    });
+    if (shapes.length > 0 && !isOne) {
+        result.wrong.push(`${path}: found none of the ${shapes.length} shapes that it can have`);
     }
 }
 

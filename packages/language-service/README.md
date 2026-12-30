@@ -72,6 +72,8 @@ analysis.get([{ type: "key", name: "port" }]); // { exists: "yes", value: { kind
 analysis.get([{ type: "key", name: "url" }]).value; // { kind: "unknown", kinds: [...] }
 // What depends on a condition has the values that it can be, such as 443 and 80.
 analysis.get([{ type: "key", name: "mode" }]).value.options;
+// Each of them by itself, with the branch that it is from. A block or array can have shapes too.
+analysis.get([{ type: "key", name: "mode" }]).value.shapes;
 
 // Names. Every part of a path is an occurrence, such as `$ports` and `http` in `$ports.http`.
 const occurrence = analysis.occurrenceAt(41);

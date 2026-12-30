@@ -11,6 +11,7 @@ import type { CustomCall, DeclarationRecord } from "./declarations.ts";
 import { OccurrenceRecord } from "./present.ts";
 import type { Reporter } from "./problems.ts";
 import type { SchemaRecord } from "./schema.ts";
+import { all, createCondition, not, type Condition, type Facts } from "./conditions.ts";
 import { rangeOf, type Syntax } from "./syntax.ts";
 import type {
     Assignment,
@@ -40,9 +41,11 @@ import {
     normalizeIndex,
     placeIn,
     resolvePlace,
+    type Absence,
     type Budget,
     type Found,
     type PathPart,
+    type ReadValue,
     type Place,
     type Result,
     type Slot,
@@ -79,6 +82,8 @@ export type Module = {
     /** The calls of functions that are not built in. */
     customCalls: CustomCall[];
     schemas: SchemaRecord[];
+    /** The first part of each path that may not exist where it is read. */
+    uncertainReads: UncertainRead[];
     /** Whether a `ref()` reads a path that is not known, so that it can be any key or variable. */
     hasUnknownReads: boolean;
 };
@@ -99,6 +104,15 @@ export type UndefinedName = {
     scope: Scope;
     /** The part of the path that does not exist, and what does not have it. */
     missing: { view: View; segment: Segment | undefined } | undefined;
+};
+
+/** A part of a path that does not exist in a case that is known. */
+export type UncertainRead = {
+    node: { start: number };
+    segment: Segment;
+    absence: Absence;
+    /** What it is read from, or `undefined` if that is not a block or array in some cases. */
+    value: ReadValue;
 };
 
 /** An import, and the file if the status is `loaded`. */
@@ -127,6 +141,8 @@ export type Frame = {
     scope: Scope;
     statement: StatementRef;
     isReached: Existence;
+    /** What is certainly the case where it is evaluated. */
+    facts: Facts | undefined;
     /** Whether nothing in it is reported, because something else is or it may not be evaluated. */
     isSilent?: boolean;
     /** Whether it is in an `@declare`. */
@@ -167,6 +183,7 @@ export class State {
      * otherwise.
      *
      * @param segments The ones of `parts` that are known
+     * @param absence When there is no value yet, if it is only set then
      */
     write(
         parts: readonly PathPart[],
@@ -174,6 +191,7 @@ export class State {
         assigned: Result,
         status: Write["status"],
         frame: Frame,
+        absence?: Absence,
     ): void {
         const { scope } = frame;
         const start = this.view(scope.container);
@@ -210,6 +228,7 @@ export class State {
                         status,
                         assigned,
                         exists: "yes",
+                        when: absence?.isExact ? absence.when : undefined,
                         assignedKey: { file: this.#module.file, range },
                     });
                 } else {
@@ -311,7 +330,7 @@ export class State {
     /** @returns A container that can be changed, and has what is known about a value */
     #copyForChange(
         value: StoredValue,
-        { exists }: Found,
+        { exists, absence }: Found,
         kind: "block" | "array",
         statement: StatementRef,
     ): Container {
@@ -320,9 +339,12 @@ export class State {
             return Container.from(kind, exists === "yes" ? base : undefined);
         }
         // It is a new one if there was nothing.
-        const created = { value: new Container(kind) };
-        const origin = { statement, time: this.time };
-        return Container.from(kind, join([{ value: base }, created], origin).value);
+        const isNew = absence?.isExact ? absence.when : createCondition();
+        const options = [
+            { value: base, when: not(isNew) },
+            { value: new Container(kind), when: isNew },
+        ];
+        return Container.from(kind, join(options, { statement, time: this.time }).value);
     }
 
     /**
@@ -342,8 +364,10 @@ export class State {
         }
         for (const name of names) {
             const segment: Segment = { type: "key", name };
-            const { exists, value, slot } = lookup(view, segment);
+            const { exists, absence, value, slot } = lookup(view, segment);
             this.writeSlot(container, segment, statement, {
+                absence,
+                when: absence?.isExact ? not(absence.when) : undefined,
                 status: exists === "yes" ? "used" : "possible",
                 assigned: { value: asCopy(value), place: placeIn(view, segment, place) },
                 isDirect: place === undefined,
@@ -367,6 +391,8 @@ export class State {
             definition,
             assignedKey,
             source,
+            when = createCondition(),
+            absence,
         }: {
             status: Write["status"];
             assigned: Result;
@@ -377,10 +403,15 @@ export class State {
             assignedKey?: Location | undefined;
             /** The block that it was copied from by a spread, or the key that it was read from. */
             source?: View | Location | undefined;
+            /** When it has an effect, if the status is `possible`. */
+            when?: Condition | undefined;
+            /** When what is assigned does not exist. */
+            absence?: Absence | undefined;
         },
     ): Slot {
         let { value } = assigned;
         let existence: Write["exists"] = "yes";
+        let missing: Absence | undefined;
         if (status !== "used") {
             const found = lookup(this.view(container), segment);
             const before = latest(container, segment, found);
@@ -388,7 +419,14 @@ export class State {
             if (status === "skipped") {
                 value = before;
             } else if (found.exists !== "no") {
-                ({ value } = join([{ value: before }, assigned], { statement, time: this.time }));
+                const options = [
+                    { value: before, when: not(when) },
+                    { ...assigned, when },
+                ];
+                ({ value } = join(options, { statement, time: this.time }));
+            }
+            if (existence === "maybe" && absence !== undefined) {
+                missing = found.exists === "no" ? absence : bothAbsent(found.absence, absence);
             }
         }
         const slot = container.write(segment, {
@@ -400,6 +438,7 @@ export class State {
             isDirect,
             value,
             exists: existence,
+            absence: missing,
         });
         slot.definition ??= definition;
         if (assignedKey !== undefined) {
@@ -437,9 +476,13 @@ export class State {
         container: Container,
         parts: readonly PathPart[],
         segments: readonly Segment[],
-    ): Existence {
-        const { exists } = resolvePlace({ view: this.view(container), path: segments });
-        return exists === "yes" && segments.length < parts.length ? "maybe" : exists;
+        facts: Facts | undefined,
+    ): { exists: Existence; absence?: Absence | undefined } {
+        const place = { view: this.view(container), path: segments, facts };
+        const { exists, absence } = resolvePlace(place);
+        return segments.length === parts.length || exists === "no"
+            ? { exists, absence }
+            : { exists: "maybe", absence: absence && { ...absence, isExact: false } };
     }
 
     /**
@@ -474,6 +517,17 @@ export class State {
         this.#module.variables.push(variable);
         return variable;
     }
+}
+
+/** @returns When neither of two things exists */
+function bothAbsent(left: Absence | undefined, right: Absence): Absence | undefined {
+    return (
+        left && {
+            when: all(left.when, right.when),
+            isExact: left.isExact && right.isExact,
+            branches: [...left.branches, ...right.branches],
+        }
+    );
 }
 
 /**

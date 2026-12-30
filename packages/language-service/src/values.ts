@@ -3,7 +3,20 @@
 // document. A copy is only a reference to a container and a time.
 
 import { BlockValue, FloatValue, typeOf, type Value as BconfValue } from "bconfjs";
-import type { KeyComponent, Statement } from "bconfjs/tooling";
+import type { Expression, KeyComponent, Statement } from "bconfjs/tooling";
+import {
+    ALWAYS,
+    NEVER,
+    all,
+    createCondition,
+    createId,
+    isEqual,
+    isTrue,
+    not,
+    some,
+    type Condition,
+    type Facts,
+} from "./conditions.ts";
 import type { Module, VariableRecord } from "./state.ts";
 import { KINDS, typesInside } from "./type-info.ts";
 import type { Existence, Kind, Location, Segment, TraceStep, TypeInfo } from "./types.ts";
@@ -26,7 +39,30 @@ export type Result = {
 };
 
 /** Where a value was read from. */
-export type Place = { view: View; path: readonly Segment[] };
+export type Place = {
+    view: View;
+    path: readonly Segment[];
+    /** What is known to be the case where it was read. */
+    facts?: Facts | undefined;
+};
+
+/** A branch of a resolver. */
+export type Branch = {
+    module: Module;
+    /** Missing if it is used whenever the ones before it are not. */
+    condition: Expression | undefined;
+    value: Expression;
+    /** The condition that decides it, if there is only one other branch. */
+    otherwise: Expression | undefined;
+};
+
+/** One of the values that something can be. */
+export type Alternative = Result & {
+    /** When it is that one. */
+    when?: Condition;
+    /** The branches that it is in, from the outside in. */
+    branches?: readonly Branch[];
+};
 
 /** A segment of a path, or `undefined` if its name is not known. */
 export type PathPart = { segment: Segment | undefined; node: KeyComponent };
@@ -52,6 +88,11 @@ export class Unknown {
     types: readonly TypeInfo[];
     /** What is known if it is one of a few values. */
     choice: Choice | undefined;
+    /** Whether other values that have nothing to do with this one are the same object. */
+    isShared = false;
+    #id: string | undefined;
+    /** When it is `true`, if that is known. */
+    condition: Condition | undefined;
     #copy: Unknown | undefined;
     #parts = new Map<Container["kind"], View | undefined>();
 
@@ -67,6 +108,20 @@ export class Unknown {
         return types.length === 0 || kinds.length === 0 ? ANYTHING : new Unknown(kinds, types);
     }
 
+    /** Two values with the same one are equal. Missing if it is shared, because nobody knows then. */
+    get id(): string | undefined {
+        if (!this.isShared) {
+            this.#id ??= createId();
+        }
+        return this.#id;
+    }
+
+    /** Says that it is equal to every other value with the same name. */
+    identify(id: string): this {
+        this.#id = id;
+        return this;
+    }
+
     /** @returns What an assignment of it to something else has, if it is one of a few blocks */
     copy(): Unknown {
         const { kinds, types, choice } = this;
@@ -75,12 +130,17 @@ export class Unknown {
         }
         this.#copy ??= new Unknown(kinds, types, {
             ...choice,
-            containers: choice.containers.map(({ view, place, isDirect }) => ({
-                view: asCopy(view),
-                place,
-                isDirect,
-            })),
+            containers: choice.containers.map((option) =>
+                Object.assign({}, option, { view: asCopy(option.view) }),
+            ),
+            parts: choice.parts.map((part) =>
+                Object.assign({}, part, { value: asCopy(part.value) }),
+            ),
         });
+        this.#copy.condition = this.condition;
+        if (this.id !== undefined) {
+            this.#copy.identify(this.id);
+        }
         return this.#copy;
     }
 
@@ -111,8 +171,20 @@ export class Unknown {
     }
 }
 
+/** One of the values that something can be. An unknown one is not one of a few values itself. */
+export type Part = {
+    value: ReadValue;
+    place: Place | undefined;
+    isDirect: boolean;
+    when: Condition;
+    branches: readonly Branch[];
+};
+
 /** The values that something can be, if it is one of a few. */
 export type Choice = {
+    /** All of them, unless there are too many. */
+    parts: readonly Part[];
+    hasAllParts: boolean;
     /** The blocks and arrays that it can be. */
     containers: readonly Option[];
     /** Whether it can be no other block or array. */
@@ -129,9 +201,18 @@ export type Option = {
     place: Place | undefined;
     /** Whether it was written where the choice is, and not read from somewhere else. */
     isDirect: boolean;
+    when: Condition;
+    branches: readonly Branch[];
 };
 
-export const ANYTHING = new Unknown(KINDS);
+/** @returns An unknown value that is used in many places */
+export function createShared(kinds: readonly Kind[]): Unknown {
+    const value = new Unknown(kinds);
+    value.isShared = true;
+    return value;
+}
+
+export const ANYTHING = createShared(KINDS);
 
 export function isPrimitive(value: StoredValue): value is Primitive {
     return !(value instanceof Unknown || value instanceof Container || value instanceof View);
@@ -168,27 +249,46 @@ export function shouldBe(value: StoredValue, kinds: readonly Kind[]): boolean {
  * @param origin What makes it one of them
  * @returns What is known if the value is one of them, but not which one
  */
-export function join(results: readonly Result[], origin: Origin): Result {
+export function join(results: readonly Alternative[], origin: Origin): Result {
     const [first, ...rest] = results;
     if (first === undefined || rest.length === 0) {
-        return first ?? { value: ANYTHING };
+        return first === undefined
+            ? { value: ANYTHING }
+            : { value: first.value, place: first.place };
     }
     if (results.every(({ value }) => isPrimitive(value) && isSame(value, first.value))) {
         return { value: first.value };
     }
     const isAssumed = results.some(({ value }) => isDeclared(value));
     const kinds = new Set(results.flatMap(({ value }) => kindsOf(value)));
-    const containers = listContainers(results, origin);
-    const choice: Choice = {
-        containers,
-        hasContainers:
-            !isAssumed &&
-            containers.length < MAX_OPTIONS &&
-            results.every(({ value }) => !(value instanceof Unknown) || hasContainers(value)),
-        primitives: isAssumed ? undefined : listPrimitives(results),
+    const { parts, hasAllParts } = listParts(results, origin);
+    const choice = createChoice(parts, hasAllParts, isAssumed, origin);
+    return { value: choose(isAssumed ? KINDS : KINDS.filter((kind) => kinds.has(kind)), choice) };
+}
+
+function createChoice(
+    parts: readonly Part[],
+    hasAllParts: boolean,
+    isAssumed: boolean,
+    origin: Origin,
+): Choice {
+    const values = parts.map(({ value }) => value);
+    const canBeOther = (kinds: readonly Kind[]): boolean =>
+        !hasAllParts ||
+        isAssumed ||
+        values.some(
+            (value) => value instanceof Unknown && value.kinds.some((kind) => kinds.includes(kind)),
+        );
+    return {
+        parts,
+        hasAllParts,
+        containers: parts.flatMap(({ value, ...part }) =>
+            value instanceof View ? { view: value, ...part } : [],
+        ),
+        hasContainers: !canBeOther(["array", "block"]),
+        primitives: canBeOther(PRIMITIVES) ? undefined : values.filter(isPrimitive),
         origin,
     };
-    return { value: choose(isAssumed ? KINDS : KINDS.filter((kind) => kinds.has(kind)), choice) };
 }
 
 /** @returns What is known about a value if it is certainly of one of the kinds */
@@ -197,16 +297,18 @@ export function narrow(value: StoredValue, kinds: readonly Kind[]): StoredValue 
         return value;
     }
     const left = value.kinds.filter((kind) => kinds.includes(kind));
-    const { choice } = value;
-    return choice === undefined
-        ? new Unknown(left)
-        : choose(left, {
-              ...choice,
-              containers: choice.containers.filter(({ view }) => left.includes(view.kind)),
-              primitives: choice.primitives?.filter((primitive) =>
-                  left.includes(typeOf(primitive)),
-              ),
-          });
+    const { choice, id } = value;
+    if (choice === undefined) {
+        const narrowed = new Unknown(left);
+        narrowed.condition = value.condition;
+        return id === undefined ? narrowed : narrowed.identify(id);
+    }
+    const parts = choice.parts.flatMap((part) =>
+        shouldBe(part.value, kinds)
+            ? Object.assign({}, part, { value: narrow(part.value, kinds) as ReadValue })
+            : [],
+    );
+    return choose(left, createChoice(parts, choice.hasAllParts, false, choice.origin));
 }
 
 /** @returns A block or array if it can be nothing else, whose parts are then the unknown ones */
@@ -228,31 +330,47 @@ const MAX_OPTIONS = 100;
 /** How many choices can be made of other ones, which keeps reading them from running out of stack. */
 const MAX_CHOICE_DEPTH = 100;
 
-function hasContainers({ kinds, choice }: Unknown): boolean {
-    return choice?.hasContainers ?? !(kinds.includes("block") || kinds.includes("array"));
-}
-
-function listContainers(results: readonly Result[], { time }: Origin): Option[] {
-    const options: Option[] = [];
-    for (const { value, place } of results) {
-        const added: readonly Option[] =
-            value instanceof Unknown
-                ? (value.choice?.containers ?? [])
-                : isPrimitive(value)
-                  ? []
-                  : value instanceof View
-                    ? [{ view: value, place, isDirect: isOwnChoice(value) }]
-                    : [{ view: new View(value, time), place, isDirect: true }];
-        for (const option of added) {
-            if (options.length === MAX_OPTIONS) {
-                return options;
+function listParts(
+    results: readonly Alternative[],
+    { time }: Origin,
+): { parts: Part[]; hasAllParts: boolean } {
+    const parts: Part[] = [];
+    let hasAllParts = true;
+    const add = (part: Part): void => {
+        const known = parts.findIndex(({ value }) => isSamePart(value, part.value));
+        const other = parts[known];
+        if (other !== undefined) {
+            parts[known] = { ...other, when: some(other.when, part.when), branches: [] };
+        } else if (parts.length < MAX_OPTIONS) {
+            parts.push(part);
+        } else {
+            hasAllParts = false;
+        }
+    };
+    for (const { value, place, when = createCondition(), branches = [] } of results) {
+        if (value instanceof Unknown && value.choice !== undefined) {
+            hasAllParts &&= value.choice.hasAllParts;
+            for (const part of value.choice.parts) {
+                add({
+                    ...part,
+                    when: all(when, part.when),
+                    branches: [...branches, ...part.branches],
+                });
             }
-            if (!options.some(({ view }) => isSameView(view, option.view))) {
-                options.push(option);
-            }
+        } else {
+            const isDirect =
+                value instanceof Container || (value instanceof View && isOwnChoice(value));
+            const read = value instanceof Container ? new View(value, time) : value;
+            add({ value: read, place, isDirect, when, branches });
         }
     }
-    return options;
+    return { parts, hasAllParts };
+}
+
+function isSamePart(left: ReadValue, right: ReadValue): boolean {
+    return left instanceof View && right instanceof View
+        ? isSameView(left, right)
+        : isSame(left, right);
 }
 
 function isSameView(left: View, right: View): boolean {
@@ -261,34 +379,6 @@ function isSameView(left: View, right: View): boolean {
         left.time === right.time &&
         left.isCopy === right.isCopy
     );
-}
-
-/** @returns `undefined` if not all of them are known */
-function listPrimitives(results: readonly Result[]): Primitive[] | undefined {
-    const primitives: Primitive[] = [];
-    for (const { value } of results) {
-        if (value instanceof Unknown && value.choice?.primitives === undefined) {
-            if (value.kinds.some((kind) => PRIMITIVES.includes(kind))) {
-                return undefined;
-            }
-            continue;
-        }
-        const added =
-            value instanceof Unknown
-                ? (value.choice?.primitives ?? [])
-                : isPrimitive(value)
-                  ? [value]
-                  : [];
-        for (const primitive of added) {
-            if (!primitives.some((other) => isSame(other, primitive))) {
-                if (primitives.length === MAX_OPTIONS) {
-                    return undefined;
-                }
-                primitives.push(primitive);
-            }
-        }
-    }
-    return primitives;
 }
 
 /** @returns What is known about the value if it is one of the blocks, or one of the arrays */
@@ -307,7 +397,15 @@ function combine(kind: Container["kind"], choice: Choice): View | undefined {
         // It can be one of which nothing is known.
         const container = new Container(kind);
         container.isOpen = true;
-        const open = { view: new View(container, origin.time), place: undefined, isDirect: true };
+        const unknown = choice.parts.filter(({ value }) => value instanceof Unknown);
+        const open: Option = {
+            view: new View(container, origin.time),
+            place: undefined,
+            isDirect: true,
+            when:
+                unknown.length === 0 ? createCondition() : some(...unknown.map(({ when }) => when)),
+            branches: [],
+        };
         return new View(
             new ChoiceContainer(
                 kind,
@@ -371,8 +469,19 @@ export type Write = {
     // What the slot has after it.
     value: StoredValue;
     exists: "yes" | "maybe";
+    /** When it certainly does not exist, if that is known. */
+    absence?: Absence | undefined;
     /** The key that the value is from, or the block that a spread copied it from. */
     key?: Location | View | undefined;
+};
+
+/** When something does not exist that may exist. */
+export type Absence = {
+    when: Condition;
+    /** Whether it exists in all other cases. */
+    isExact: boolean;
+    /** The branches that do not have it. */
+    branches: readonly Branch[];
 };
 
 /** Everything that was written to one key, variable or item. */
@@ -485,7 +594,7 @@ export class Container {
  */
 export class ChoiceContainer extends Container {
     options: readonly Option[];
-    #origin: Origin;
+    readonly origin: Origin;
     /** What was read so far. It is `undefined` for what no option has. */
     #found = new Map<string, Slot | undefined>();
     #names = new Map<"key" | "variable", string[]>();
@@ -493,7 +602,7 @@ export class ChoiceContainer extends Container {
     constructor(kind: "block" | "array", options: readonly Option[], origin: Origin) {
         super(kind);
         this.options = options;
-        this.#origin = origin;
+        this.origin = origin;
         const containers = options.map(({ view }) => view.container);
         const [first] = containers;
         this.depth = 1 + Math.max(...containers.map(({ depth }) => depth));
@@ -524,12 +633,28 @@ export class ChoiceContainer extends Container {
         if (existing.length === 0) {
             return undefined;
         }
-        const { statement, time } = this.#origin;
-        const results = existing.map(({ option: { view, place }, value }) => ({
-            value,
-            place: placeIn(view, segment, place),
-        }));
-        const { value } = join(results, this.#origin);
+        const { statement, time } = this.origin;
+        const results = existing.map(
+            ({ option: { view, place, when, branches }, value }): Alternative => ({
+                value,
+                place: placeIn(view, segment, place),
+                when,
+                branches,
+            }),
+        );
+        const isCertain = found.every(({ exists }) => exists === "yes");
+        const absence = isCertain
+            ? undefined
+            : joinAbsences(
+                  found.map(({ option: { when, branches }, exists, absence: inner }) =>
+                      exists === "yes"
+                          ? NO_ABSENCE
+                          : exists === "no"
+                            ? { when, isExact: true, branches: branches.slice(-1) }
+                            : inner && andWhen(when, inner),
+                  ),
+              );
+        const { value } = join(results, this.origin);
         const writes = existing.map(({ option: { view, isDirect } }, index): Write => ({
             time,
             statement,
@@ -538,7 +663,8 @@ export class ChoiceContainer extends Container {
             assigned: results[index],
             isDirect,
             value,
-            exists: found.every(({ exists }) => exists === "yes") ? "yes" : "maybe",
+            exists: isCertain ? "yes" : "maybe",
+            absence,
             key: view,
         }));
         const slot = new Slot(writes[0] as Write);
@@ -606,6 +732,8 @@ export class View {
 /** `write` is the last one that is part of what was read. */
 export type Found = {
     exists: Existence;
+    /** Only if it may not exist, and it is known when that is. */
+    absence?: Absence | undefined;
     value: ReadValue;
     slot: Slot | undefined;
     write: Write | undefined;
@@ -643,7 +771,8 @@ export function lookup(view: View, segment: Segment): Found {
         }
         if (write !== undefined) {
             const value = isUnclear ? ANYTHING : readStored(write.value, time, isCopy);
-            return { exists: write.exists, value, slot, write };
+            const absence = isUnclear ? undefined : write.absence;
+            return { exists: write.exists, absence, value, slot, write };
         }
 
         if (container instanceof ChoiceContainer) {
@@ -665,30 +794,257 @@ export function lookup(view: View, segment: Segment): Found {
 export function placeIn(view: View, segment: Segment, place: Place | undefined): Place {
     return place === undefined
         ? { view, path: [segment] }
-        : { view: place.view, path: [...place.path, segment] };
+        : { ...place, path: [...place.path, segment] };
 }
 
 /** Reads the value at the end of a path. */
-export function resolvePlace({ view, path }: Place): Found {
-    let exists: Existence = "yes";
-    let last: Found = { exists, value: view, slot: undefined, write: undefined };
+export function resolvePlace({ view, path, facts }: Place): Found {
+    let last: Found = { exists: "yes", value: view, slot: undefined, write: undefined };
+    let { exists } = last;
+    const absences: (Absence | undefined)[] = [];
     for (const segment of path) {
-        const { value } = last;
-        if (value instanceof Unknown) {
-            last = value.get(segment);
-            // It can also be something without keys or items.
-            exists = both(exists, value.kinds.length === 1 ? "yes" : "maybe");
-        } else if (value instanceof View && fits(segment, value)) {
-            last = lookup(value, segment);
-        } else {
+        const value = given(last.value, facts);
+        if (isPrimitive(value) || (value instanceof View && !fits(segment, value))) {
             return MISSING;
+        }
+        last = readPart(value, segment, facts);
+        if (last.exists === "no") {
+            return MISSING;
+        }
+        if (last.exists === "maybe") {
+            absences.push(last.absence);
         }
         exists = both(exists, last.exists);
-        if (exists === "no") {
-            return MISSING;
-        }
     }
-    return exists === last.exists ? last : { ...last, exists };
+    const value = given(last.value, facts);
+    return value === last.value && absences.length === 0
+        ? last
+        : { ...last, value, exists, absence: joinAbsences(absences) };
+}
+
+/**
+ * Reads a key, variable or item of a value that can have one.
+ *
+ * @param facts What is known to be the case. The value has to be the one that is left then
+ */
+export function readPart(value: View | Unknown, segment: Segment, facts: Facts | undefined): Found {
+    let found = value instanceof View ? lookup(value, segment) : value.get(segment);
+    if (value instanceof Unknown && value.kinds.length > 1) {
+        // It can also be something without keys or items.
+        const absence = absenceOf(value, segment.type === "index" ? "array" : "block");
+        found = {
+            ...found,
+            exists: both(found.exists, "maybe"),
+            absence: joinAbsences(found.exists === "yes" ? [absence] : [absence, found.absence]),
+        };
+    }
+    const { absence } = found;
+    if (facts === undefined || found.exists !== "maybe" || absence === undefined) {
+        return found;
+    }
+    const isAbsent = facts.decide(absence.when);
+    if (isAbsent === "maybe") {
+        return found;
+    }
+    return isAbsent === "yes"
+        ? MISSING
+        : { ...found, exists: absence.isExact ? "yes" : "maybe", absence: undefined };
+}
+
+/** @returns When a value has no keys or items, because it is something else */
+function absenceOf({ choice }: Unknown, kind: Container["kind"]): Absence | undefined {
+    if (choice === undefined) {
+        return undefined;
+    }
+    const others = choice.parts.filter(({ value }) => !kindsOf(value).includes(kind));
+    return others.length === 0
+        ? undefined
+        : {
+              when: some(...others.map(({ when }) => when)),
+              isExact:
+                  choice.hasAllParts &&
+                  choice.parts.every(
+                      (part) => others.includes(part) || kindsOf(part.value).length === 1,
+                  ),
+              branches: others.flatMap(({ branches }) => branches.slice(-1)),
+          };
+}
+
+/** @returns The same, but only if something else is the case too */
+function andWhen(when: Condition, absence: Absence): Absence {
+    return { ...absence, when: all(when, absence.when) };
+}
+
+const NO_ABSENCE: Absence = { when: NEVER, isExact: true, branches: [] };
+/** How many branches without a key are kept. */
+const MAX_ABSENT = 5;
+
+/** @returns When at least one of them is the case, or `undefined` if none is known */
+export function joinAbsences(absences: readonly (Absence | undefined)[]): Absence | undefined {
+    const known = absences.filter((absence) => absence !== undefined);
+    const when = some(...known.map((absence) => absence.when));
+    return when === NEVER
+        ? undefined
+        : {
+              when,
+              isExact: known.length === absences.length && known.every(({ isExact }) => isExact),
+              branches: [...new Set(known.flatMap(({ branches }) => branches))].slice(
+                  0,
+                  MAX_ABSENT,
+              ),
+          };
+}
+
+// --- Conditions
+
+/** @returns When a value is `true`, or `undefined` if nothing can be compared with it */
+export function conditionOf(value: StoredValue): Condition | undefined {
+    if (typeof value === "boolean") {
+        return value ? ALWAYS : NEVER;
+    }
+    if (!(value instanceof Unknown)) {
+        return undefined;
+    }
+    const { condition, choice, id } = value;
+    if (condition !== undefined) {
+        return condition;
+    }
+    if (choice?.hasAllParts !== true) {
+        return id === undefined ? undefined : isTrue(id);
+    }
+    const found = joinConditions(choice.parts, conditionOf);
+    value.condition = found;
+    return found;
+}
+
+/** @returns When a value is equal to a primitive, or `undefined` if nothing can be compared */
+export function conditionOfEqual(value: StoredValue, primitive: Primitive): Condition | undefined {
+    if (isLarge(primitive) || (isPrimitive(value) && isLarge(value))) {
+        return undefined;
+    }
+    if (isPrimitive(value)) {
+        return keyOf(value) === keyOf(primitive) ? ALWAYS : NEVER;
+    }
+    if (!(value instanceof Unknown) || !kindsLike(primitive).some((kind) => canBe(value, [kind]))) {
+        return NEVER;
+    }
+    const { choice, id, kinds } = value;
+    if (typeof primitive === "boolean" && kinds.length === 1) {
+        const condition = conditionOf(value);
+        return condition === undefined || primitive ? condition : not(condition);
+    }
+    if (choice?.hasAllParts !== true) {
+        return id === undefined ? undefined : isEqual(id, keyOf(primitive));
+    }
+    return joinConditions(choice.parts, (part) => conditionOfEqual(part, primitive));
+}
+
+function joinConditions(
+    parts: readonly Part[],
+    read: (value: ReadValue) => Condition | undefined,
+): Condition | undefined {
+    const conditions: Condition[] = [];
+    for (const { value, when } of parts) {
+        const condition = read(value);
+        if (condition === undefined) {
+            return undefined;
+        }
+        conditions.push(all(when, condition));
+    }
+    return some(...conditions);
+}
+
+/** Whether it is a number that can look like another one if it is written as text. */
+function isLarge(value: Primitive): boolean {
+    const number = value instanceof FloatValue ? value.value : value;
+    return (
+        typeof number === "bigint" ||
+        (typeof number === "number" && Math.abs(number) > Number.MAX_SAFE_INTEGER)
+    );
+}
+
+/** @returns The kinds of the values that can be equal to a primitive */
+function kindsLike(value: Primitive): readonly Kind[] {
+    const kind = typeOf(value);
+    return kind === "int" || kind === "float" ? ["int", "float"] : [kind];
+}
+
+/** @returns Text that is the same for two primitives if they are equal */
+export function keyOf(value: Primitive): string {
+    const number = value instanceof FloatValue ? value.value : value;
+    return typeof number === "string" ? JSON.stringify(number) : String(number);
+}
+
+/** How many copies of a block that were changed are looked at. */
+const MAX_BASES = 100;
+
+/** @returns What is left of a value where some things are known to be the case */
+export function given(value: ReadValue, facts: Facts | undefined): ReadValue {
+    if (facts === undefined || isPrimitive(value)) {
+        return value;
+    }
+    if (value instanceof View) {
+        return givenView(value, facts);
+    }
+    const { choice, types } = value;
+    if (choice?.hasAllParts !== true || types.length > 0) {
+        return value;
+    }
+    const left = choice.parts.filter(({ when }) => facts.decide(when) !== "no");
+    return left.length === choice.parts.length || left.length === 0
+        ? value
+        : (join(left, choice.origin).value as ReadValue);
+}
+
+function givenView(view: View, facts: Facts): View {
+    const { container, time, isCopy } = view;
+    if (container instanceof ChoiceContainer) {
+        const known = facts.narrowed.get(container) as Container | View | undefined;
+        const narrowed = known ?? narrowChoice(container, facts);
+        facts.narrowed.set(container, narrowed);
+        const found = narrowed instanceof View ? narrowed : new View(narrowed, time);
+        return narrowed === container ? view : isCopy ? asCopy(found) : found;
+    }
+    // One that was changed since has the rest from the one that it is a copy of.
+    const changed: View[] = [];
+    let base: View | undefined = view;
+    while (base !== undefined && !(base.container instanceof ChoiceContainer)) {
+        changed.push(base);
+        base = changed.length < MAX_BASES ? base.container.base : undefined;
+    }
+    if (base === undefined) {
+        return view;
+    }
+    const narrowed = givenView(base, facts);
+    if (narrowed === base) {
+        return view;
+    }
+    return changed.reduceRight((inner, { container: before, time: until, isCopy: isCopied }) => {
+        const copy = Object.assign(new Container(before.kind), before);
+        copy.base = inner;
+        copy.variableBase = before.variableBase && inner;
+        copy.length = before.length ?? inner.container.length;
+        copy.isOpen = before.isOpen && inner.container.isOpen;
+        return new View(copy, until, isCopied);
+    }, narrowed);
+}
+
+/** @returns The only option that is left, or a choice between the ones that are */
+function narrowChoice(container: ChoiceContainer, facts: Facts): Container | View {
+    const { options, kind, origin } = container;
+    const left = options.filter(({ when }) => facts.decide(when) !== "no");
+    const inner = left.map((option) => {
+        const view = givenView(option.view, facts);
+        return view === option.view ? option : Object.assign({}, option, { view });
+    });
+    const [only, ...others] = inner;
+    const isSameChoice =
+        inner.length === options.length &&
+        inner.every((option, index) => option === options[index]);
+    if (only === undefined || isSameChoice) {
+        return container;
+    }
+    return others.length === 0 ? only.view : new ChoiceContainer(kind, inner, origin);
 }
 
 /** How many blocks and arrays are looked at to find where one name is defined. */
@@ -847,6 +1203,19 @@ export function asCopy(value: StoredValue): StoredValue {
     return value instanceof View && !value.isCopy
         ? new View(value.container, value.time, true)
         : value;
+}
+
+/** @returns The writes that decide which keys a block has, without the blocks that it is based on */
+export function lastWrites({ container, time }: View): Write[] {
+    if (container instanceof ChoiceContainer) {
+        return [];
+    }
+    return [...container.slots.values()].flatMap(({ writes }) => {
+        const last = countUntil(writes, time);
+        // One that may not have an effect leaves what was there before.
+        const used = writes.slice(0, last).findLastIndex(({ status }) => status === "used");
+        return writes.slice(Math.max(used, 0), last);
+    });
 }
 
 /** @returns Whether every key or item of it is known, but not always the value of each one */

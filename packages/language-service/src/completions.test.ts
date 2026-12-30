@@ -211,7 +211,7 @@ test("writes what is not known", async () => {
             "        ...",
             "    }",
             "    c = [<string>, 2]",
-            "    d: any",
+            "    d: unknown",
             "    $e = {",
             "        f? = 1",
             "    }",
@@ -219,7 +219,7 @@ test("writes what is not known", async () => {
         ].join("\n"),
     );
     expect(writeEntry("$e.f", { exists: "maybe", value: analysis.get(readPath("d")).value })).toBe(
-        "$e.f?: any",
+        "$e.f?: unknown",
     );
 });
 

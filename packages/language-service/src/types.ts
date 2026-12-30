@@ -213,6 +213,29 @@ export type UnknownValue = {
     options: readonly (PrimitiveValue | BlockInfo | ArrayInfo)[];
     /** Whether it is certainly one of `options`. */
     isComplete: boolean;
+    /** Each value that it can be, with one for each block. Empty if they are not known. */
+    readonly shapes: readonly Shape[];
+};
+
+/** What a value is in some of the evaluations. */
+export type Shape = {
+    value: Value;
+    /**
+     * The branches that it is from, from the outermost one to the innermost one. Empty if something
+     * else decides it, such as whether an argument of `coalesce()` is `null`.
+     */
+    branches: readonly ShapeBranch[];
+};
+
+/** A branch of a resolver, such as `$dev => 1`. */
+export type ShapeBranch = {
+    /** The condition as it is written, or `undefined` if more than one decides it. */
+    condition: string | undefined;
+    /** Whether the condition has to be met. It is the one of the other branch if not. */
+    isMet: boolean;
+    file: string;
+    /** Where the value of the branch is. */
+    range: Range;
 };
 
 /**
@@ -231,6 +254,11 @@ export interface BlockInfo {
     keys(): string[];
     /** The variables that are declared in it. A copy of a block does not have them. */
     variables(): string[];
+    /**
+     * Each block that it can be, if it is one of a few. A key that this block may have then exists
+     * or does not exist. Empty if it is always the same one, or could be too many.
+     */
+    readonly shapes: readonly Shape[];
     /** Reads a key, or a variable if the name is one of `variables()`. */
     get(segment: Segment): Entry;
 }
@@ -239,6 +267,8 @@ export interface ArrayInfo {
     readonly kind: "array";
     /** `undefined` if it is not known. */
     readonly length: number | undefined;
+    /** Each array that it can be, like the ones of a block. */
+    readonly shapes: readonly Shape[];
     /** A negative index counts from the end. */
     get(index: number): Entry;
 }

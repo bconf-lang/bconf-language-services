@@ -12,6 +12,7 @@ import {
 } from "@bconf/language-service";
 import {
     codeBlock,
+    describeExpected,
     describeForPeople,
     describeFunction,
     describeType,
@@ -78,41 +79,32 @@ function hoverType(analysis: Analysis, document: TextDocument, offset: number): 
           };
 }
 
-/** Shows the value of a key or variable, what it has to match, and where it is set. */
+/** Shows the value of a key or variable, what it is expected to be, and where it is set. */
 async function hoverName(request: Request): Promise<Hover | null> {
     const { analysis, document, offset } = request;
     const occurrence = analysis.occurrenceAt(offset);
     if (occurrence === undefined || offset >= occurrence.range.to) {
         return null;
     }
-    const { entry, range } = occurrence;
+    const { entry, range, role } = occurrence;
     if (entry.exists === "no") {
         return null;
     }
 
     const { value } = entry;
-    const types = typesFor(analysis, occurrence);
-    const [type] = types;
-    const name = writtenPath(analysis, occurrence);
-    const parts: string[] = [];
-    if (
-        value.kind === "unknown" &&
-        value.options.length === 0 &&
-        types.length === 1 &&
-        type !== undefined
-    ) {
-        // The type says more than the kinds, and is all that there is to show.
-        const isShort = summarizeType(type) === type.toString();
-        const text = writeEntry(name, { ...entry, value: { ...value, types: [type] } });
-        parts.push(codeBlock(text), ...(isShort ? describeForPeople(type) : [describeType(type)]));
-    } else {
-        parts.push(
-            codeBlock(writeEntry(name, entry)),
-            ...(value.kind === "block" && value.type !== undefined
-                ? describeForPeople(value.type)
-                : []),
-            ...types.map(describeType),
-        );
+    const parts = [codeBlock(writeEntry(writtenPath(analysis, occurrence), entry))];
+    if (value.kind === "block" && value.type !== undefined) {
+        parts.push(...describeForPeople(value.type));
+    } else if (value.kind === "unknown") {
+        // The declaration of a function says what its result is.
+        const [type, ...others] = uniqueTypes(value.types);
+        const isWritten = type !== undefined && summarizeType(type) === type.toString();
+        const hidden = isWritten ? others : uniqueTypes(value.types);
+        parts.push(...(isWritten ? describeForPeople(type) : []), ...hidden.map(describeType));
+    }
+    // What a schema says is never mixed with the value, because the value can be wrong.
+    if (role !== "read" && role !== "export") {
+        parts.push(...uniqueTypes(analysis.typesOf(occurrence)).map(describeExpected));
     }
     const places = await describePlaces(request, occurrence);
     if (places !== undefined) {
@@ -124,11 +116,7 @@ async function hoverName(request: Request): Promise<Hover | null> {
     };
 }
 
-/** @returns What the name has to match, and what its value does if that is all there is to know */
-function typesFor(analysis: Analysis, occurrence: Occurrence): TypeInfo[] {
-    const { value } = occurrence.entry;
-    const known = value.kind === "unknown" ? value.types : [];
-    const types = [...analysis.typesOf(occurrence), ...known];
+function uniqueTypes(types: readonly TypeInfo[]): TypeInfo[] {
     return [...new Map(types.map((type) => [type.data, type])).values()].slice(0, MAX_TYPES);
 }
 

@@ -1,11 +1,23 @@
 // Writes what the service finds as Markdown. Text from a document only ever ends up in code
 // or escaped, because a viewer of Markdown would load the images that it names.
 
-import type { Signature, TypeInfo } from "@bconf/language-service";
+import { summarizeType, type Signature, type TypeInfo } from "@bconf/language-service";
 
 /** @returns A type in Markdown, with what it says for people */
 export function describeType(type: TypeInfo): string {
     return [codeBlock(`@type ${type.toString()}`), ...describeForPeople(type)].join("\n\n");
+}
+
+/** @returns What a schema says about a value, in Markdown */
+export function describeExpected(type: TypeInfo): string {
+    const text = type.toString();
+    const short = summarizeType(type);
+    // The short notation is only for people, so a longer type is written like bconf has it.
+    const expected =
+        short.includes("`") || text.includes("\n")
+            ? `Expected:\n\n${codeBlock(`@type ${text}`)}`
+            : `Expected: \`${short}\``;
+    return [expected, ...describeForPeople(type)].join("\n\n");
 }
 
 export function describeForPeople({ description, isDeprecated }: TypeInfo): string[] {

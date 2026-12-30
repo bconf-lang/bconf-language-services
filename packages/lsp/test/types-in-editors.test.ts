@@ -136,7 +136,7 @@ describe("completion", () => {
 describe("hover", () => {
     test("shows the type of a key and what it is for", async () => {
         expect(await hover("server = { po‸rt = 1 }")).toBe(
-            "```bconf\nport = 1\n```\n\n```bconf\n@type int\n```\n\nThe \\*port\\*",
+            "```bconf\nport = 1\n```\n\nExpected: `int`\n\nThe \\*port\\*",
         );
         expect(await hover('server.ol‸d = ""')).toContain("**Deprecated**");
     });

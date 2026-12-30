@@ -17,11 +17,28 @@ import type {
     WordNode,
 } from "bconfjs/tooling";
 import { BUILTIN_MODIFIERS, callModifier, type Arguments } from "./builtins.ts";
+import {
+    ALWAYS,
+    Facts,
+    NEVER,
+    all,
+    createCondition,
+    not,
+    some,
+    type Condition,
+} from "./conditions.ts";
 import { resolveCalls, setResult } from "./declarations.ts";
 import { DIRECTIVES } from "./directives.ts";
 import { OccurrenceRecord } from "./present.ts";
 import { Reporter, describe, findProblems } from "./problems.ts";
-import { State, type Frame, type Module, type Scope, type VariableRecord } from "./state.ts";
+import {
+    State,
+    type Frame,
+    type Module,
+    type Scope,
+    type UncertainRead,
+    type VariableRecord,
+} from "./state.ts";
 import { formatPath, parseKeyPath, quote, rangeOf, type Syntax } from "./syntax.ts";
 import { KINDS } from "./type-info.ts";
 import type { Existence, Segment } from "./types.ts";
@@ -35,13 +52,19 @@ import {
     asCopy,
     both,
     canBe,
-    shouldBe,
+    conditionOf,
     createArray,
+    createShared,
+    given,
+    shouldBe,
     isPrimitive,
     join,
     lookup,
     placeIn,
+    readPart,
     resolvePlace,
+    type Alternative,
+    type Branch,
     type Found,
     type Slot,
     type PathPart,
@@ -59,7 +82,7 @@ const MAX_REFERENCE_DEPTH = 10;
 /** What a nested one costs, because there can be many at every depth. */
 const NESTED_REFERENCE_WORK = 1000;
 
-const UNKNOWN_STRING = new Unknown(["string"]);
+const UNKNOWN_STRING = createShared(["string"]);
 
 /** Finds out what a file means. */
 export function evaluateFile(file: string, syntax: Syntax, loader: ImportLoader): Module {
@@ -84,6 +107,7 @@ export function evaluateFile(file: string, syntax: Syntax, loader: ImportLoader)
         declared: new Map(),
         customCalls: [],
         schemas: [],
+        uncertainReads: [],
         hasUnknownReads: false,
     };
     const evaluation = new Evaluation(module, loader);
@@ -126,6 +150,7 @@ export class Evaluation {
         this.#runStatements(document.body, {
             scope,
             isReached: "yes",
+            facts: undefined,
             isDeclaration: false,
             isType: false,
             isExposed: false,
@@ -172,7 +197,10 @@ export class Evaluation {
         const parts = this.readParts(statement.path.segments, frame);
         const segments = knownSegments(parts);
 
-        const existing = op === "?=" ? this.state.exists(container, parts, segments) : "no";
+        const { exists: existing, absence } =
+            op === "?="
+                ? this.state.exists(container, parts, segments, frame.facts)
+                : { exists: "no" as const };
         let result: Result = { value: true };
         if (node !== null) {
             const isAssigned = existing === "yes" ? "no" : existing === "no" ? "yes" : "maybe";
@@ -183,6 +211,10 @@ export class Evaluation {
                 {
                     ...frame,
                     isReached: both(frame.isReached, isAssigned),
+                    facts:
+                        existing === "maybe" && absence?.isExact
+                            ? Facts.assume(frame.facts, absence.when)
+                            : frame.facts,
                     owner: typeof owner === "object" ? [...owner, ...segments] : segments,
                 },
                 isKnown && scopePath ? [...scopePath, ...segments] : undefined,
@@ -193,7 +225,7 @@ export class Evaluation {
         }
 
         this.state.time += 1;
-        this.state.write(parts, segments, result, WRITE_STATUS[existing], frame);
+        this.state.write(parts, segments, result, WRITE_STATUS[existing], frame, absence);
         if (!frame.isType) {
             const { assignments, occurrences } = this.module;
             assignments.push({
@@ -401,32 +433,44 @@ export class Evaluation {
         if (!frame.isType) {
             this.module.resolvers.push({ node, isReached: frame.isReached });
         }
-        const candidates: Result[] = [];
-        // Whether the next branch is reached, if the resolver is.
+        const candidates: Alternative[] = [];
+        // Whether the next branch is reached, if the resolver is, and what is the case then.
         let isNext: Existence = "yes";
+        let { facts } = frame;
+        const missed: Condition[] = [];
         let canFail = false;
-        for (const { condition, value: valueNode } of node.branches) {
+        for (const branch of node.branches) {
+            const { condition, value: valueNode } = branch;
             let isMet: Existence = "yes";
+            let when = ALWAYS;
             if (condition !== undefined) {
-                const inner = { ...frame, isReached: both(frame.isReached, isNext) };
+                const inner = { ...frame, facts, isReached: both(frame.isReached, isNext) };
                 const { value } = this.evaluate(condition, inner);
                 if (!shouldBe(value, ["boolean"])) {
                     const subject = "Resolver condition";
                     this.reporter.wrongType(condition, subject, "a boolean", value, inner);
                 }
-                isMet = value === true ? "yes" : value === false ? "no" : "maybe";
+                when = conditionOf(value) ?? createCondition();
+                isMet = facts?.decide(when) ?? decideAlone(when);
                 canFail ||= isMet === "maybe";
             }
 
             const isTaken = both(isNext, isMet);
             const result = this.evaluate(
                 valueNode,
-                { ...frame, isReached: both(frame.isReached, isTaken) },
+                {
+                    ...frame,
+                    facts: Facts.assume(facts, when),
+                    isReached: both(frame.isReached, isTaken),
+                },
                 isTaken === "yes" ? path : undefined,
             );
             if (isTaken !== "no") {
-                candidates.push(result);
+                const branches = [describeBranch(this.module, node, branch)];
+                candidates.push({ ...result, when: all(...missed, when), branches });
             }
+            missed.push(not(when));
+            facts = Facts.assume(facts, not(when));
             isNext = both(isNext, isMet === "yes" ? "no" : isMet === "no" ? "yes" : "maybe");
         }
 
@@ -490,7 +534,9 @@ export class Evaluation {
         ) {
             scope = scope.parent;
         }
-        return this.#readPath(parts, (scope ?? frame.scope).container, frame, role);
+        const result = this.#readPath(parts, (scope ?? frame.scope).container, frame, role);
+        this.#keepUncertain(result, frame);
+        return result;
     }
 
     /** Reads a path from a block. */
@@ -500,9 +546,11 @@ export class Evaluation {
         frame: Frame,
         role: "read" | "export" | undefined,
     ): PathResult {
+        const { facts } = frame;
         const start = this.state.view(container);
         const segments = knownSegments(parts);
-        let current: StoredValue = start;
+        let current: ReadValue = given(start, facts);
+        let uncertain: UncertainRead | undefined;
         let variable: VariableRecord | undefined;
         let isValid = true;
         for (const [index, part] of parts.entries()) {
@@ -519,18 +567,17 @@ export class Evaluation {
                 current = ANYTHING;
             } else {
                 // If it can also be something else, nothing after this is evaluated.
-                const view: ReadValue | undefined =
-                    current instanceof Unknown ? current.as(kind) : current;
-                const { exists, value, slot }: Found =
-                    view instanceof View
-                        ? lookup(view, segment)
-                        : (current as Unknown).get(segment);
+                const whole = current as View | Unknown;
+                const { exists, absence, value, slot }: Found = readPart(whole, segment, facts);
                 if (exists === "no") {
+                    const view = whole instanceof Unknown ? whole.as(kind) : whole;
                     this.reporter.missing(view as View, segment, node, frame);
                     isValid = false;
+                } else if (exists === "maybe" && absence !== undefined) {
+                    uncertain ??= { node, segment, absence, value: whole };
                 }
                 variable = slot?.variable;
-                current = value;
+                current = given(value, facts);
                 if (role === "read") {
                     this.#markRead(slot);
                 }
@@ -539,15 +586,26 @@ export class Evaluation {
             if (role !== undefined) {
                 const path =
                     index + 1 === segments.length ? segments : segments.slice(0, index + 1);
-                const place = { view: start, path };
+                const place = { view: start, path, facts };
                 this.module.occurrences.push(
                     new OccurrenceRecord(role, rangeOf(node), segment, place, variable),
                 );
             }
         }
         return isValid
-            ? { value: asCopy(current), place: { view: start, path: segments }, variable }
+            ? {
+                  value: asCopy(current),
+                  place: { view: start, path: segments, facts },
+                  variable,
+                  uncertain,
+              }
             : { value: ANYTHING };
+    }
+
+    #keepUncertain({ uncertain }: PathResult, { isReached, isSilent = false }: Frame): void {
+        if (uncertain !== undefined && isReached !== "no" && !isSilent) {
+            this.module.uncertainReads.push(uncertain);
+        }
     }
 
     #markRead(slot: Slot | undefined): void {
@@ -616,29 +674,41 @@ export class Evaluation {
             isReached: both(frame.isReached, "maybe"),
             isSilent: true,
         };
+        const { facts } = frame;
         this.#referenceDepth += 1;
         const parts = this.readParts(nodes, inner);
         this.#referenceDepth -= 1;
         const segments = knownSegments(parts);
-        const exists = this.state.exists(root, parts, segments);
+        const { exists, absence } = this.state.exists(root, parts, segments, facts);
         const result = this.#readPath(parts, root, inner, "read");
         if (!hasPlace) {
             occurrences.length = length;
             this.module.hasUnknownReads = true;
         }
         if (node.name === "defined") {
-            return {
-                value: exists === "maybe" ? new Unknown(["boolean"]) : exists === "yes",
-            };
+            if (exists !== "maybe") {
+                return { value: exists === "yes" };
+            }
+            const value = new Unknown(["boolean"]);
+            if (absence !== undefined) {
+                const isAbsent = absence.isExact
+                    ? absence.when
+                    : some(absence.when, createCondition());
+                value.condition = not(isAbsent);
+            }
+            return { value };
         }
         if (exists === "no") {
             const missing = segments.findIndex(
-                (_, index) => this.state.exists(root, parts, segments.slice(0, index + 1)) === "no",
+                (_, index) =>
+                    this.state.exists(root, parts, segments.slice(0, index + 1), facts).exists ===
+                    "no",
             );
             const place = (hasPlace ? nodes[missing] : arg) ?? node;
             const { value: inside } = resolvePlace({
                 view: this.state.view(root),
                 path: segments.slice(0, missing),
+                facts,
             });
             this.reporter.undefinedName(
                 frame,
@@ -652,6 +722,13 @@ export class Evaluation {
             );
             return { value: ANYTHING };
         }
+        const { uncertain } = result;
+        this.#keepUncertain(
+            uncertain && !hasPlace
+                ? { ...result, uncertain: { ...uncertain, node: arg ?? node } }
+                : result,
+            frame,
+        );
         return result;
     }
 
@@ -746,7 +823,25 @@ export class Evaluation {
 type Literal = "null" | "int" | "boolean" | "float" | "badExpression";
 
 /** The value of a path, and the variable at the end of it if there is one. */
-type PathResult = Result & { variable?: VariableRecord | undefined };
+type PathResult = Result & {
+    variable?: VariableRecord | undefined;
+    /** The first part of the path that may not exist. */
+    uncertain?: UncertainRead | undefined;
+};
+
+function decideAlone(condition: Condition): Existence {
+    return condition === ALWAYS ? "yes" : condition === NEVER ? "no" : "maybe";
+}
+
+function describeBranch(
+    module: Module,
+    { branches }: ResolverNode,
+    { condition, value }: ResolverNode["branches"][number],
+): Branch {
+    const [first] = branches;
+    const isOther = condition === undefined && branches.length === 2;
+    return { module, condition, value, otherwise: isOther ? first?.condition : undefined };
+}
 
 /** @returns The segments before the first one that is not known */
 function knownSegments(parts: readonly PathPart[]): Segment[] {

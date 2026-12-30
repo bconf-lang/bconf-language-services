@@ -97,7 +97,7 @@ describe("with the extension", () => {
             { title: "Allow this URL", kind: "quickfix", command: found[0]?.command },
         ]);
 
-        expect(await hover(opened)).toContain(": any");
+        expect(await hover(opened)).toContain(": unknown");
         expect(site.requests).toEqual([]);
     });
 

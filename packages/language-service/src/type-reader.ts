@@ -28,6 +28,7 @@ import { ANY, BUILTIN_TYPES, STRUCTURE, detailsOf, kindOf } from "./type-info.ts
 import type { Location, Segment, TypeKind } from "./types.ts";
 import {
     ANYTHING,
+    createShared,
     ChoiceContainer,
     Container,
     Unknown,
@@ -50,7 +51,7 @@ import {
     type StoredValue,
 } from "./values.ts";
 
-const UNKNOWN_BLOCK = new Unknown(["block"]);
+const UNKNOWN_BLOCK = createShared(["block"]);
 
 /** An entry of a type while it is read. */
 type EntryResult = Result & {

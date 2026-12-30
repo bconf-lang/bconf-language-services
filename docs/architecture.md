@@ -51,6 +51,7 @@ workspace.ts  which files there are, and what is kept
                                ├─ type-reader.ts   the arguments of @type and @schema
                                ├─ declarations.ts  @declare, and calls of what it declares
                                ├─ builtins.ts      ref(), len(), ...
+                               ├─ conditions.ts    when something is the case, and what follows from it
                                ├─ state.ts         what is kept about a file, and how statements change it
                                └─ values.ts        blocks and arrays, and reading them at any time
 
@@ -101,6 +102,17 @@ have each of their values, only may exist if one of them does not have it, and d
 them does. Arrays work the same way. This is a `ChoiceContainer`, which only looks up what is read. If it
 can also be something else, it is an unknown value that lists what it can be, and reading a key looks at
 its blocks.
+
+Each of the values has the **condition** that leads to it, and a key that may not exist has the one that it is
+missing for. Conditions are never evaluated, only compared: the same unknown value is the same in the whole
+document, and so is the result of a built-in modifier with the same arguments. In a branch of a resolver, the
+condition of the branch is one of the **facts**, and a value that is read there can only be one that fits
+them. This is why `$config.tls` is certain in `($is_prod => $config.tls | false)` if every block for
+`$is_prod` has it. A condition that is too long is one about which nothing is known, which is never
+wrong. `random.test.ts` compares what is said about many documents with every evaluation of them.
+
+The `shapes` of a value in the public API are what it is with the facts of each case. A hover shows them, and
+the one block that has every key where there are too many.
 
 Files that import each other cannot all be evaluated before each other. What is found out about the
 others while one of them is analyzed is only used for that one, so that the result does not depend on

@@ -1,9 +1,10 @@
 // The built-in modifiers. `bconfjs` runs the ones that only take primitives. The others can give a
 // result when only a part of a block or array is known, so they are written for that here.
 
-import { BlockValue, type FunctionContext, type ModifierFn } from "bconfjs";
+import { BlockValue, typeOf, type FunctionContext, type ModifierFn } from "bconfjs";
 import * as core from "bconfjs/core";
 import type { ModifierNode } from "bconfjs/tooling";
+import { ALWAYS, NEVER, all, createCondition, not, some, type Condition } from "./conditions.ts";
 import type { Evaluation } from "./evaluate.ts";
 import { describe, describeKinds, wrongCount } from "./problems.ts";
 import type { Frame } from "./state.ts";
@@ -16,17 +17,21 @@ import {
     Unknown,
     View,
     canBe,
+    conditionOf,
+    conditionOfEqual,
     isDeclared,
     shouldBe,
     createArray,
     isComplete,
     isPrimitive,
     join,
+    keyOf,
     lookup,
     namesIn,
     narrow,
     type Origin,
     placeIn,
+    type Alternative,
     type Budget,
     type Primitive,
     type StoredValue,
@@ -289,13 +294,71 @@ export function callModifier(
                 return { value: result };
             }
         }
-        return { value: new Unknown(signature.returns) };
+        return { value: createResult(name, signature, values, args.isComplete) };
     } catch (error) {
         if (error !== FAILED) {
             throw error;
         }
         return { value: ANYTHING };
     }
+}
+
+/** Longer names of results take more time to compare than they are worth. */
+const MAX_ID_LENGTH = 200;
+
+/** @returns What is known about the result of a call whose arguments are not all known */
+function createResult(
+    name: string,
+    { returns }: Signature,
+    values: readonly StoredValue[],
+    hasAll: boolean,
+): Unknown {
+    const result = new Unknown(returns);
+    // The same call always has the same result, except if it is about a path.
+    if (!hasAll || name === "ref" || name === "defined") {
+        return result;
+    }
+    result.condition = findCondition(name, values);
+    const ids = values.map((value) =>
+        isPrimitive(value)
+            ? `${typeOf(value)} ${keyOf(value)}`
+            : value instanceof Unknown
+              ? value.id
+              : undefined,
+    );
+    const id = `${name}(${ids.join()})`;
+    return ids.includes(undefined) || id.length > MAX_ID_LENGTH ? result : result.identify(id);
+}
+
+/** @returns When a modifier returns `true`, if it only depends on other conditions */
+function findCondition(name: string, values: readonly StoredValue[]): Condition | undefined {
+    const [first, second] = values;
+    switch (name) {
+        case "eq":
+            return first === undefined || second === undefined
+                ? undefined
+                : conditionOfBothEqual(first, second);
+        case "not":
+        case "all":
+        case "some": {
+            const conditions = values.map(conditionOf);
+            const known = conditions.filter((condition) => condition !== undefined);
+            if (known.length < conditions.length) {
+                return undefined;
+            }
+            return name === "not" ? not(all(...known)) : (name === "all" ? all : some)(...known);
+        }
+        default:
+            return undefined;
+    }
+}
+
+function conditionOfBothEqual(left: StoredValue, right: StoredValue): Condition | undefined {
+    return isPrimitive(right)
+        ? conditionOfEqual(left, right)
+        : isPrimitive(left)
+          ? conditionOfEqual(right, left)
+          : undefined;
 }
 
 /**
@@ -391,8 +454,16 @@ function callPartly(
             return undefined;
         }
         case "eq": {
-            const isContainer = values.some((value) => !canBe(value, PRIMITIVES));
-            return values.length === 2 && isContainer ? { value: false } : undefined;
+            if (values.length !== 2 || first === undefined || second === undefined) {
+                return undefined;
+            }
+            if (values.some((value) => !canBe(value, PRIMITIVES))) {
+                return { value: false };
+            }
+            const condition = conditionOfBothEqual(first, second);
+            return condition === ALWAYS || condition === NEVER
+                ? { value: condition === ALWAYS }
+                : undefined;
         }
         case "len":
             return values.length === 1 && array
@@ -443,25 +514,45 @@ function callPartly(
 
 function coalesce(args: readonly Result[], origin: Origin): Result | undefined {
     const { returns } = BUILTIN_MODIFIERS.get("coalesce") as Signature;
-    const candidates: Result[] = [];
+    const candidates: Alternative[] = [];
+    // What has to be the case for an argument to be used, because the ones before it are `null`.
+    const skipped: Condition[] = [];
     for (const arg of args) {
         const { value } = arg;
+        const isNull = conditionOfEqual(value, null) ?? createCondition();
         if (canBe(value, returns)) {
-            candidates.push({ ...arg, value: narrow(value, returns) });
+            const when = all(...skipped, not(isNull));
+            candidates.push({ ...arg, value: narrow(value, returns), when });
         }
         if (!canBe(value, ["null"])) {
             return join(candidates, origin);
         }
+        skipped.push(isNull);
     }
     // Every argument can be null, but then it fails.
     return candidates.length === 0 ? undefined : join(candidates, origin);
 }
 
+/** With how many items a value is compared if it is not known. */
+const MAX_COMPARED = 20;
+
 function contains(array: View, item: StoredValue): boolean | Unknown {
     if (!canBe(item, PRIMITIVES)) {
         return false;
     }
-    let isKnown = array.container.length !== undefined && isPrimitive(item);
+    const { length } = array.container;
+    let isKnown = length !== undefined && isPrimitive(item);
+    if (length !== undefined && length <= MAX_COMPARED && !isPrimitive(item)) {
+        const conditions = Array.from({ length }, (_, index) => {
+            const { value } = lookup(array, { type: "index", index });
+            return isPrimitive(value) ? conditionOfEqual(item, value) : undefined;
+        }).filter((condition) => condition !== undefined);
+        const result = new Unknown(["boolean"]);
+        if (conditions.length === length) {
+            result.condition = some(...conditions);
+        }
+        return result;
+    }
     if (isPrimitive(item)) {
         const count = array.container.size;
         for (let index = 0; index < count; index += 1) {
