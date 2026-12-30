@@ -10,7 +10,6 @@ import type {
     Existence,
     FileHost,
     FileResult,
-    LintOptions,
     Reference,
     RenameResult,
 } from "./types.ts";
@@ -111,10 +110,6 @@ class Run {
     }
 }
 
-export type WorkspaceOptions = {
-    lint?: LintOptions | undefined;
-};
-
 /**
  * The files that belong together. It holds the ones that are open, and reads what they import from
  * its host. An analysis is kept until something that it depends on changes.
@@ -124,7 +119,6 @@ export type WorkspaceOptions = {
  */
 export class Workspace {
     #host: FileHost;
-    #lint: LintOptions;
     /** The text of the files that are held here. */
     #open = new Map<string, string>();
     /** What the host said about the others. */
@@ -134,19 +128,8 @@ export class Workspace {
     #versions = new Map<string, Version>();
     #analyses = new Map<string, Evaluated>();
 
-    constructor(host: FileHost, { lint = {} }: WorkspaceOptions = {}) {
+    constructor(host: FileHost) {
         this.#host = host;
-        this.#lint = lint;
-    }
-
-    /** Changes which lint rules there are, and what their problems are reported as. */
-    setLint(options: LintOptions): string[] {
-        this.#lint = options;
-        // What the files mean stays the same, so they are not evaluated again.
-        for (const evaluated of this.#analyses.values()) {
-            evaluated.analysis = new FileAnalysis(evaluated.analysis.module, options);
-        }
-        return [...this.#versions.keys()];
     }
 
     /** Holds the text of a file, which is used instead of what the host has. */
@@ -294,7 +277,7 @@ export class Workspace {
             },
             isCircular: (target) => run.leadsTo(target, id),
         });
-        return { analysis: new FileAnalysis(module, this.#lint), isProvisional };
+        return { analysis: new FileAnalysis(module), isProvisional };
     }
 
     /** @returns A promise if it has to be read first */

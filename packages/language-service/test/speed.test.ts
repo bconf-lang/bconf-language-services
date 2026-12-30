@@ -70,19 +70,6 @@ describe("is fast for", () => {
         expect((await analyze(source)).root.kind).toBe("block");
     });
 
-    test.each([
-        ["a key that is set again and again", repeat(5000, () => "a = 1")],
-        [
-            "a variable that every block sets",
-            `$a = 1\n${repeat(5000, (i) => `b${i} = { $a = 1 }`)}`,
-        ],
-        ["branches with the same condition", `$c = env("C")\na = (${"$c => 1 | ".repeat(5000)}2)`],
-        ["text full of names", `$n = 1\na = "${"$n ".repeat(20_000)}"`],
-        ["many comments", `${"// bconf-ignore lint.x\n".repeat(20_000)}$a = 1`],
-    ])("the lint rules in %s", { timeout: 5000 }, async (_name, source) => {
-        expect((await analyze(source)).problems.length).toBeGreaterThan(0);
-    });
-
     /** Writes types that each have the one before in them, up to `$t60`. */
     const grow = (write: (type: string) => string): string =>
         `$t0 = @type int\n${repeat(60, (i) => `$t${i + 1} = @type ${write(`$t${i}`)}`)}`;

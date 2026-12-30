@@ -42,7 +42,7 @@ function expectProblemsIn(
 ): Problem[] {
     const from = analysis.source.lastIndexOf(text);
     expect(from).toBeGreaterThanOrEqual(0);
-    const found = analysis.problems.filter(({ code }) => !code.startsWith("lint."));
+    const found = [...analysis.problems];
     expect(found.length).toBeGreaterThan(0);
     for (const problem of found) {
         expect(problem.severity).toBe("error");
@@ -511,12 +511,13 @@ $Config = @type { servers = @type array :: $Server }
     });
 
     test("hints at a deprecated value", async () => {
-        const analysis = await analyze(
-            "@schema { a ?= @type int : { deprecated }; b ?= @type int }\na = 1",
-        );
-        expect(analysis.problems.map((p) => [p.severity, p.code])).toEqual([
-            ["warning", "lint.deprecated"],
-        ]);
+        const source = `@schema { a ?= @type int : { deprecated }; b ?= @type int }
+@schema { a ?= @type int : { deprecated }; b ?= @type int }
+a = 1`;
+        const { problems, deprecations } = await analyze(source);
+        expect(problems).toEqual([]);
+        const from = source.lastIndexOf("a");
+        expect(deprecations).toEqual([{ range: { from, to: from + 1 }, name: "a" }]);
     });
 });
 
@@ -665,9 +666,12 @@ describe("declarations", () => {
     });
 
     test("hints at the use of something deprecated", async () => {
-        const analysis = await analyze("@declare modifier old : { deprecated }\na = old()");
-        expect(listProblems(analysis).map((p) => p.split(" ").slice(0, 2))).toEqual([
-            ["warning", "lint.deprecated"],
+        const analysis = await analyze(
+            '@declare modifier old : { deprecated; desc = "Use new()" }\na = old()',
+        );
+        expect(analysis.problems).toEqual([]);
+        expect(analysis.deprecations).toEqual([
+            { range: { from: 63, to: 66 }, name: "old()", description: "Use new()" },
         ]);
     });
 });

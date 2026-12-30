@@ -505,44 +505,19 @@ describe("imports", () => {
 });
 
 describe("unknown modifiers and directives", () => {
-    test("are warnings at their name", async () => {
-        expect(await problems("a = foo(1)\nb = @bar x")).toEqual([
-            "warning eval.unknown-modifier foo",
-            "warning eval.unknown-directive @bar",
-        ]);
+    test("are not problems, because the application may have them", async () => {
+        expect(await problems("a = foo(1)\nb = @bar x")).toEqual([]);
     });
 
-    test("are not reported in a branch that is not taken", async () => {
-        expect(await problems("a = (false => foo() | false => @bar | 1)")).toEqual([]);
-        expect(await problems("a = 1\na ?= foo()")).toEqual([
-            "warning lint.already-set a ?= foo()",
-        ]);
-    });
-
-    test("are cleared by a declaration anywhere in the document", async () => {
-        const source = "a = foo()\n@bar\nb = { @declare modifier foo\n@declare directive bar }";
-        expect(await problems(source)).toEqual([]);
-    });
-
-    test("are cleared by a declaration in an imported file", async () => {
-        const files = {
-            "x.bconf": '...@import "./y.bconf"',
-            "y.bconf": "@declare modifier foo\n@declare directive bar",
-        };
-        const source = '$x = @import "./x.bconf"\na = foo()\n@bar';
-        expect(await problems(source, files)).toEqual([]);
-    });
-
-    test("are not cleared by a declaration of the other kind", async () => {
-        const found = await problems("@declare directive foo\na = foo()");
-        expect(found).toEqual(["warning eval.unknown-modifier foo"]);
-    });
-
-    test("are not cleared by a declaration that is never reached", async () => {
-        const found = await problems(
-            "$a = (false => @declare modifier foo | 1)\nb = $a\nc = foo()",
-        );
-        expect(found).toEqual(["warning eval.unknown-modifier foo"]);
+    test("may be declared in an import that is not loaded", async () => {
+        const files = { "x.bconf": '...@import "./y.bconf"', "y.bconf": "a = 1" };
+        const hasUnknownImports = async (source: string): Promise<boolean> =>
+            (await analyze(source, files)).hasUnknownImports;
+        expect(await hasUnknownImports("a = 1")).toBe(false);
+        expect(await hasUnknownImports('...@import "./x.bconf"')).toBe(false);
+        expect(await hasUnknownImports('...@import "https://example.com/a.bconf"')).toBe(true);
+        files["y.bconf"] = '$z = @import "https://example.com/a.bconf"';
+        expect(await hasUnknownImports('...@import "./x.bconf"')).toBe(true);
     });
 });
 

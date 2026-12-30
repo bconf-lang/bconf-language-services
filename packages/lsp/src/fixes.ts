@@ -1,4 +1,5 @@
-import type { Analysis } from "@bconf/language-service";
+import type { Problem } from "@bconf/language-service";
+import type { LintProblem } from "@bconf/linter";
 import {
     CodeActionKind,
     type CodeAction,
@@ -15,7 +16,7 @@ export function wantsFixes({ only }: CodeActionContext): boolean {
 
 /** What could be written instead, for each of the problems that an editor asks about. */
 export function fixActions(
-    analysis: Analysis,
+    problems: readonly (Problem | LintProblem)[],
     document: TextDocument,
     { diagnostics }: CodeActionContext,
 ): CodeAction[] {
@@ -27,7 +28,7 @@ export function fixActions(
     if (asked.size === 0) {
         return [];
     }
-    return analysis.problems.flatMap(({ code, range, fixes = [] }) => {
+    return problems.flatMap(({ code, range, fixes = [] }) => {
         const diagnostic =
             fixes.length === 0 ? undefined : asked.get(keyOf(code, toRange(range, document)));
         return diagnostic === undefined

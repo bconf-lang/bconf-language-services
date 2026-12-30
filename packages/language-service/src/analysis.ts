@@ -6,7 +6,6 @@ import { BUILTIN_MODIFIERS } from "./builtins.ts";
 import { findCompletions } from "./completions.ts";
 import { findBlockTypes, findDirective, findTypes, typesOfArgument } from "./expected.ts";
 import { findCall, findFunction } from "./functions.ts";
-import { findIgnoreComments, lint } from "./lint.ts";
 import { collectImports, findHidden } from "./problems.ts";
 import { explainNames } from "./suggest.ts";
 import { OccurrenceRecord, ViewInfo, find, present, presentUncertainRead } from "./present.ts";
@@ -23,13 +22,11 @@ import type {
     BuiltinType,
     Call,
     Completion,
+    Deprecation,
     Entry,
-    Finding,
     FunctionDeclaration,
     FunctionName,
-    IgnoreComment,
     Import,
-    LintOptions,
     Location,
     Occurrence,
     OpenCall,
@@ -55,15 +52,12 @@ export class FileAnalysis implements Analysis {
     #occurrences: readonly OccurrenceRecord[] | undefined;
     #blocks: readonly Block[] | undefined;
     #problems: readonly Problem[] | undefined;
-    #documentProblems: readonly Problem[] | undefined;
     #isHidden: ((name: string) => boolean) | undefined;
-    #lintOptions: LintOptions;
     #uncertainReads: readonly UncertainRead[] | undefined;
     #tracer = new Tracer();
 
-    constructor(module: Module, lintOptions: LintOptions) {
+    constructor(module: Module) {
         this.module = module;
-        this.#lintOptions = lintOptions;
     }
 
     get occurrences(): readonly Occurrence[] {
@@ -118,35 +112,12 @@ export class FileAnalysis implements Analysis {
     }
 
     get problems(): readonly Problem[] {
-        if (this.#problems === undefined) {
-            const problems = this.documentProblems;
-            const found = lint(this, this.#lintOptions);
-            this.#problems =
-                found.length === 0
-                    ? problems
-                    : [...problems, ...found].toSorted(
-                          (left, right) => left.range.from - right.range.from,
-                      );
-        }
+        this.#problems ??= explainNames(this.module);
         return this.#problems;
     }
 
-    get documentProblems(): readonly Problem[] {
-        if (this.#documentProblems === undefined) {
-            const problems = explainNames(this.module);
-            this.#documentProblems = problems.some(isDeprecation)
-                ? problems.filter((problem) => !isDeprecation(problem))
-                : problems;
-        }
-        return this.#documentProblems;
-    }
-
-    get ignoreComments(): readonly IgnoreComment[] {
-        return findIgnoreComments(this);
-    }
-
-    get deprecations(): readonly Finding[] {
-        return this.module.problems.filter(isDeprecation);
+    get deprecations(): readonly Deprecation[] {
+        return this.module.deprecations;
     }
 
     get hasSyntaxErrors(): boolean {
@@ -159,6 +130,10 @@ export class FileAnalysis implements Analysis {
 
     get imports(): readonly Import[] {
         return this.module.imports;
+    }
+
+    get hasUnknownImports(): boolean {
+        return !collectImports(this.module).isComplete;
     }
 
     get calls(): readonly Call[] {
@@ -375,10 +350,6 @@ function listVariables(view: View): Map<string, VisibleVariable> {
         }
     }
     return variables;
-}
-
-function isDeprecation({ code }: Problem): boolean {
-    return code === "lint.deprecated";
 }
 
 function isPath(target: readonly Segment[] | Occurrence): target is readonly Segment[] {

@@ -29,8 +29,7 @@ export type ProblemCode =
     /** A file that could not be loaded without permission. What it has is unknown. */
     | "import.not-loaded"
     /** A file with an error in it, which cannot be imported until that is fixed. */
-    | "import.has-errors"
-    | LintCode;
+    | "import.has-errors";
 
 /** Something wrong in a document. */
 export type Problem = {
@@ -54,10 +53,6 @@ export type Problem = {
     related: RelatedPlace[];
     /** What would solve it, with the most likely one first. */
     fixes?: Fix[];
-    /** Set if the marked text does nothing, so that the document means the same without it. */
-    isUnnecessary?: true;
-    /** Set if the marked text is for something that should no longer be used. */
-    isDeprecated?: true;
 };
 
 /** A change that would solve a problem. It is a guess, so a person has to choose it. */
@@ -67,66 +62,21 @@ export type Fix = {
     edits: TextEdit[];
 };
 
+/** A use of something that its type or declaration says should no longer be used. */
+export type Deprecation = {
+    range: Range;
+    /** The key, the function with its `()` or `@`, or the value if only that is deprecated. */
+    name: string;
+    /** What the type or declaration says about it, which is often what to use instead. */
+    description?: string;
+};
+
 /** Another place that helps to understand a problem, such as the bracket that is never closed. */
 export type RelatedPlace = {
     reason: string;
     range: Range;
     /** Only if it is in another file. */
     file?: string;
-};
-
-// --- Lint rules
-
-export type LintCode =
-    /** A key, value or function that its type or declaration says should no longer be used. */
-    | "lint.deprecated"
-    | "lint.already-set"
-    | "lint.changed-export"
-    | "lint.unused-variable"
-    | "lint.no-fallback"
-    | "lint.variable-in-text"
-    | "lint.impossible-condition"
-    | "lint.unreachable-branch"
-    | "lint.possibly-missing";
-
-/**
- * What the problems of a rule are reported as, for each rule that should not have its default.
- * `all` is for the rules that are not listed.
- */
-export type LintOptions = Partial<Record<LintCode | "all", Severity | "off">>;
-
-/** What a rule reports, without what the options decide. */
-export type Finding = Pick<
-    Problem,
-    "reason" | "advice" | "range" | "related" | "isUnnecessary" | "isDeprecated"
-> & {
-    /**
-     * What would solve it. A function is only called for the problems that get fixes, which not all
-     * do in a document with very many.
-     */
-    fixes?: Fix[] | (() => Fix[]);
-};
-
-export type LintRule = {
-    /** What its problems are reported as by default. */
-    severity: Severity;
-    /** What it reports, in a sentence or two of Markdown. */
-    description: string;
-    check(analysis: Analysis): readonly Finding[];
-};
-
-/** A `// bconf-ignore` or `// bconf-ignore-file` comment. */
-export type IgnoreComment = {
-    /** The comment itself. */
-    range: Range;
-    /** The rules that it names, or none if it is for every lint rule. */
-    rules: readonly string[];
-    /**
-     * Where the problems that it is for start: a line with what follows it in a string, or the
-     * file.
-     */
-    target: Range;
-    isForFile: boolean;
 };
 
 // --- Files
@@ -657,14 +607,10 @@ export interface Analysis {
     readonly source: string;
     readonly document: DocumentNode;
     readonly tokens: readonly Token[];
-    /** In source order. Has the ones of the lint rules that are not off. */
+    /** What is certainly wrong, in source order. */
     readonly problems: readonly Problem[];
-    /** The ones of `problems` that no lint rule found, so that a rule can look at them. */
-    readonly documentProblems: readonly Problem[];
-    /** What comments in the file say about lint rules. `lint()` leaves those problems out. */
-    readonly ignoreComments: readonly IgnoreComment[];
-    /** Where something is used that its type or declaration says should no longer be. */
-    readonly deprecations: readonly Finding[];
+    /** Where something is used that should no longer be, in source order. */
+    readonly deprecations: readonly Deprecation[];
     /** Whether the parser left out a part of the file, or had to guess where a block ends. */
     readonly hasSyntaxErrors: boolean;
     /** Every variable that is declared in the file, in the order in which they are evaluated. */
@@ -682,6 +628,11 @@ export interface Analysis {
     /** In a part that is never evaluated, or in an argument of `defined()`, there are none. */
     readonly uncertainReads: readonly UncertainRead[];
     readonly imports: readonly Import[];
+    /**
+     * Whether a file is missing that this one imports, directly or not. It could declare functions
+     * that the file uses.
+     */
+    readonly hasUnknownImports: boolean;
     readonly calls: readonly Call[];
     /** Every `@declare` in the file and in the files that it imports. */
     readonly declarations: readonly FunctionDeclaration[];

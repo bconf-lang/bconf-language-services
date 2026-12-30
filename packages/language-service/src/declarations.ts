@@ -20,7 +20,7 @@ import {
     writeNode,
     wrongCount,
 } from "./problems.ts";
-import { check, describeDeprecated, isUnknownKey, reportFindings } from "./schema.ts";
+import { check, isUnknownKey, reportFindings } from "./schema.ts";
 import type { Frame, Module } from "./state.ts";
 import { MAX_SUGGESTIONS, findIntendedName, suggest } from "./suggest.ts";
 import { quoteForMessage, rangeOf, shorten } from "./syntax.ts";
@@ -447,13 +447,10 @@ function checkCall(
         add("eval.invalid-argument", reason, shorten(node, source));
     }
     if (isDeprecated === true) {
-        problems.push({
-            severity: "warning",
-            code: "lint.deprecated",
-            reason: describeDeprecated(quoteForMessage(label), description),
-            isDeprecated: true,
+        module.deprecations.push({
             range: { from: node.start, to: node.start + node.name.length },
-            related: [],
+            name: label,
+            ...(description !== undefined && { description }),
         });
     }
     return problems;

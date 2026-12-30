@@ -162,7 +162,7 @@ export async function codeActions({
 /** @returns The reason of a problem, with what the download says about it */
 export function explainProblem(
     analysis: Analysis,
-    { code, reason, range }: Problem,
+    { code, reason, range }: Pick<Problem, "reason" | "range"> & { code: string },
     remote: RemoteFiles,
 ): string {
     if (code !== "import.not-loaded" && code !== "eval.file-load-failed") {

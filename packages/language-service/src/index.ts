@@ -1,6 +1,5 @@
 export { findPairs } from "./brackets.ts";
 export { resolveImport } from "./imports.ts";
-export { LINT_RULES, lint } from "./lint.ts";
 export { MAX_SIZE, RemoteFiles, urlEntry, type RemoteOptions } from "./remote.ts";
 export { applyEdits, renameableAt } from "./rename.ts";
 export { findSyntaxProblems, parseKeyPath } from "./syntax.ts";
@@ -14,5 +13,5 @@ export {
     writeData,
 } from "./type-info.ts";
 export { summarizeType, summarizeValue, writeEntry, writeSignature, writeValue } from "./write.ts";
-export { Workspace, type WorkspaceOptions } from "./workspace.ts";
+export { Workspace } from "./workspace.ts";
 export type * from "./types.ts";

@@ -1,8 +1,5 @@
 // Finds what somebody may have meant with a name that does not exist.
 
-import { BUILTIN_MODIFIERS } from "./builtins.ts";
-import { BUILTIN_DIRECTIVES } from "./directives.ts";
-import { declareFix, type Usage } from "./fixes.ts";
 import type { Module, Scope, UndefinedName } from "./state.ts";
 import { quoteForMessage } from "./syntax.ts";
 import type { Fix, Problem, Range, Segment } from "./types.ts";
@@ -85,15 +82,14 @@ export function suggest(
  */
 export function explainNames(module: Module): readonly Problem[] {
     const { problems, undefinedNames } = module;
-    if (undefinedNames.length === 0 && !problems.some(isUnknownFunction)) {
+    if (undefinedNames.length === 0) {
         return problems;
     }
     const byProblem = new Map(undefinedNames.map((name) => [name.problem, name]));
-    const functions = findFunctions(module);
     let count = 0;
     return problems.map((problem) => {
         const undefinedName = byProblem.get(problem);
-        if (undefinedName === undefined && !isUnknownFunction(problem)) {
+        if (undefinedName === undefined) {
             return problem;
         }
         count += 1;
@@ -101,59 +97,9 @@ export function explainNames(module: Module): readonly Problem[] {
             return problem;
         }
         const explained = Object.assign({}, problem, { related: [...problem.related] });
-        if (undefinedName === undefined) {
-            explainFunction(explained, functions, module);
-        } else {
-            explainName({ ...undefinedName, problem: explained }, module);
-        }
+        explainName({ ...undefinedName, problem: explained }, module);
         return explained;
     });
-}
-
-function isUnknownFunction({ code }: Problem): boolean {
-    return code === "eval.unknown-directive" || code === "eval.unknown-modifier";
-}
-
-/** @returns The names of all functions. The ones of directives start with `@`. */
-function findFunctions({ declared }: Module): string[] {
-    return [
-        ...BUILTIN_MODIFIERS.keys(),
-        ...BUILTIN_DIRECTIVES.map((name) => `@${name}`),
-        ...Array.from(declared.values(), ({ type, name }) =>
-            type === "directive" ? `@${name}` : name,
-        ),
-    ];
-}
-
-function explainFunction(problem: Problem, functions: readonly string[], module: Module): void {
-    const { from, to } = problem.range;
-    const { source, document } = module.syntax;
-    const name = source.slice(from, to);
-    const similar = findIntendedName(
-        name,
-        functions.filter((other) => other.startsWith("@") === name.startsWith("@")),
-    );
-    if (similar !== undefined) {
-        suggest(problem, similar);
-    }
-    const type = name.startsWith("@") ? "directive" : "modifier";
-    const bare = type === "directive" ? name.slice(1) : name;
-    if (isPlain(bare)) {
-        const fix = declareFix(source, document, type, bare, usageOf(name, module));
-        problem.fixes = [...(problem.fixes ?? []), fix];
-    }
-}
-
-/** @returns How all the calls of a function that is not built in are written */
-function usageOf(name: string, { customCalls }: Module): Usage {
-    const calls = customCalls.filter(({ node }) => node.name === name);
-    const args = calls.flatMap<{ type: string; value?: unknown }>(({ node }) => node.args);
-    const hasWords = args.some((arg) => arg.type === "word" && arg.value === null);
-    return {
-        arguments: args.length === 0 ? "none" : hasWords ? "words" : "values",
-        isStatement: calls.some(({ isStatement }) => isStatement),
-        isValue: calls.some(({ isStatement }) => !isStatement),
-    };
 }
 
 function explainName(undefinedName: UndefinedName, module: Module): void {

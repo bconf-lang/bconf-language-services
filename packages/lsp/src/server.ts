@@ -13,15 +13,13 @@ import {
     type InitializeResult,
 } from "vscode-languageserver/node";
 import {
-    LINT_RULES,
     RemoteFiles,
     Workspace,
     type Analysis,
     type FileResult,
-    type LintCode,
-    type LintOptions,
     type Problem,
 } from "@bconf/language-service";
+import { lint, readLintOptions, type LintProblem } from "@bconf/linter";
 import { RELOAD_COMMAND, codeActions, codeLenses, explainProblem } from "./allow.ts";
 import { complete } from "./completion.ts";
 import { DISK, Folders, toFile } from "./files.ts";
@@ -55,6 +53,7 @@ export function startServer(connection: Connection, { version }: { version: stri
         isInProject: (file): boolean =>
             folders.isEmpty ? findOpen(file) !== undefined : folders.has(file),
     });
+    let lintOptions = readLintOptions({});
     let canChangeFolders = false;
     let hasDocumentChanges = false;
     let canWatchFiles = false;
@@ -68,7 +67,7 @@ export function startServer(connection: Connection, { version }: { version: stri
         const { capabilities } = params;
         const options = params.initializationOptions as InitializationOptions | undefined;
         remote.allow(toStrings(options?.allowedImports));
-        workspace.setLint(toLintOptions(options?.lint));
+        lintOptions = readLintOptions(options?.lint);
         canAllowImports = options?.canAllowImports === true;
         canShowPlaces = options?.canShowPlaces === true;
         canRefreshLenses = capabilities.workspace?.codeLens?.refreshSupport ?? false;
@@ -125,6 +124,13 @@ export function startServer(connection: Connection, { version }: { version: stri
         }
     });
 
+    /** @returns What is wrong in a document, and what the linter finds in it */
+    function findProblems(analysis: Analysis): (Problem | LintProblem)[] {
+        return [...analysis.problems, ...lint(analysis, lintOptions)].toSorted(
+            (left, right) => left.range.from - right.range.from,
+        );
+    }
+
     /** Sends the problems of a document, unless it changes before they are found. */
     async function check(document: TextDocument): Promise<void> {
         try {
@@ -135,7 +141,7 @@ export function startServer(connection: Connection, { version }: { version: stri
             ) {
                 const { version: checked } = document;
                 const diagnostics = await Promise.all(
-                    analysis.problems.map((problem) =>
+                    findProblems(analysis).map((problem) =>
                         toDiagnostic(
                             { ...problem, reason: explainProblem(analysis, problem, remote) },
                             document,
@@ -179,7 +185,7 @@ export function startServer(connection: Connection, { version }: { version: stri
         // Some editors send this about other things, or without the settings.
         if (bconf !== undefined) {
             remote.allow(toStrings(bconf.allowedImports));
-            workspace.setLint(toLintOptions(bconf.lint));
+            lintOptions = readLintOptions(bconf.lint);
             await refresh();
         }
     });
@@ -315,7 +321,7 @@ export function startServer(connection: Connection, { version }: { version: stri
             const allowed = canAllowImports
                 ? await codeActions({ analysis, document, diagnostics, remote, analyze })
                 : [];
-            return [...fixActions(analysis, document, context), ...allowed];
+            return [...fixActions(findProblems(analysis), document, context), ...allowed];
         }),
     );
 
@@ -360,32 +366,19 @@ function toStrings(value: unknown): string[] {
     return Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
 }
 
-/** Leaves out what is neither a rule nor `all`, and what its problems cannot be reported as. */
-function toLintOptions(value: unknown): LintOptions {
-    const options: LintOptions = {};
-    for (const [code, level] of Object.entries(value ?? {})) {
-        if (
-            (code === "all" || Object.hasOwn(LINT_RULES, code)) &&
-            (level === "off" || Object.hasOwn(SEVERITIES, level as string))
-        ) {
-            options[code as LintCode | "all"] = level as Problem["severity"] | "off";
-        }
-    }
-    return options;
-}
-
 function describe(error: unknown): string {
     return error instanceof Error ? (error.stack ?? error.message) : String(error);
 }
 
 async function toDiagnostic(
-    { severity, code, reason, advice, range, related, isUnnecessary, isDeprecated }: Problem,
+    problem: Problem | LintProblem,
     document: TextDocument,
     load: Load,
 ): Promise<Diagnostic> {
+    const { severity, code, reason, advice, range, related } = problem;
     const tags = [
-        ...(isUnnecessary ? [DiagnosticTag.Unnecessary] : []),
-        ...(isDeprecated ? [DiagnosticTag.Deprecated] : []),
+        ...("isUnnecessary" in problem ? [DiagnosticTag.Unnecessary] : []),
+        ...("isDeprecated" in problem ? [DiagnosticTag.Deprecated] : []),
     ];
     const places = await Promise.all(
         related.map(async (place) => {

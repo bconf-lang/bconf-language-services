@@ -151,9 +151,9 @@ test("renaming a variable of an example does not change what it means", async ()
             const actual = showKeys(after, "$renamed", segment.name);
             expect(actual, source).toBe(showKeys(before, "$renamed", segment.name));
             expect(
-                after.documentProblems.map(({ code }) => code),
+                after.problems.map(({ code }) => code),
                 source,
-            ).toEqual(before.documentProblems.map(({ code }) => code));
+            ).toEqual(before.problems.map(({ code }) => code));
             count += 1;
         }
     }

@@ -229,11 +229,23 @@ importers:
         specifier: ^0.4.0
         version: 0.4.0
 
+  packages/linter:
+    dependencies:
+      '@bconf/language-service':
+        specifier: workspace:^
+        version: link:../language-service
+      bconfjs:
+        specifier: ^0.4.0
+        version: 0.4.0
+
   packages/lsp:
     dependencies:
       '@bconf/language-service':
         specifier: workspace:^
         version: link:../language-service
+      '@bconf/linter':
+        specifier: workspace:^
+        version: link:../linter
       bconfjs:
         specifier: ^0.4.0
         version: 0.4.0

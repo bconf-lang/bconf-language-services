@@ -84,9 +84,7 @@ describe.each(FILES)("%s", (file) => {
         const { checkSchemas, files = {} } = setup;
         const analysis = await analyze(input, files);
         // The messages are our own, so only what kind of error it is can be compared.
-        const codes: string[] = analysis.problems
-            .filter(({ code }) => !code.startsWith("lint."))
-            .map(({ code }) => code);
+        const codes: string[] = analysis.problems.map(({ code }) => code);
         const actual = await evaluate(input, files);
         if (NOT_REPORTED.has(name)) {
             expect(actual).toBeInstanceOf(BconfError);

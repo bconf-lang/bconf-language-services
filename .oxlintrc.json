@@ -104,7 +104,24 @@
             "rules": {
                 "no-restricted-imports": [
                     "error",
-                    { "patterns": ["node:*", "vscode-*", "@bconf/lsp"] }
+                    { "patterns": ["node:*", "vscode-*", "@bconf/lsp", "@bconf/linter"] }
+                ]
+            }
+        },
+        {
+            // Browsers import the linter as well, and it only uses what the service offers to everyone.
+            "files": ["packages/linter/src/**"],
+            "rules": {
+                "no-restricted-imports": [
+                    "error",
+                    {
+                        "patterns": [
+                            "node:*",
+                            "vscode-*",
+                            "@bconf/lsp",
+                            "**/language-service/src/**"
+                        ]
+                    }
                 ]
             }
         }

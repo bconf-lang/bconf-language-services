@@ -784,6 +784,7 @@ export function checkSchemas(
     mayExist: (name: string) => boolean,
 ): Problem[] {
     const problems: Problem[] = [];
+    const deprecated = new Set<string>();
     let count = 0;
     for (const { container, type, range: directive, isReached } of module.schemas) {
         if (isReached === "no") {
@@ -803,7 +804,7 @@ export function checkSchemas(
                 ...found,
             });
         }
-        problems.push(...findDeprecated(module, view, type.data, budget));
+        addDeprecations(module, view, type.data, budget, deprecated);
     }
     // A value can be in several blocks that have a schema.
     const seen = new Set<string>();
@@ -971,36 +972,33 @@ function mentionsDeprecated(data: BconfValue): boolean {
     return found;
 }
 
-export function describeDeprecated(name: string, description: string | undefined): string {
-    const why = description?.replace(/\.\s*$/, "") ?? "";
-    return `${name} is deprecated${why === "" ? "" : `: ${why}`}`;
-}
-
-function findDeprecated(
+/** Adds the uses of what a type says is deprecated. A value can be in several blocks with a schema. */
+function addDeprecations(
     module: Module,
     whole: ReadValue,
     type: BlockValue,
     budget: Budget,
+    /** The ranges of the ones that were found already. */
+    seen: Set<string>,
     start?: Partial<Spot>,
-): Problem[] {
+): void {
     if (!mentionsDeprecated(type)) {
-        return [];
+        return;
     }
     const reader = new DataReader(budget);
-    const problems: Problem[] = [];
-    const report = (path: Path, { description }: TypeInfo, value?: BconfValue): void => {
+    const { deprecations } = module;
+    /** @param value What to name, if that is not the last key of the path */
+    const report = (path: Path, { description }: TypeInfo, value?: string): void => {
         const spot = spotOf(module, whole, path, start);
         const range = rangeOfSpot(module, spot, value === undefined ? "key" : "value");
-        if (range !== undefined && spot.elsewhere === undefined) {
-            const name = quoteForMessage(value === undefined ? path.at(-1) : value);
-            problems.push({
-                severity: "warning",
-                code: "lint.deprecated",
-                reason: describeDeprecated(name, description),
-                isDeprecated: true,
-                range,
-                related: [],
-            });
+        if (
+            range !== undefined &&
+            spot.elsewhere === undefined &&
+            !seen.has(`${range.from} ${range.to}`)
+        ) {
+            seen.add(`${range.from} ${range.to}`);
+            const name = value ?? String(path.at(-1));
+            deprecations.push({ range, name, ...(description !== undefined && { description }) });
         }
     };
     const visit = (value: BconfValue, outer: TypeInfo, path: Path): void => {
@@ -1023,7 +1021,7 @@ function findDeprecated(
                 report(
                     path,
                     first,
-                    value instanceof Map || Array.isArray(value) ? undefined : value,
+                    value instanceof Map || Array.isArray(value) ? undefined : String(value),
                 );
             } else if (first !== undefined && matching.length === 1) {
                 visit(value, first, path);
@@ -1048,9 +1046,8 @@ function findDeprecated(
             for (const option of listOptions(value).options) {
                 const branch = findBranch(module, place.expression, option);
                 const inner = branch ? { ...place, ...branch, key: undefined } : place;
-                problems.push(...findDeprecated(module, option, data, budget, inner));
+                addDeprecations(module, option, data, budget, seen, inner);
             }
         }
     }
-    return problems;
 }

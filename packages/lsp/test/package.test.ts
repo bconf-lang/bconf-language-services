@@ -1,5 +1,5 @@
-// Checks what is published of both packages, because everything else here uses the TypeScript files.
-// They are in one file, because the server needs the service, and packing one builds it in its folder.
+// Checks what is published of every package, because everything else here uses the TypeScript files.
+// They are in one file, because the server needs the others, and packing one builds it in its folder.
 
 import { execFileSync } from "node:child_process";
 import {
@@ -28,7 +28,7 @@ type Manifest = {
 const TSC = fileURLToPath(new URL("../../../node_modules/.bin/tsc", import.meta.url));
 const PACKAGES = fileURLToPath(new URL("../..", import.meta.url));
 
-/** A project that has both installed. */
+/** A project that has all of them installed. */
 let project: string;
 let installed: string;
 let manifest: Manifest;
@@ -36,7 +36,7 @@ let manifest: Manifest;
 beforeAll(() => {
     project = realpathSync(mkdtempSync(join(tmpdir(), "bconf-lsp-")));
     const modules = join(project, "node_modules");
-    for (const folder of ["language-service", "lsp"]) {
+    for (const folder of ["language-service", "linter", "lsp"]) {
         const cwd = join(PACKAGES, folder);
         const tarball = join(project, `${folder}.tgz`);
         execFileSync("pnpm", ["pack", "--out", tarball], { cwd, stdio: "pipe" });
@@ -74,13 +74,20 @@ test.each([
         const source = `
         import { FloatValue } from "bconfjs";
         import { Workspace, type Analysis } from "@bconf/language-service";
+        import { quoteForMessage } from "@bconf/language-service/utils";
+        import { LINT_RULES, lint, type LintCode, type LintProblem } from "@bconf/linter";
 
         const workspace = new Workspace({ read: () => ({ status: "not-found" }) });
         const analysis: Analysis | undefined = await workspace.analyze("file:///app.bconf");
         const value = analysis?.get([{ type: "key", name: "port" }]).value;
         export const port: FloatValue | undefined = value?.kind === "float" ? value.value : undefined;
+        const code: LintCode = "lint.already-set";
+        export const found: LintProblem[] = lint(analysis!, { [code]: "off", all: "error" });
+        export const text: string = quoteForMessage(LINT_RULES[code].description);
         // @ts-expect-error -- the types are not \`any\`
         workspace.open(1);
+        // @ts-expect-error -- there is no such rule
+        lint(analysis!, { "lint.nope": "off" });
     `;
         writeFileSync(join(project, "index.ts"), source);
         const compilerOptions = {
@@ -102,21 +109,22 @@ test.each([
     60_000,
 );
 
-test("browsers can run the service", async () => {
+test("browsers can run the service and the linter", async () => {
     writeFileSync(
         join(project, "browser.js"),
         `
             import { Workspace } from "@bconf/language-service";
+            import { lint } from "@bconf/linter";
 
             const files = { "file:///base.bconf": "port = 80" };
             const workspace = new Workspace({
                 read: async (file) => ({ status: "loaded", source: files[file] }),
             });
-            workspace.open("file:///app.bconf", '...@import "./base.bconf"\\nhost = $missing');
+            workspace.open("file:///app.bconf", '...@import "./base.bconf"\\nhost = $missing\\n$a = 1');
             export const result = workspace.analyze("file:///app.bconf").then((analysis) =>
                 JSON.stringify({
                     port: String(analysis.get([{ type: "key", name: "port" }]).value.value),
-                    problems: analysis.problems.map(({ code }) => code),
+                    problems: [...analysis.problems, ...lint(analysis)].map(({ code }) => code),
                 }),
             );
         `,
@@ -135,5 +143,7 @@ test("browsers can run the service", async () => {
     // It only gets what the language itself has, and the two other things that it uses.
     const context = { URL, TextDecoder };
     const result: unknown = await runInNewContext(`${output[0].code}; app.result`, context);
-    expect(result).toBe('{"port":"80","problems":["eval.undefined-variable"]}');
+    expect(result).toBe(
+        '{"port":"80","problems":["eval.undefined-variable","lint.unused-variable"]}',
+    );
 });

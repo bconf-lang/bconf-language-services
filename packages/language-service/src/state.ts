@@ -18,6 +18,7 @@ import type {
     Assignment,
     Block,
     Call,
+    Deprecation,
     Existence,
     Import,
     Location,
@@ -65,6 +66,7 @@ export type Module = {
     /** After the last statement. */
     end: number;
     problems: Problem[];
+    deprecations: Deprecation[];
     undefinedNames: UndefinedName[];
     variables: VariableRecord[];
     occurrences: OccurrenceRecord[];

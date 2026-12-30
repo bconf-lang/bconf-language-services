@@ -15,7 +15,9 @@ import {
     type Value as ActualValue,
 } from "bconfjs/core";
 import { Evaluator, Parser } from "bconfjs/tooling";
-import type { Analysis, Entry, Shape, UnknownValue, Value } from "@bconf/language-service";
+import { expect } from "vitest";
+import { applyEdits } from "@bconf/language-service";
+import type { Analysis, Entry, Problem, Shape, UnknownValue, Value } from "@bconf/language-service";
 import { BUILTIN_MODIFIERS } from "@bconf/language-service/utils";
 
 type Options = Pick<EvaluatorOpts, "env" | "modifiers" | "directives">;
@@ -228,4 +230,49 @@ function compareEntry(
     } else if (actual !== undefined) {
         compareValue(value, actual, path, result);
     }
+}
+
+type Found = Pick<Problem, "severity" | "reason" | "fixes"> & { code: string };
+
+function errorsOf(problems: readonly Found[]): string[] {
+    return problems.filter(({ severity }) => severity === "error").map(({ reason }) => reason);
+}
+
+/**
+ * Applies the first fix with a title, and checks that it solves its problem without making an
+ * error, and that `bconfjs` accepts the result if nothing else is wrong.
+ */
+export async function applyFix({
+    source,
+    title,
+    files,
+    find,
+    isProvided = true,
+}: {
+    source: string;
+    title: string;
+    files: Record<string, string>;
+    /** Finds the problems of a document. */
+    find: (source: string) => Promise<readonly Found[]>;
+    /** Whether `bconfjs` has every function that the result calls. */
+    isProvided?: boolean;
+}): Promise<string> {
+    const before = await find(source);
+    const problem = before.find(({ fixes }) => fixes?.some((fix) => fix.title === title));
+    expect(problem, `${title}: ${before.map(({ reason }) => reason).join()}`).toBeDefined();
+    const fix = problem?.fixes?.find((other) => other.title === title);
+    const fixed = applyEdits(source, fix?.edits ?? []);
+
+    const after = await find(fixed);
+    const count = (problems: readonly Found[]): number =>
+        problems.filter(({ code, reason }) => code === problem?.code && reason === problem.reason)
+            .length;
+    // One declaration can solve this for several calls.
+    expect(count(after)).toBeLessThan(count(before));
+    expect(errorsOf(before)).toEqual(expect.arrayContaining(errorsOf(after)));
+    if (isProvided && errorsOf(after).length === 0) {
+        const env = { A: "1" };
+        expect(await evaluate(fixed, files, { env })).not.toBeInstanceOf(BconfError);
+    }
+    return fixed;
 }

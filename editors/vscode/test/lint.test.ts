@@ -1,8 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
-import { LINT_RULES } from "../../../packages/language-service/src/index.ts";
-
-const LEVELS = ["off", "hint", "info", "warning", "error"];
+import { LINT_LEVELS, LINT_RULES } from "../../../packages/linter/src/index.ts";
 
 /** `vitest run -u` writes it, so that a rule only has to be described in one place. */
 test("the setting has every lint rule, with its default", async () => {
@@ -19,7 +17,7 @@ test("the setting has every lint rule, with its default", async () => {
         properties: {
             all: {
                 type: "string",
-                enum: LEVELS,
+                enum: LINT_LEVELS,
                 markdownDescription:
                     "What to report the problems of every rule as that is not listed here. `off` turns all of them off.",
             },
@@ -28,7 +26,7 @@ test("the setting has every lint rule, with its default", async () => {
                     code,
                     {
                         type: "string",
-                        enum: LEVELS,
+                        enum: LINT_LEVELS,
                         default: severity,
                         markdownDescription: description,
                     },

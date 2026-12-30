@@ -3,7 +3,7 @@
 import { BlockValue, FloatValue, type Value as BconfValue } from "bconfjs";
 import { findMismatches, type BlockLiteralNode, type DocumentNode } from "bconfjs/tooling";
 import { writeKeyPath } from "./syntax.ts";
-import type { Fix, LintCode, Range, TextEdit, TypeInfo } from "./types.ts";
+import type { Fix, Range, TextEdit, TypeInfo } from "./types.ts";
 
 /** How deeply the blocks of a new value are written, which `self` could make endless. */
 const MAX_DEPTH = 5;
@@ -107,63 +107,6 @@ export function insertStatements(
     return /^\s*$/.test(source.slice(closeLine, close))
         ? replacement(closeLine, closeLine, `${lines}${eol}`)
         : replacement(end, end, `${eol}${lines}`);
-}
-
-/** How a function is called in a document, which its declaration has to allow. */
-export type Usage = {
-    arguments: "none" | "values" | "words";
-    /** Whether its result is left unused, which only a directive can be. */
-    isStatement: boolean;
-    isValue: boolean;
-};
-
-/** @returns A fix that declares a function that is not known, so that it is */
-export function declareFix(
-    source: string,
-    { body }: DocumentNode,
-    type: "modifier" | "directive",
-    name: string,
-    usage: Usage,
-): Fix {
-    const eol = lineBreakOf(source);
-    const [first] = body;
-    // The version of the file is said first.
-    const isAfter = first?.type === "directive" && first.name === "@bconf";
-    const end = isAfter ? endOfLine(source, first.end ?? first.start) : 0;
-    const line = `@declare ${type} ${name}${writeUsage(type, usage)}`;
-    const edit = isAfter
-        ? {
-              range: { from: end, to: end },
-              text: `\n${line}${source[end - 1] === "\r" ? "\r" : ""}`,
-          }
-        : { range: { from: 0, to: 0 }, text: `${line}${eol}` };
-    const shown = type === "directive" ? `@${name}` : name;
-    return { title: `Declare ${shown}`, edits: [edit] };
-}
-
-/** @returns The details and contents of a declaration, which are none if it takes nothing */
-function writeUsage(type: "modifier" | "directive", usage: Usage): string {
-    let detail = "";
-    if (type === "directive" && usage.isStatement) {
-        detail = usage.isValue ? "discardable = true" : "returns = @type void";
-    }
-    const contents = {
-        none: "",
-        values: "any",
-        words: "(@type word | @type any)",
-    }[usage.arguments];
-    const details = detail === "" ? "{}" : `{ ${detail} }`;
-    if (contents !== "") {
-        return ` : ${details} : ${contents}`;
-    }
-    return detail === "" ? "" : ` : ${details}`;
-}
-
-/** @returns A fix that turns a rule off for the line that a problem starts in */
-export function ignoreFix(source: string, offset: number, code: LintCode): Fix {
-    const from = startOfLine(source, offset);
-    const text = `${indentOf(source, offset)}// bconf-ignore ${code}${lineBreakOf(source)}`;
-    return { title: `Ignore this ${code} problem`, edits: [{ range: { from, to: from }, text }] };
 }
 
 /** @returns A value that a type allows, as bconf writes it, or `undefined` if none is obvious */

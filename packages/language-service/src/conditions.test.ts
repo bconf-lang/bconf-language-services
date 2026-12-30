@@ -2,7 +2,12 @@
 // evaluated for every condition, which has to agree with it.
 
 import { describe, expect, test } from "vitest";
-import { summarizeValue, writeEntry, type Analysis } from "@bconf/language-service";
+import {
+    summarizeValue,
+    writeEntry,
+    type Analysis,
+    type UncertainRead,
+} from "@bconf/language-service";
 import { compare, evaluate } from "../test/compare.ts";
 import { analyze, listProblems, readPath } from "../test/helpers.ts";
 
@@ -85,7 +90,8 @@ describe("reading a value that depends on a condition", () => {
         ["a key of what can be null", `$x = (${A} => null | { p = 1 })\na = $x.p`, "1"],
     ])("knows the value of %s if it is there", async (_, source, expected) => {
         const analysis = await analyze(source);
-        expect(analysis.problems.map(({ code }) => code)).toEqual(["lint.possibly-missing"]);
+        expect(analysis.problems).toEqual([]);
+        expect(analysis.uncertainReads).toHaveLength(1);
         expect(read(analysis, "a")).toBe(expected);
         expect(await countValid(source, analysis)).toBe(2);
     });
@@ -116,11 +122,9 @@ describe("reading a value that depends on a condition", () => {
     });
 
     test("only warns about a key while one of them is not known", async () => {
-        expect(listProblems(await analyze(`$x = (x() => y() | { p = 1 })\na = $x.q`))).toEqual([
-            "warning eval.unknown-modifier x",
-            "warning eval.unknown-modifier y",
-            "warning lint.possibly-missing q",
-        ]);
+        const analysis = await analyze(`$x = (x() => y() | { p = 1 })\na = $x.q`);
+        expect(analysis.problems).toEqual([]);
+        expect(analysis.uncertainReads).toMatchObject([{ segment: { name: "q" } }]);
     });
 
     test("says which values there are", async () => {
@@ -203,53 +207,30 @@ $maybe = ($prod => null | { p = 1 })
 `;
 
     test.each([
-        ["a key", "a = $config.tls", "tls", "Key `tls` does not exist if `$prod` is false"],
-        [
-            "a key of a changed copy",
-            "$config.x = 1\na = $config.tls",
-            "tls",
-            "Key `tls` does not exist if `$prod` is false",
-        ],
+        ["a key", "a = $config.tls", "tls"],
+        ["a key of a changed copy", "$config.x = 1\na = $config.tls", "tls"],
         [
             "a key that a spread may add",
             "b = { ...($prod => {} | { c = 1 }) }\na = ref('b.c')",
             "c",
-            "Key `c` does not exist if `$prod` is true",
         ],
-        [
-            "a key in another condition",
-            `a = (${B} => $config.tls | 1)`,
-            "tls",
-            "Key `tls` does not exist if `$prod` is false",
-        ],
+        ["a key in another condition", `a = (${B} => $config.tls | 1)`, "tls"],
         [
             "a key in the wrong branch of another condition",
             `$b = (${B} => $config | { tls = 2 })\na = $b.tls`,
             "tls",
-            "Key `tls` may not exist",
         ],
-        ["what can be null", "a = $maybe.p", "p", "`$maybe` is `null` if `$prod` is true"],
-        [
-            "an item",
-            "$items = ($prod => [1, 2] | [1])\na = $items[1]",
-            "[1]",
-            "Item `1` does not exist if `$prod` is false",
-        ],
-        [
-            "a variable",
-            "$b = ($prod => { $x = 1 } | {})\na = $b.$x",
-            "$x",
-            "Variable `$x` does not exist if `$prod` is false",
-        ],
-    ])("warns about %s", async (_, statements, marked, reason) => {
+        ["what can be null", "a = $maybe.p", "p"],
+        ["an item", "$items = ($prod => [1, 2] | [1])\na = $items[1]", "[1]"],
+        ["a variable", "$b = ($prod => { $x = 1 } | {})\na = $b.$x", "$x"],
+    ])("finds %s", async (_, statements, marked) => {
         const source = TLS + statements;
         const analysis = await analyze(source);
-        const found = analysis.problems.filter(({ code }) => code === "lint.possibly-missing");
-        expect(found.map((problem) => problem.reason)).toEqual([reason]);
-        const { range, related, severity } = found[0]!;
+        expect(analysis.problems).toEqual([]);
+        const [{ range, branches }] = analysis.uncertainReads as [UncertainRead];
+        expect(analysis.uncertainReads).toHaveLength(1);
         expect(source.slice(range.from, range.to)).toBe(marked);
-        expect(related).toHaveLength(1);
-        expect(severity).toBe("warning");
+        expect(branches).toHaveLength(1);
         await countValid(source, analysis);
     });
 
@@ -272,7 +253,7 @@ $maybe = ($prod => null | { p = 1 })
             "in the condition of a block",
             "a = ($prod => { b = $config.tls; c = { d = $config.tls } } | 1)",
         ],
-    ])("does not warn about a key %s", async (_, statements) => {
+    ])("does not find a key %s", async (_, statements) => {
         const analysis = await analyze(TLS + statements);
         expect(analysis.uncertainReads).toEqual([]);
         await countValid(TLS + statements, analysis);
@@ -284,8 +265,6 @@ test("knows whether one of the branches is always used", async () => {
         `$a = ${A}\nb = ($a => 1 | not($a) => 2)\nc = ($a => 1 | ${B} => 2)\nd = ($a => 1 | 2)`,
     );
     expect(analysis.resolvers.map(({ isUnmatched }) => isUnmatched)).toEqual(["no", "maybe", "no"]);
-    const found = analysis.problems.filter(({ code }) => code === "lint.no-fallback");
-    expect(found).toHaveLength(1);
 });
 
 describe("a value that is wrong in one case", () => {
@@ -479,10 +458,9 @@ describe("schemas", () => {
         const source = `@schema { a ?= @type int : { deprecated }; b ?= { c ?= @type int : { deprecated } } }
 a = (${A} => 1 | 2)
 b = (${A} => { c = 1 } | {})`;
-        expect(listProblems(await analyze(source))).toEqual([
-            "warning lint.deprecated a",
-            "warning lint.deprecated c",
-        ]);
+        const { problems, deprecations } = await analyze(source);
+        expect(problems).toEqual([]);
+        expect(deprecations.map(({ name }) => name)).toEqual(["a", "c"]);
     });
 });
 

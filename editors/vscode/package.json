@@ -184,6 +184,18 @@
                             "default": "warning",
                             "markdownDescription": "A key, variable or item that is read, but does not exist in every case, such as `$config.tls` if only one branch of `$config` has `tls`. The document fails if it does not exist."
                         },
+                        "lint.unknown-function": {
+                            "type": "string",
+                            "enum": [
+                                "off",
+                                "hint",
+                                "info",
+                                "warning",
+                                "error"
+                            ],
+                            "default": "warning",
+                            "markdownDescription": "A modifier or directive that is neither built in nor declared with `@declare`, such as `lowr()` instead of `lower()`. The application may still provide it."
+                        },
                         "lint.unreachable-branch": {
                             "type": "string",
                             "enum": [

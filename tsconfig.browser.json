@@ -1,10 +1,10 @@
 {
-    // The service also runs in browsers, so it has to work without the types of Node.js.
+    // The service and the linter also run in browsers, so they have to work without the types of Node.js.
     "extends": "./tsconfig.json",
     "compilerOptions": {
         "lib": ["ES2023", "DOM", "DOM.Iterable"],
         "types": []
     },
-    "include": ["packages/language-service/src/**/*.ts"],
+    "include": ["packages/language-service/src/**/*.ts", "packages/linter/src/**/*.ts"],
     "exclude": ["**/*.test.ts"]
 }

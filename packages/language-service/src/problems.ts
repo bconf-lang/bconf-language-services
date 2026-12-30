@@ -1,13 +1,13 @@
 // Reports the problems of a file: the ones that are found while it is evaluated, and the ones that are
-// only clear afterwards. It also has how they are worded, so that all of them read the same way. The
-// lint rules are in `lint.ts`.
+// only clear afterwards. It also has how they are worded, so that all of them read the same way.
+// What is valid but probably a mistake is up to the linter.
 //
 // A message is short and says one thing. It starts with a capital, has no full stop, and has names,
 // types and values in backticks.
 
 import { BlockValue, type Value as BconfValue } from "bconfjs";
 import type { Expression, KeyComponent, Severity, WordNode } from "bconfjs/tooling";
-import { checkCalls, declarationKey } from "./declarations.ts";
+import { checkCalls } from "./declarations.ts";
 import { checkSchemas } from "./schema.ts";
 import type { Frame, ImportRecord, Module, UndefinedName } from "./state.ts";
 import { writeKeyPath, quoteForMessage, rangeOf, shorten } from "./syntax.ts";
@@ -381,10 +381,10 @@ export function findProblems(
             const circular = checkCircular(record, module, isCircular);
             return record.status === "circular" ? circular : checkImported(record, module);
         }),
-        ...(imported.isComplete ? findUnknownFunctions(module) : []),
         ...checkCalls(module, budget),
         ...findMismatched(module, imported.modules, budget),
     ].toSorted((left, right) => left.range.from - right.range.from);
+    module.deprecations.sort((left, right) => left.range.from - right.range.from);
 }
 
 /** @returns Every file that it imports, directly or not, and whether nothing is missing from them */
@@ -540,20 +540,4 @@ function readPath(node: Expression | WordNode, source: string): string {
     const [chunk, ...others] = node.type === "string" ? node.chunks : [];
     const { from, to } = rangeOf(chunk !== undefined && others.length === 0 ? chunk : node);
     return source.slice(from, to);
-}
-
-function findUnknownFunctions({ calls, declared }: Module): Problem[] {
-    const unknown = calls.filter(({ isBuiltin, isReached }) => !isBuiltin && isReached !== "no");
-    return unknown.flatMap(({ node }) => {
-        const { type, name, start } = node;
-        return declared.has(declarationKey(node))
-            ? []
-            : {
-                  severity: "warning",
-                  code: type === "directive" ? "eval.unknown-directive" : "eval.unknown-modifier",
-                  reason: `Unknown ${type} ${quoteForMessage(name)}`,
-                  range: { from: start, to: start + name.length },
-                  related: [],
-              };
-    });
 }

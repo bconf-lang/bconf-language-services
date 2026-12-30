@@ -93,6 +93,7 @@ export function evaluateFile(file: string, syntax: Syntax, loader: ImportLoader)
         exports: new Container("block"),
         end: 0,
         problems: [],
+        deprecations: [],
         undefinedNames: [],
         variables: [],
         occurrences: [],

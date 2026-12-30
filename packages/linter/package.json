@@ -1,0 +1,51 @@
+{
+    "name": "@bconf/linter",
+    "version": "0.0.0",
+    "description": "Finds what is valid in a bconf document, but probably not what somebody meant",
+    "keywords": [
+        "bconf",
+        "lint",
+        "linter"
+    ],
+    "homepage": "https://github.com/bconf-lang/bconf-language-services/tree/main/packages/linter#readme",
+    "bugs": {
+        "url": "https://github.com/bconf-lang/bconf-language-services/issues"
+    },
+    "license": "MIT",
+    "author": "Brody Neumann",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/bconf-lang/bconf-language-services.git",
+        "directory": "packages/linter"
+    },
+    "files": [
+        "dist",
+        "src",
+        "!src/**/*.test.*"
+    ],
+    "type": "module",
+    "sideEffects": false,
+    "exports": {
+        ".": "./src/index.ts"
+    },
+    "publishConfig": {
+        "exports": {
+            ".": {
+                "types": "./dist/index.d.ts",
+                "default": "./dist/index.js"
+            }
+        },
+        "access": "public"
+    },
+    "scripts": {
+        "build": "tsc -p tsconfig.build.json",
+        "prepack": "rm -rf dist && pnpm build"
+    },
+    "dependencies": {
+        "@bconf/language-service": "workspace:^",
+        "bconfjs": "^0.4.0"
+    },
+    "engines": {
+        "node": ">=22.18"
+    }
+}

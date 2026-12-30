@@ -8,37 +8,7 @@ import {
     type FileHost,
     type Problem,
 } from "@bconf/language-service";
-import { APP, createHost } from "./helpers.ts";
-
-const SERVICES = Array.from(
-    { length: 40 },
-    (_, i) => `
-$port${i} = ${3000 + i}
-services.api${i} = {
-    name = "api-${i}"
-    image = "registry.example.com/team/api-${i}:\${$version}"
-    replicas = (eq($env, "production") => 4 | 1)
-    ports = [$port${i}, 9090]
-    env = {
-        ...$defaults
-        DATABASE_URL = "postgres://\${$db.host}:\${$db.port}/api${i}"
-        LOG_LEVEL ?= "info"
-        FEATURES = ["a", "b", "\${$env}-only"]
-    }
-    limits.cpu = 0.5
-    health = { path = "/healthz"; interval = 30; port = ref("ports.api") }
-}
-services.api${i}.labels."app.kubernetes.io/name" = "api-${i}"
-`,
-);
-
-const CONFIG = `@bconf { version = "0.7" }
-$env = env("APP_ENV", "development")
-$version = "1.4.2"
-$db = { host = "db.internal"; port = 5432 }
-$defaults = { TZ = "UTC"; NODE_ENV = $env }
-ports.api = 80
-${SERVICES.join("")}`;
+import { APP, CONFIG, SERVICES, createHost } from "./helpers.ts";
 
 const SHARED = '$region = "eu"\n@export { $region }\nname = "shared"';
 const FILES: Record<string, string> = { "shared.bconf": SHARED };
