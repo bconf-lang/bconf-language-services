@@ -1,0 +1,56 @@
+name: Change files
+
+# Asks for a file of `pnpm change` if a PR changes a package. release.yml decides from these files what to
+# release.
+
+on:
+    pull_request:
+
+concurrency:
+    group: ${{ github.workflow }}-${{ github.ref }}
+    cancel-in-progress: true
+
+permissions:
+    contents: read
+
+jobs:
+    changes:
+        name: Change files
+        # The PR of release.yml has used them.
+        if: github.head_ref != 'release'
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        steps:
+            # This is the PR merged into its base, so the commit before it is the base.
+            - name: Checkout
+              uses: actions/checkout@v7
+              with:
+                  fetch-depth: 2
+
+            - name: Set up pnpm
+              uses: pnpm/action-setup@v6
+
+            - name: Check that changes of packages are described
+              env:
+                  PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN: "false"
+              run: |
+                  pnpm change check
+                  changed=$(pnpm --silent --filter "[HEAD^1]" \
+                      --changed-files-ignore-pattern "**/*.test.ts" \
+                      --changed-files-ignore-pattern "**/test/**" \
+                      --changed-files-ignore-pattern "**/*.md" \
+                      exec jq --raw-output 'select(.version) | .name' package.json)
+                  files=$(git diff --name-only --diff-filter=AM HEAD^1 -- ".changeset/*.md")
+                  if [ -z "$changed" ]; then
+                      echo "No package has changed"
+                  elif [ -z "$files" ]; then
+                      echo "::error::Run \"pnpm change\" and commit its file. If nobody would notice the change, choose none: pnpm change --bump none --summary \"...\" <package>"
+                      echo "Changed: $changed"
+                      exit 1
+                  else
+                      for name in $changed; do
+                          # shellcheck disable=SC2086 -- The names of these files have no spaces.
+                          grep --quiet --fixed-strings "$name\"" $files \
+                              || echo "::warning::$name has changed, but no change file names it"
+                      done
+                  fi

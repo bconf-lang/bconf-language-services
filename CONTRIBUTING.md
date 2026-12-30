@@ -21,6 +21,29 @@ machine.
 or run `pnpm --filter @bconf/lsp build` and point the `bconf.server.path` setting at
 `packages/lsp/dist/main.js`.
 
+## Describing a change
+
+If users would notice a change of a package, describe it with `pnpm change`. It asks which packages are
+affected and whether that is a patch, a minor or a major version, and writes a file in `.changeset` to
+commit with the change. This is best done last, and the file can still be edited until the release.
+
+- Before 1.0, a minor version is for what can break something, and a patch for everything else.
+- Name the extension, `bconf`, as well if somebody would notice it in VS Code. Only what names it is in its
+  release notes.
+- Packages that use the changed one don't have to be named. They get a new version if they need one.
+
+CI asks for a file if a PR changes a package. If nobody would notice, say so with `none`:
+
+```sh
+pnpm change --bump none --summary "Move the rules to their own files" @bconf/linter
+```
+
+## Releasing
+
+While there are changes to release, there is a PR with the new versions and what is new in them, which every
+push to `main` updates. Merging it publishes these packages, and creates a tag and a GitHub release for each.
+`pnpm change status` shows what it would release.
+
 ## Conventions
 
 - `packages/` has what is published to npm, and `editors/` has the editor extensions.

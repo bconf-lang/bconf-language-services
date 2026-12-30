@@ -4,6 +4,13 @@ on:
     push:
         branches: [main]
     pull_request:
+    # The publish workflow runs these same checks before a release, and publishes what the builds make.
+    workflow_call:
+        inputs:
+            build:
+                description: Build everything, whatever has changed
+                type: boolean
+                default: false
 
 concurrency:
     group: ${{ github.workflow }}-${{ github.ref }}
@@ -104,3 +111,123 @@ jobs:
 
             - name: Check formatting
               run: pnpm format --check
+
+    changed:
+        name: Find what to build
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        outputs:
+            packages: ${{ steps.changed.outputs.packages }}
+            extension: ${{ steps.changed.outputs.extension }}
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v7
+              with:
+                  fetch-depth: 0
+
+            - name: Find what to build
+              id: changed
+              env:
+                  BUILD: ${{ inputs.build }}
+                  # A PR is checked out as merged into its base, which is the commit before that.
+                  BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
+              run: |
+                  # If git can't compare them, this counts as a change.
+                  has_changed() {
+                      [ "$BUILD" = true ] || ! git diff --quiet "$BASE" HEAD -- "$@" \
+                          package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.json .github/workflows/ci.yml \
+                          ":(exclude)*.test.ts" ":(exclude)*/test/*"
+                  }
+                  packages=false
+                  extension=false
+                  if has_changed packages; then packages=true; fi
+                  # The extension contains the packages.
+                  if has_changed packages editors/vscode; then extension=true; fi
+                  echo "packages=$packages" >> "$GITHUB_OUTPUT"
+                  echo "extension=$extension" >> "$GITHUB_OUTPUT"
+
+    build-packages:
+        name: Build packages
+        needs: changed
+        if: needs.changed.outputs.packages == 'true'
+        runs-on: ubuntu-latest
+        timeout-minutes: 10
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v7
+
+            - name: Set up pnpm
+              uses: pnpm/action-setup@v6
+
+            - name: Set up Node.js
+              uses: actions/setup-node@v7
+              with:
+                  node-version-file: package.json
+                  cache: pnpm
+
+            - name: Install dependencies
+              run: pnpm install --frozen-lockfile
+
+            - name: Pack the packages
+              run: pnpm --recursive --filter "./packages/*" pack --pack-destination "$PWD/packed"
+
+            # Everything else in this repository uses the source, so only this finds a mistake in what
+            # npm gets, such as a missing file.
+            - name: Install and run the packed packages
+              run: |
+                  mkdir "$RUNNER_TEMP/installed"
+                  cd "$RUNNER_TEMP/installed"
+                  npm init --yes > /dev/null
+                  npm install --ignore-scripts "$GITHUB_WORKSPACE"/packed/*.tgz
+                  ./node_modules/.bin/bconf-lsp --version
+                  node --input-type=module --eval '
+                      import { readFileSync } from "node:fs";
+                      for (const name of ["@bconf/language-service", "@bconf/linter"]) {
+                          const file = `node_modules/${name}/package.json`;
+                          const { exports } = JSON.parse(readFileSync(file, "utf8"));
+                          for (const path of Object.keys(exports)) {
+                              await import(name + path.slice(1));
+                              console.log(name + path.slice(1));
+                          }
+                      }'
+
+            - name: Upload the packages
+              uses: actions/upload-artifact@v7
+              with:
+                  name: packages
+                  path: packed
+                  if-no-files-found: error
+                  retention-days: 7
+
+    build-extension:
+        name: Build extension
+        needs: changed
+        if: needs.changed.outputs.extension == 'true'
+        runs-on: ubuntu-latest
+        timeout-minutes: 10
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v7
+
+            - name: Set up pnpm
+              uses: pnpm/action-setup@v6
+
+            - name: Set up Node.js
+              uses: actions/setup-node@v7
+              with:
+                  node-version-file: package.json
+                  cache: pnpm
+
+            - name: Install dependencies
+              run: pnpm install --frozen-lockfile
+
+            - name: Build the extension
+              run: pnpm --filter bconf run package
+
+            - name: Upload the extension
+              uses: actions/upload-artifact@v7
+              with:
+                  name: extension
+                  path: editors/vscode/bconf.vsix
+                  if-no-files-found: error
+                  retention-days: 7

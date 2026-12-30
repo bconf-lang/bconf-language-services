@@ -3,7 +3,13 @@
     "arrowParens": "always",
     "endOfLine": "lf",
     "jsdoc": true,
-    "ignorePatterns": ["editors/vscode/syntaxes", "packages/language-service/test/spec-*"],
+    "ignorePatterns": [
+        ".changeset/changelogs",
+        ".changeset/ledger.yaml",
+        "editors/*/CHANGELOG.md",
+        "editors/vscode/syntaxes",
+        "packages/language-service/test/spec-*"
+    ],
     "insertFinalNewline": true,
     "printWidth": 100,
     "proseWrap": "preserve",

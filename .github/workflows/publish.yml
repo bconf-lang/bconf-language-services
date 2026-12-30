@@ -1,0 +1,204 @@
+name: Publish
+
+# The rule: if the version of a package on main has no tag yet, publish it. 0.0.0 is for packages that
+# are not released yet, and is never published.
+#
+# Merging the PR of release.yml raises the versions, and is the sign-off. Every other push to main stops
+# after the first job. If a job fails, use "Re-run failed jobs", which skips what is already published,
+# before pushing anything else to main.
+#
+# npm, the Visual Studio Marketplace and Open VSX trust this file name and the `publish` environment
+# (OIDC), so there is no token to store. Renaming either one breaks publishing.
+
+on:
+    push:
+        branches: [main]
+
+permissions:
+    contents: read
+
+jobs:
+    plan:
+        name: Check versions
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        outputs:
+            packages: ${{ steps.plan.outputs.packages }}
+            extension: ${{ steps.plan.outputs.extension }}
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v7
+              with:
+                  # The tags say what is released.
+                  fetch-depth: 0
+
+            - name: Set up pnpm
+              uses: pnpm/action-setup@v6
+
+            # pnpm goes through the packages of the workspace in the order of their dependencies.
+            - name: Check which versions are not released
+              id: plan
+              env:
+                  PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN: "false"
+              run: |
+                  pnpm --silent --recursive --workspace-concurrency 1 exec pwd > folders.txt
+                  while read -r folder; do
+                      id=$(basename "$folder")
+                      version=$(jq --raw-output '.version // "0.0.0"' "$folder/package.json")
+                      extension=false
+                      if [[ "$folder" == */editors/* ]]; then extension=true; fi
+                      if [ "$version" = 0.0.0 ] || [ -n "$(git tag --list "$id-v$version")" ]; then
+                          continue
+                      fi
+                      # Extensions are private, because they are not for npm.
+                      jq --compact-output --arg id "$id" --argjson extension "$extension" '
+                          select($extension or (.private | not))
+                          | { name, version, $extension, tag: "\($id)-v\(.version)", title: "\($id) v\(.version)" }
+                      ' "$folder/package.json"
+                  done < folders.txt > packages.txt
+                  packages=$(jq --compact-output --slurp . packages.txt)
+                  echo "packages=$packages" >> "$GITHUB_OUTPUT"
+                  echo "extension=$(jq 'any(.extension)' <<< "$packages")" >> "$GITHUB_OUTPUT"
+                  jq --raw-output 'if . == [] then "Nothing to publish" else .[].title end' \
+                      <<< "$packages" >> "$GITHUB_STEP_SUMMARY"
+
+    checks:
+        name: Checks
+        needs: plan
+        if: needs.plan.outputs.packages != '[]'
+        uses: ./.github/workflows/ci.yml
+        with:
+            build: true
+
+    # Publishes the files that were tested. Nothing is installed or built here, so no dependency runs in
+    # the job that can publish to npm.
+    npm:
+        name: Publish to npm
+        needs: [plan, checks]
+        runs-on: ubuntu-latest
+        timeout-minutes: 10
+        environment: publish
+        permissions:
+            id-token: write
+        steps:
+            - name: Set up Node.js
+              uses: actions/setup-node@v7
+              with:
+                  node-version: lts/*
+
+            - name: Download the packages
+              uses: actions/download-artifact@v8
+              with:
+                  name: packages
+                  path: packed
+
+            # The list has every package after the ones that it depends on.
+            - name: Publish to npm
+              env:
+                  PACKAGES: ${{ needs.plan.outputs.packages }}
+              run: |
+                  jq --raw-output '.[] | select(.extension | not) | "\(.name) \(.version)"' \
+                      <<< "$PACKAGES" > list.txt
+                  while read -r name version; do
+                      # Anything but a clear answer fails the job.
+                      status=$(curl --silent --output /dev/null --write-out '%{http_code}' \
+                          "https://registry.npmjs.org/${name/\//%2f}/$version")
+                      case "$status" in
+                          200) echo "$name@$version is already published" ;;
+                          404)
+                              file=${name#@}
+                              npm publish "./packed/${file/\//-}-$version.tgz" --access public < /dev/null
+                              ;;
+                          *) echo "::error::npm answered $status for $name@$version"; exit 1 ;;
+                      esac
+                  done < list.txt
+
+    extension:
+        name: Publish to ${{ matrix.store }}
+        needs: [plan, npm]
+        if: needs.plan.outputs.extension == 'true'
+        runs-on: ubuntu-latest
+        timeout-minutes: 10
+        environment: publish
+        permissions:
+            contents: read
+            id-token: write
+        strategy:
+            # One store that is down does not stop the other.
+            fail-fast: false
+            matrix:
+                include:
+                    - store: Visual Studio Marketplace
+                      command: vsce publish --oidc
+                    - store: Open VSX
+                      command: ovsx publish --trusted-publishing
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v7
+
+            - name: Set up pnpm
+              uses: pnpm/action-setup@v6
+
+            - name: Set up Node.js
+              uses: actions/setup-node@v7
+              with:
+                  node-version-file: package.json
+
+            - name: Install dependencies
+              run: pnpm install --frozen-lockfile --ignore-scripts --filter bconf
+
+            - name: Download the extension
+              uses: actions/download-artifact@v8
+              with:
+                  name: extension
+                  path: packed
+
+            - name: Publish the extension
+              working-directory: editors/vscode
+              run: >-
+                  pnpm exec ${{ matrix.command }}
+                  --packagePath "$GITHUB_WORKSPACE/packed/bconf.vsix" --skip-duplicate
+
+    # The only job that can write to the repository. It runs no project code.
+    github:
+        name: Create GitHub releases
+        needs: [plan, npm, extension]
+        # The extension is skipped if it has no new version, which would skip this too.
+        if: ${{ !cancelled() && !failure() && needs.npm.result == 'success' }}
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        permissions:
+            contents: write
+            pull-requests: read
+        steps:
+            - name: Download the extension
+              uses: actions/download-artifact@v8
+              with:
+                  name: extension
+                  path: packed
+
+            - name: Create tags and GitHub releases
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  GH_REPO: ${{ github.repository }}
+                  PACKAGES: ${{ needs.plan.outputs.packages }}
+              run: |
+                  # The PR has the notes of every package, each below its title.
+                  gh pr list --head release --state merged --limit 1 --json body --jq '.[].body' \
+                      | tr -d '\r' > release.md
+                  jq --compact-output '.[]' <<< "$PACKAGES" > list.txt
+                  while read -r package; do
+                      tag=$(jq --raw-output .tag <<< "$package")
+                      if gh release view "$tag" > /dev/null 2>&1; then
+                          continue
+                      fi
+                      title=$(jq --raw-output .title <<< "$package")
+                      awk -v title="## $title" '/^## / { found = $0 == title; next } found' \
+                          release.md > notes.md
+                      options=(--latest=false)
+                      if [ "$(jq .extension <<< "$package")" = true ]; then
+                          options=(packed/bconf.vsix)
+                      fi
+                      gh release create "$tag" "${options[@]}" --target "$GITHUB_SHA" \
+                          --title "$title" --notes-file notes.md < /dev/null
+                  done < list.txt

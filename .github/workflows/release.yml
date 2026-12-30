@@ -1,0 +1,76 @@
+name: Release PR
+
+# Keeps a PR open that raises the versions of what has changed, as the files of `pnpm change` say.
+# Merging it is what publishes, see publish.yml. Do not push to its branch, which every run replaces.
+#
+# This needs the variable RELEASES_ENABLED, and the setting that lets GitHub Actions create PRs. GitHub
+# does not run CI on a PR that a workflow made, but publish.yml runs the same checks before it publishes.
+
+on:
+    push:
+        branches: [main]
+    workflow_dispatch:
+
+# Only the newest state of main matters.
+concurrency:
+    group: release-pr
+    cancel-in-progress: true
+
+permissions:
+    contents: write
+    pull-requests: write
+
+jobs:
+    pull-request:
+        name: Update the release PR
+        if: vars.RELEASES_ENABLED == 'true' && github.ref == 'refs/heads/main'
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v7
+
+            - name: Set up pnpm
+              uses: pnpm/action-setup@v6
+
+            - name: Raise the versions and update the PR
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  pnpm version --recursive
+                  number=$(gh pr list --head release --state open --json number --jq '.[].number')
+                  if git diff --quiet -- "*package.json"; then
+                      echo "Nothing to release" >> "$GITHUB_STEP_SUMMARY"
+                      if [ -n "$number" ]; then gh pr close "$number"; fi
+                      exit
+                  fi
+
+                  title=
+                  for manifest in $(git diff --name-only -- "*/package.json"); do
+                      name=$(jq --raw-output .name "$manifest")
+                      version=$(jq --raw-output .version "$manifest")
+                      # pnpm keeps the notes of what is for npm here, and packs them with the package. An
+                      # extension has a changelog instead, which starts with the newest version.
+                      notes=".changeset/changelogs/${name/\//!}@$version.md"
+                      if [ ! -f "$notes" ]; then
+                          notes=$(dirname "$manifest")/CHANGELOG.md
+                      fi
+                      heading="$(basename "$(dirname "$manifest")") v$version"
+                      title="${title:+$title, }$heading"
+                      printf '## %s\n' "$heading"
+                      awk '/^## / { count++; next } count == 1' "$notes" | cat --squeeze-blank
+                      echo
+                  done > "$RUNNER_TEMP/body.md"
+                  title="Release $title"
+
+                  git config user.name "github-actions[bot]"
+                  git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+                  git switch --create release
+                  git add --all
+                  git commit --quiet --message "$title"
+                  git push --quiet --force origin release
+                  if [ -n "$number" ]; then
+                      gh pr edit "$number" --title "$title" --body-file "$RUNNER_TEMP/body.md"
+                  else
+                      gh pr create --base main --head release --title "$title" --body-file "$RUNNER_TEMP/body.md"
+                  fi
