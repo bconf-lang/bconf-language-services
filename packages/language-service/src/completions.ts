@@ -2,11 +2,11 @@
 // being written often has no useful syntax tree.
 
 import type { Token, TokenType } from "bconfjs/tooling";
-import { isString, scan, type Open } from "./brackets.ts";
+import { isString, findOpenBrackets, type Open } from "./brackets.ts";
 import { BUILTIN_MODIFIERS, findParameter } from "./builtins.ts";
 import { BUILTIN_DIRECTIVES } from "./directives.ts";
 import { writeKeyPath, parseKeyPath, rangeOf, writeString, toSegment } from "./syntax.ts";
-import { BUILTIN_TYPES, alternatives } from "./type-info.ts";
+import { BUILTIN_TYPES, listUnionTypes } from "./type-info.ts";
 import type {
     Analysis,
     ArrayInfo,
@@ -120,7 +120,7 @@ class Completer {
             return [];
         }
 
-        const inner = scan(tokens, offset).at(-1);
+        const inner = findOpenBrackets(tokens, offset).at(-1);
         if (inner !== undefined && isString(inner)) {
             const values = this.#listStrings(inner);
             return values.length > 0 ? values : this.#listReferences(inner);
@@ -270,7 +270,7 @@ class Completer {
         ) => Pick<Completion, "name" | "insert"> | undefined,
     ): Completion[] {
         const items = new Map<string, Completion>();
-        for (const type of this.#analysis.valueTypesAt(this.#offset).flatMap(alternatives)) {
+        for (const type of this.#analysis.valueTypesAt(this.#offset).flatMap(listUnionTypes)) {
             for (const value of type.values ?? []) {
                 const text = write(value, type);
                 if (text !== undefined) {
@@ -433,7 +433,7 @@ function listDescribed(
 ): Completion[] {
     const items = new Map<string, Completion>();
     for (const { name, isOptional, type } of types
-        .flatMap(alternatives)
+        .flatMap(listUnionTypes)
         .flatMap(({ keys }) => keys)) {
         if (!items.has(name) && isOffered(name)) {
             const insert = writeKeyPath([{ type: "key", name }]);
@@ -553,7 +553,9 @@ export function findCallAt(analysis: Analysis, offset: number): OpenCall | undef
         return toCall(toFunctionName(analysis, "directive", name, start), args.length);
     }
     const { tokens } = analysis;
-    const paren = scan(tokens, offset).findLast(({ token }) => token.type === "LeftParen");
+    const paren = findOpenBrackets(tokens, offset).findLast(
+        ({ token }) => token.type === "LeftParen",
+    );
     const name = paren && tokens[paren.index - 1];
     return paren !== undefined && name?.type === "Identifier"
         ? toCall(toFunctionName(analysis, "modifier", name.literal, name.offset), paren.commas)

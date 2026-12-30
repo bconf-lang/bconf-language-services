@@ -399,7 +399,7 @@ export function rangeOf({ start, end = start }: { start: number; end?: number })
 }
 
 /** The part of a node to mark, because one that has many lines hides everything else in it. */
-export function shorten(node: { start: number; end?: number }, source: string): Range {
+export function rangeOfFirstLine(node: { start: number; end?: number }, source: string): Range {
     const { from, to } = rangeOf(node);
     const { type, name = "" } = node as { type?: string; name?: string };
     if (type === "modifier" || type === "directive") {

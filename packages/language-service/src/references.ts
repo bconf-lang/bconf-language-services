@@ -1,7 +1,7 @@
 // Finds and renames a key or variable in every file of the project. What only an evaluation could tell
 // is left alone, such as a name that is read from an import with an unknown path.
 
-import { NameGroups, idOf, isNamed, type Name } from "./names.ts";
+import { NameGroups, toLocationId, isNamed, type Name } from "./names.ts";
 import { parseKeyPath, quoteForMessage, toSegment, writeString } from "./syntax.ts";
 import type { Analysis, Location, Occurrence, Range, TextEdit } from "./types.ts";
 import type { Snapshot, Workspace } from "./workspace.ts";
@@ -161,7 +161,7 @@ function toReferences({ occurrences }: Uses): Reference[] {
         for (const { role, range, definitions } of found) {
             if (!references.has(range.from)) {
                 const isDefinition = definitions.some(
-                    (definition) => idOf(definition) === idOf({ file, range }),
+                    (definition) => toLocationId(definition) === toLocationId({ file, range }),
                 );
                 references.set(range.from, { file, range, role, isDefinition });
             }

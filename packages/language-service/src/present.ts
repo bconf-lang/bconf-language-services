@@ -4,7 +4,7 @@
 import { FloatValue } from "bconfjs";
 import { Facts, not, type Condition } from "./conditions.ts";
 import type { Module, UncertainReadRecord, VariableRecord } from "./state.ts";
-import { rangeOf, shorten } from "./syntax.ts";
+import { rangeOf, rangeOfFirstLine } from "./syntax.ts";
 import { TypeData } from "./type-info.ts";
 import type {
     ArrayInfo,
@@ -31,7 +31,7 @@ import {
     canBe,
     findAssigned,
     findDefinitions,
-    given,
+    narrowByFacts,
     isComplete,
     kindsOf,
     lastWrites,
@@ -85,7 +85,7 @@ export class OccurrenceRecord implements Occurrence {
     }
 
     get entry(): Entry {
-        return find(this.place);
+        return readEntry(this.place);
     }
 
     get before(): Entry {
@@ -95,7 +95,7 @@ export class OccurrenceRecord implements Occurrence {
         }
         // Every statement has a time of its own.
         const { container, time } = place.view;
-        return find({ ...place, view: new View(container, time - 1) });
+        return readEntry({ ...place, view: new View(container, time - 1) });
     }
 }
 
@@ -107,7 +107,7 @@ export class ViewInfo implements BlockInfo {
 
     /** @param facts What is the case where it is looked at */
     constructor(view: View, facts?: Facts, isShape = false) {
-        this.#view = given(view, facts) as View;
+        this.#view = narrowByFacts(view, facts) as View;
         this.#facts = facts;
         this.#shapes = isShape ? NO_SHAPES : undefined;
     }
@@ -146,7 +146,7 @@ export class ViewInfo implements BlockInfo {
     }
 
     get(segment: Segment): Entry {
-        return find(this.#placeOf(segment));
+        return readEntry(this.#placeOf(segment));
     }
 
     #read(segment: Segment): Found {
@@ -165,7 +165,7 @@ class ArrayViewInfo implements ArrayInfo {
     #shapes: Shapes | undefined;
 
     constructor(view: View, facts?: Facts, isShape = false) {
-        this.#view = given(view, facts) as View;
+        this.#view = narrowByFacts(view, facts) as View;
         this.#facts = facts;
         this.#shapes = isShape ? NO_SHAPES : undefined;
     }
@@ -189,7 +189,7 @@ class ArrayViewInfo implements ArrayInfo {
 
     get(index: number): Entry {
         const path: Segment[] = [{ type: "index", index }];
-        return find({ view: this.#view, path, facts: this.#facts });
+        return readEntry({ view: this.#view, path, facts: this.#facts });
     }
 }
 
@@ -197,7 +197,7 @@ class ArrayViewInfo implements ArrayInfo {
  * @param time When to read a block or array that is not a view yet
  * @param isShape Whether it is one of the shapes of a value, which then has none itself
  */
-export function present(
+export function toPublicValue(
     value: StoredValue,
     time: number = Infinity,
     facts?: Facts,
@@ -207,7 +207,7 @@ export function present(
         return new UnknownInfo(value, facts, isShape);
     }
     if (value instanceof Container) {
-        return present(new View(value, time), time, facts, isShape);
+        return toPublicValue(new View(value, time), time, facts, isShape);
     }
     if (value instanceof View) {
         return presentView(value, facts, isShape);
@@ -280,9 +280,9 @@ function presentPrimitive(value: Primitive): PrimitiveValue {
     }
 }
 
-export function find(place: Place): Entry {
+export function readEntry(place: Place): Entry {
     const { exists, value } = resolvePlace(place);
-    return { exists, value: present(value, Infinity, place.facts) };
+    return { exists, value: toPublicValue(value, Infinity, place.facts) };
 }
 
 // --- Shapes
@@ -315,7 +315,7 @@ function listShapes(value: View | Unknown, facts: Facts | undefined): Shapes {
             list.length < 2
                 ? []
                 : list.map((shape) => ({
-                      value: present(shape.value, Infinity, shape.facts, true),
+                      value: toPublicValue(shape.value, Infinity, shape.facts, true),
                       branches: shape.branches.map(presentBranch),
                   })),
         hasMore: list.length > 1 && !hasAll,
@@ -328,7 +328,7 @@ function listShapes(value: View | Unknown, facts: Facts | undefined): Shapes {
  */
 function split(from: Split, used: ReadonlySet<object>, found: Split[]): boolean {
     const { facts, branches } = from;
-    const value = given(from.value, facts);
+    const value = narrowByFacts(from.value, facts);
     const choices = choicesIn(value, facts, used);
     if (choices === undefined) {
         found.push({ ...from, value });
@@ -431,7 +431,7 @@ function presentBranch({ module, condition, otherwise, value }: Branch): ShapeBr
         condition: node && writtenText(module, rangeOf(node)),
         isMet: condition !== undefined,
         file: module.file,
-        range: shorten(value, module.syntax.source),
+        range: rangeOfFirstLine(value, module.syntax.source),
     };
 }
 

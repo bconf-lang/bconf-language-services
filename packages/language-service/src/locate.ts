@@ -2,7 +2,7 @@
 
 import type { KeyPathNode, Node } from "bconfjs/tooling";
 import type { Module } from "./state.ts";
-import { rangeOf, shorten } from "./syntax.ts";
+import { rangeOf, rangeOfFirstLine } from "./syntax.ts";
 import type { Location, Range, RelatedPlace, Segment } from "./types.ts";
 import {
     Container,
@@ -43,7 +43,7 @@ export function locateValue(module: Module, view: View, path: Path, start?: Orig
     };
     let current: ReadValue = view;
     for (const part of path) {
-        const segment = toSegment(part);
+        const segment = partToSegment(part);
         if (!(current instanceof View) || !fits(segment, current)) {
             break;
         }
@@ -132,7 +132,7 @@ function followWrite(
         const { statement, assigned, isDirect }: Write = current;
         if (statement.module !== module) {
             const { node } = statement;
-            const range = shorten(node, statement.module.syntax.source);
+            const range = rangeOfFirstLine(node, statement.module.syntax.source);
             elsewhere = { file: statement.module.file, range };
         } else if (elsewhere === undefined) {
             own = current;
@@ -201,11 +201,11 @@ export function rangeOfSpot(
     { expression, key }: Spot,
     part: "key" | "value",
 ): Range | undefined {
-    const value = expression && shorten(expression, source);
+    const value = expression && rangeOfFirstLine(expression, source);
     return part === "key" ? (key ?? value) : (value ?? key);
 }
 
-export function toSegment(part: string | number): Segment {
+export function partToSegment(part: string | number): Segment {
     return typeof part === "number" ? { type: "index", index: part } : { type: "key", name: part };
 }
 

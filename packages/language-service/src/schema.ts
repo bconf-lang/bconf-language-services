@@ -9,16 +9,16 @@ import {
     locateValue,
     rangeOfSpot,
     relatedTo,
-    toSegment,
+    partToSegment,
     type Origin,
     type Path,
     type Spot,
 } from "./locate.ts";
 import type { Module } from "./state.ts";
-import { MAX_SUGGESTIONS, findIntendedName, isPlain, suggest } from "./suggest.ts";
+import { MAX_SUGGESTIONS, findIntendedName, isPlain, addSuggestion } from "./suggest.ts";
 import { writeKeyPath, quoteForMessage, rangeOf } from "./syntax.ts";
 import { DataReader, hasEntry, isKind } from "./type-data.ts";
-import { TypeData, alternatives, detailsOf, typesInside } from "./type-info.ts";
+import { TypeData, listUnionTypes, detailsTypeOf, typesInside } from "./type-info.ts";
 import type { Existence, Fix, Kind, Problem, Range, TypeInfo, TypeKind } from "./types.ts";
 import {
     ChoiceContainer,
@@ -36,7 +36,7 @@ import {
     type Type,
 } from "./values.ts";
 import {
-    expected,
+    expectedButFound,
     listNames,
     quoteWritten,
     writeCounts,
@@ -91,7 +91,7 @@ type Compared = {
 };
 
 /** Finds everything in a value that does not match a type, the certain ones first. */
-export function check(
+export function compareWithType(
     module: Module,
     value: ReadValue,
     { data: type }: Type,
@@ -294,7 +294,7 @@ function assume(finding: Finding): Finding {
 function pick(view: View, name: string): View {
     const block = new Container("block");
     block.isOpen = true;
-    const segment = toSegment(name);
+    const segment = partToSegment(name);
     const { write, value } = lookup(view, segment);
     if (write !== undefined) {
         block.write(segment, { ...write, value, exists: "yes" });
@@ -363,7 +363,7 @@ function refine(
     if (union?.kind !== "union" || others.length > 0 || value === undefined) {
         return [mismatch];
     }
-    const branches = alternatives(union);
+    const branches = listUnionTypes(union);
     const [branch, ...rest] = branches.filter((other) => isMeantFor(value, other, reader));
     if (branch === undefined) {
         const key = findDiscriminant(value, branches, reader);
@@ -443,7 +443,7 @@ export function isMeantFor(
 
 function typesAlong(type: BlockValue, path: Path): readonly TypeInfo[] {
     return path.reduce<readonly TypeInfo[]>(
-        (types, part) => types.flatMap((inner) => typesInside(inner, toSegment(part))),
+        (types, part) => types.flatMap((inner) => typesInside(inner, partToSegment(part))),
         [new TypeData(type, true)],
     );
 }
@@ -485,7 +485,7 @@ export function isUnknownKey(finding: Finding): boolean {
 /** @returns The message for a value of which only the kinds are known */
 export function describeWrongKind(types: readonly TypeInfo[], kinds: readonly Kind[]): string {
     const type = types.find((inner) => !inner.kinds.some((kind) => kinds.includes(kind)));
-    return expected(
+    return expectedButFound(
         quoteForMessage(writeExpected(type ?? (types[0] as TypeInfo))),
         quoteForMessage(writeKinds(kinds)),
     );
@@ -494,7 +494,8 @@ export function describeWrongKind(types: readonly TypeInfo[], kinds: readonly Ki
 /** @returns Why data does not match a type, which it is certain that it does not */
 function describeData(type: TypeInfo, value: BconfValue, subject: string): string {
     const found = writeFoundData(value);
-    const wrong = (what: string, instead = found): string => expected(`${what}${subject}`, instead);
+    const wrong = (what: string, instead = found): string =>
+        expectedButFound(`${what}${subject}`, instead);
     const { data, kind } = type;
     const values = data.get("values");
     if (Array.isArray(values) && values.length > 0) {
@@ -551,7 +552,7 @@ export function describeInvalid(
         return inStructure;
     }
     if (typeof name === "string" && typeof kind === "string") {
-        const wrong = detailsOf(kind as TypeKind)
+        const wrong = detailsTypeOf(kind as TypeKind)
             .typesOf(name)
             .find((detail) => findMismatches(value, detail.data).length > 0);
         if (wrong !== undefined) {
@@ -580,7 +581,7 @@ export function describeInvalid(
             return describeData(inner, value, "");
         }
     }
-    return expected(wanted, writeFoundData(value));
+    return expectedButFound(wanted, writeFoundData(value));
 }
 
 /** @returns Why a part of the data of a type is wrong that no type describes */
@@ -594,7 +595,7 @@ function describeStructure(
         const found = writeFoundData(value);
         return typeof value === "string"
             ? `Unknown kind of type ${found}`
-            : expected("`string`", found);
+            : expectedButFound("`string`", found);
     }
     if (name === "optional" && Array.isArray(value) && parent instanceof Map) {
         const keys = parent.get("keys");
@@ -629,7 +630,7 @@ function describeFinding(finding: Finding, subject: string): string {
     const types = typesOfFinding(finding);
     if (allowed !== undefined && value !== undefined) {
         const what = quoteWritten(writeOptions(allowed));
-        return expected(`${what}${subject}`, writeFoundData(value));
+        return expectedButFound(`${what}${subject}`, writeFoundData(value));
     }
     if (kinds !== undefined) {
         return describeWrongKind(types, kinds).replace(", found", `${subject}, found`);
@@ -650,7 +651,7 @@ function describeFinding(finding: Finding, subject: string): string {
             );
         return isItem
             ? `Duplicate item ${writeFoundData(value)}`
-            : expected(
+            : expectedButFound(
                   `${quoteWritten(writeExpected(types[0] as TypeInfo))}${subject}`,
                   writeFoundData(value),
               );
@@ -666,11 +667,14 @@ function describeFinding(finding: Finding, subject: string): string {
             return describeInvalid(type, { ...finding, path: inner.slice(length) });
         }
     }
-    return expected(finding.expected, value === undefined ? "nothing" : writeFoundData(value));
+    return expectedButFound(
+        finding.expected,
+        value === undefined ? "nothing" : writeFoundData(value),
+    );
 }
 
 function writePath(path: Path): string {
-    return writeKeyPath(path.map(toSegment));
+    return writeKeyPath(path.map(partToSegment));
 }
 
 /** What is reported for one or more findings. */
@@ -792,7 +796,7 @@ export function checkSchemas(
             continue;
         }
         const view = new View(container, module.end);
-        const findings = check(module, view, type, budget).filter(
+        const findings = compareWithType(module, view, type, budget).filter(
             ({ isMissing, path }) => !isMissing || !mayExist(String(path.at(-1))),
         );
         const reports = reportFindings(module, findings, directive, MAX_SUGGESTIONS - count);
@@ -823,7 +827,7 @@ export function checkSchemas(
 function blockAt(value: ReadValue, path: Path): View | undefined {
     let block: ReadValue = value;
     for (const part of path) {
-        const segment = toSegment(part);
+        const segment = partToSegment(part);
         if (!(block instanceof View) || !fits(segment, block)) {
             return undefined;
         }
@@ -834,7 +838,7 @@ function blockAt(value: ReadValue, path: Path): View | undefined {
 
 /** @returns The keys that the types of a block at a path list */
 function listedKeys({ scope, path }: Finding): Set<string> {
-    const types = typesAlong(scope.type, path.slice(scope.from, -1)).flatMap(alternatives);
+    const types = typesAlong(scope.type, path.slice(scope.from, -1)).flatMap(listUnionTypes);
     return new Set(types.flatMap(({ keys }) => keys.map((key) => key.name)));
 }
 
@@ -912,7 +916,7 @@ function fixUnknownKey(result: Report, finding: Finding, module: Module): void {
         [...listedKeys(finding)].filter((key) => !names.has(key)),
     );
     if (isHere && similar !== undefined && isPlain(similar)) {
-        suggest(result, similar);
+        addSuggestion(result, similar);
     }
 
     // Removing it is only right if this is all that there is of the key.
@@ -947,7 +951,7 @@ function suggestValue(result: Report, finding: Finding, { syntax: { source } }: 
         values.filter((value) => typeof value === "string"),
     );
     if (similar !== undefined && isPlain(similar)) {
-        suggest(result, similar, rangeOf(chunk));
+        addSuggestion(result, similar, rangeOf(chunk));
     }
 }
 

@@ -20,10 +20,10 @@ import { locateValue, rangeOfSpot, relatedTo } from "./locate.ts";
 import { OccurrenceRecord } from "./present.ts";
 import { checkKinds, describeInvalid, describeWrongKind } from "./schema.ts";
 import type { Frame } from "./state.ts";
-import { findIntendedName, suggest } from "./suggest.ts";
-import { quoteForMessage, rangeOf, shorten } from "./syntax.ts";
+import { findIntendedName, addSuggestion } from "./suggest.ts";
+import { quoteForMessage, rangeOf, rangeOfFirstLine } from "./syntax.ts";
 import { isDefault, isSame, readKnown, toType, typeOfType } from "./type-data.ts";
-import { ANY, BUILTIN_TYPES, STRUCTURE, detailsOf, kindOf } from "./type-info.ts";
+import { ANY, BUILTIN_TYPES, STRUCTURE, detailsTypeOf, kindOf } from "./type-info.ts";
 import type { Location, Problem, Segment, TypeKind } from "./types.ts";
 import {
     ANYTHING,
@@ -41,6 +41,7 @@ import {
     lookup,
     namesIn,
     placeIn,
+    kindsOf,
     type Budget,
     type Found,
     type Origin,
@@ -48,9 +49,8 @@ import {
     type ReadValue,
     type Result,
     type StoredValue,
-    kindsOf,
 } from "./values.ts";
-import { expected, writeFound, writeNode } from "./write.ts";
+import { expectedButFound, writeFound, writeNode } from "./write.ts";
 
 const UNKNOWN_BLOCK = createShared(["block"]);
 
@@ -109,7 +109,10 @@ export class SyntaxReader {
     }
 
     #wrongArgument(what: string, node: Expression | WordNode | undefined, frame: Frame): void {
-        const reason = expected(what, writeNode(node, this.#evaluation.module.syntax.source));
+        const reason = expectedButFound(
+            what,
+            writeNode(node, this.#evaluation.module.syntax.source),
+        );
         const at = node ?? this.#directive;
         this.#evaluation.reporter.report(frame, "eval.invalid-argument", reason, at);
     }
@@ -219,11 +222,11 @@ export class SyntaxReader {
         const result = this.#evaluation.evaluate(node, frame);
         const { value } = result;
         if (!canBe(value, ["block"])) {
-            const reason = expected("`block`", writeFound(value));
+            const reason = expectedButFound("`block`", writeFound(value));
             this.#invalid(reason, node, frame);
             return false;
         }
-        const allowed = kind && detailsOf(kind).keys.map(({ name }) => name);
+        const allowed = kind && detailsTypeOf(kind).keys.map(({ name }) => name);
         const view = value instanceof Container ? state.view(value) : value;
         if (view instanceof View) {
             for (const name of namesIn(view, "key")) {
@@ -236,7 +239,7 @@ export class SyntaxReader {
                     const similar = findIntendedName(name, allowed);
                     const isWritten = module.syntax.source.slice(range.from, range.to) === name;
                     if (problem !== undefined && similar !== undefined && isWritten) {
-                        suggest(problem, similar);
+                        addSuggestion(problem, similar);
                     }
                     return false;
                 }
@@ -245,12 +248,12 @@ export class SyntaxReader {
                     entry.exists === "yes" &&
                     entry.value instanceof Unknown &&
                     !isDeclared(entry.value)
-                        ? checkKinds(detailsOf(kind).typesOf(name), [name], entry.value.kinds)
+                        ? checkKinds(detailsTypeOf(kind).typesOf(name), [name], entry.value.kinds)
                         : [];
                 if (mismatch !== undefined) {
                     const spot = locateValue(module, view, [name], { expression: node, statement });
                     const range = rangeOfSpot(module, spot, "value") ?? rangeOf(node);
-                    const types = detailsOf(kind as TypeKind).typesOf(name);
+                    const types = detailsTypeOf(kind as TypeKind).typesOf(name);
                     const reason = describeWrongKind(types, kindsOf(entry.value));
                     reporter.reportAt(frame, "eval.invalid-type", reason, range);
                     return false;
@@ -296,7 +299,7 @@ export class SyntaxReader {
                     const similar = findIntendedName(node.text, BUILTIN_TYPES.keys());
                     const problem = this.#report(reason, node, frame);
                     if (problem !== undefined && similar !== undefined) {
-                        suggest(problem, similar);
+                        addSuggestion(problem, similar);
                     }
                     return { value: UNKNOWN_BLOCK };
                 }
@@ -539,7 +542,7 @@ export class SyntaxReader {
         const view = value instanceof Container ? this.#evaluation.state.view(value) : value;
         const { value: actual } = lookup(view, { type: "key", name: "kind" });
         if (typeof actual === "string" && actual !== kind) {
-            const reason = expected(
+            const reason = expectedButFound(
                 `a type of kind ${quoteForMessage(kind)}`,
                 quoteForMessage(actual),
             );
@@ -646,7 +649,7 @@ export class SyntaxReader {
                     : statement.value === null
                       ? "a key without a type"
                       : "a key path";
-            this.#invalid(expected("a key with a type", found), statement, frame);
+            this.#invalid(expectedButFound("a key with a type", found), statement, frame);
             return false;
         }
 
@@ -686,7 +689,7 @@ export class SyntaxReader {
             return true;
         }
         if (statement.op === "?=") {
-            this.#invalid(expected("`=`", "`?=`"), statement, frame);
+            this.#invalid(expectedButFound("`=`", "`?=`"), statement, frame);
             return false;
         }
         const pattern = new Container("block");
@@ -798,7 +801,7 @@ export class SyntaxReader {
             } else if (isPrimitive(value)) {
                 add(String(value));
             } else if (value.kind === "array") {
-                const reason = expected("a type or a primitive", writeFound(value));
+                const reason = expectedButFound("a type or a primitive", writeFound(value));
                 reporter.report(frame, "eval.type-mismatch", reason, chunk);
                 isKnown = false;
             } else {
@@ -855,7 +858,7 @@ export class SyntaxReader {
         const view = state.view(container);
         const type = toType(view, budget);
         if ("expected" in type) {
-            const range = shorten(at, module.syntax.source);
+            const range = rangeOfFirstLine(at, module.syntax.source);
             const spot = locateValue(module, view, type.path);
             const source = rangeOfSpot(module, spot, "value");
             const isInherited = inherited.has(type.path[0] ?? "");

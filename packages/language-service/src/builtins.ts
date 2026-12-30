@@ -30,7 +30,7 @@ import {
     keyOf,
     lookup,
     namesIn,
-    narrow,
+    narrowToKinds,
     placeIn,
     type Origin,
     type Alternative,
@@ -40,7 +40,14 @@ import {
     type StatementRef,
     type Result,
 } from "./values.ts";
-import { expected, quoteWritten, writeFound, writeKinds, wrongCount, writeData } from "./write.ts";
+import {
+    expectedButFound,
+    quoteWritten,
+    writeFound,
+    writeKinds,
+    writeWrongCount,
+    writeData,
+} from "./write.ts";
 
 const NUMBER: readonly Kind[] = ["int", "float"];
 
@@ -273,15 +280,18 @@ function describeFailure(
     }
     switch (name) {
         case "trim":
-            return [expected('`"start" | "end" | "both"`', writeFound(second)), 1];
+            return [expectedButFound('`"start" | "end" | "both"`', writeFound(second)), 1];
         case "clamp": {
             const max = isPrimitive(third ?? null) ? writeData(third as Primitive) : "`max`";
-            return [expected(`a minimum of at most ${quoteWritten(max)}`, writeFound(second)), 1];
+            return [
+                expectedButFound(`a minimum of at most ${quoteWritten(max)}`, writeFound(second)),
+                1,
+            ];
         }
         case "coalesce":
             return ["Every argument is `null`", undefined];
         case "contains":
-            return [expected("`string`", writeFound(second)), 1];
+            return [expectedButFound("`string`", writeFound(second)), 1];
         default:
             return undefined;
     }
@@ -468,13 +478,13 @@ function* findWrong(
     const min = parameters.filter(({ isOptional = false }) => !isOptional).length;
     const max = parameters.at(-1)?.isVariadic ? Infinity : parameters.length;
     if (values.length > max || (hasAll && values.length < min)) {
-        const reason = wrongCount(values.length, min, max);
+        const reason = writeWrongCount(values.length, min, max);
         yield { code: "eval.invalid-argument", reason, index: undefined };
     }
     for (const [index, value] of isAnyType ? [] : values.entries()) {
         const { kinds } = findParameter(parameters, index) as Parameter;
         if (!shouldBe(value, kinds)) {
-            const reason = expected(quoteForMessage(writeKinds(kinds)), writeFound(value));
+            const reason = expectedButFound(quoteForMessage(writeKinds(kinds)), writeFound(value));
             const isAssumed = isDeclared(value);
             yield { code: "eval.type-mismatch", reason, index, isAssumed };
         }
@@ -609,7 +619,7 @@ function coalesce(args: readonly Result[], origin: Origin): Result | undefined {
         const isNull = conditionOfEqual(value, null) ?? createCondition();
         if (canBe(value, returns)) {
             const when = all(...skipped, not(isNull));
-            candidates.push({ ...arg, value: narrow(value, returns), when });
+            candidates.push({ ...arg, value: narrowToKinds(value, returns), when });
         }
         if (!canBe(value, ["null"])) {
             return join(candidates, origin);

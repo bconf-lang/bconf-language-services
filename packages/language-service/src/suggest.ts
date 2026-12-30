@@ -61,18 +61,18 @@ function distanceBetween(left: string, right: string): number {
 }
 
 /** A fix that writes something else in one place. */
-export function changeTo(text: string, range: Range): Fix {
+export function createChangeFix(text: string, range: Range): Fix {
     return { title: `Change to ${text}`, edits: [{ range, text }] };
 }
 
 /** Adds the name that was probably meant to a problem. */
-export function suggest(
+export function addSuggestion(
     problem: Pick<Problem, "advice" | "range" | "fixes">,
     name: string,
     range = problem.range,
 ): void {
     problem.advice = `Did you mean ${quoteForMessage(name)}?`;
-    problem.fixes = [changeTo(name, range)];
+    problem.fixes = [createChangeFix(name, range)];
 }
 
 /**
@@ -119,7 +119,7 @@ function explainName(undefinedName: UndefinedName, module: Module): void {
             ? other.name
             : findIntendedName(segment.name, namesIn(view, segment.type));
     if (name !== undefined && isPlain(name)) {
-        suggest(problem, name);
+        addSuggestion(problem, name);
     }
 }
 
@@ -169,7 +169,7 @@ function explainVariable(
     const names = scopes.flatMap(({ container }) => namesIn(new View(container, time), "variable"));
     const similar = findIntendedName(name, names);
     if (similar !== undefined) {
-        suggest(problem, similar);
+        addSuggestion(problem, similar);
         const slots = scopes.map(({ container }) => container.variables.get(similar));
         const variable = slots.find((slot) => slot !== undefined)?.variable;
         if (variable?.file === module.file) {
@@ -195,7 +195,7 @@ function suggestReference(problem: Problem, name: string, { syntax }: Module): v
     problem.advice = `Did you mean ${quoteForMessage(call)}?`;
     // `ref()` cannot be a part of a longer path.
     if (!/[.[]/.test(syntax.source[to + rest.length] ?? "")) {
-        problem.fixes = [changeTo(call, { from, to: to + rest.length })];
+        problem.fixes = [createChangeFix(call, { from, to: to + rest.length })];
     }
 }
 

@@ -35,7 +35,7 @@ export function isString({ token }: Open): boolean {
  * @param onClose Called with each pair that is closed, and the token that closes it
  * @returns The ones that are still open at the offset, from the outermost one
  */
-export function scan(
+export function findOpenBrackets(
     tokens: readonly Token[],
     offset: number,
     onClose?: (open: Open, close: Token) => void,
@@ -92,7 +92,7 @@ export function scan(
 /** Every pair of brackets or quotes, in the order in which they are closed. */
 export function findBracketPairs(tokens: readonly Token[]): { open: Token; close: Token }[] {
     const pairs: { open: Token; close: Token }[] = [];
-    scan(tokens, Infinity, ({ token }, close) => {
+    findOpenBrackets(tokens, Infinity, ({ token }, close) => {
         pairs.push({ open: token, close });
     });
     return pairs;

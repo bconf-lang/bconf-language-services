@@ -19,8 +19,8 @@ import {
     DECLARATION_DETAILS,
     DIRECTIVE_OPTIONS,
     TypeData,
-    alternatives,
-    detailsOf,
+    listUnionTypes,
+    detailsTypeOf,
     kindOf,
     typesInside,
 } from "./type-info.ts";
@@ -168,14 +168,14 @@ function narrow(
         data.delete(except.name);
     }
     return types.flatMap((type) => {
-        const blocks = alternatives(type).filter(({ kind }) => kind === "block");
+        const blocks = listUnionTypes(type).filter(({ kind }) => kind === "block");
         const fitting = blocks.filter((branch) => isMeantFor(data, branch, reader));
         return fitting.length > 0 ? fitting : blocks;
     });
 }
 
 function inside(types: readonly TypeInfo[], segment: Segment): readonly TypeInfo[] {
-    const found = types.flatMap(alternatives).flatMap((type) => typesInside(type, segment));
+    const found = types.flatMap(listUnionTypes).flatMap((type) => typesInside(type, segment));
     // Several types in a union can lead to the same one.
     return [...new Map(found.map((type) => [type.data, type])).values()];
 }
@@ -248,8 +248,8 @@ function typeOfDetails(
     const type = args[index - 2];
     const value = type && results.get(type)?.value;
     return value === undefined || isPrimitive(value) || value instanceof Unknown
-        ? detailsOf("literal")
-        : detailsOf(kindOf(typeOfType(value).data));
+        ? detailsTypeOf("literal")
+        : detailsTypeOf(kindOf(typeOfType(value).data));
 }
 
 /** @param args The arguments as they are written */

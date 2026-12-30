@@ -10,8 +10,8 @@ import type { Evaluation } from "./evaluate.ts";
 import { checkImport, isRemoteUrl, resolveImport } from "./imports.ts";
 import { locateValue, rangeOfSpot } from "./locate.ts";
 import type { Frame, ImportRecord } from "./state.ts";
-import { findIntendedName, suggest } from "./suggest.ts";
-import { quoteForMessage, rangeOf, shorten } from "./syntax.ts";
+import { findIntendedName, addSuggestion } from "./suggest.ts";
+import { quoteForMessage, rangeOf, rangeOfFirstLine } from "./syntax.ts";
 import { hasOpenSelf, typeOfType } from "./type-data.ts";
 import { SUPPORTED_VERSIONS } from "./type-info.ts";
 import { readType } from "./type-reader.ts";
@@ -20,26 +20,26 @@ import {
     ANYTHING,
     createShared,
     Container,
-    type Unknown,
     View,
-    both,
+    bothExist,
     canBe,
     isPrimitive,
     lookup,
     namesIn,
+    type Unknown,
     type Primitive,
     type Result,
     type StoredValue,
 } from "./values.ts";
 import type { LoadedImport } from "./workspace.ts";
 import {
-    expected,
+    expectedButFound,
     quoteWritten,
     writeFound,
     writeKinds,
     writeNode,
     writeOptions,
-    wrongCount,
+    writeWrongCount,
 } from "./write.ts";
 
 type DirectiveFn = (
@@ -56,7 +56,7 @@ const checkOptions: DirectiveFn = (evaluation, node, frame) => {
         const version = call.readOption(0, "version", "string");
         if (typeof version === "string" && !SUPPORTED_VERSIONS.includes(version)) {
             const what = quoteWritten(writeOptions(SUPPORTED_VERSIONS));
-            const reason = expected(what, writeFound(version));
+            const reason = expectedButFound(what, writeFound(version));
             call.failInOption("eval.unsupported-version", reason, 0, "version", "value");
         }
     }
@@ -83,7 +83,7 @@ const checkSchema: DirectiveFn = (evaluation, node, frame) => {
     module.schemas.push({
         container: frame.scope.container,
         type,
-        range: shorten(node, module.syntax.source),
+        range: rangeOfFirstLine(node, module.syntax.source),
         isReached: frame.isSilent === true ? "no" : frame.isReached,
     });
     return undefined;
@@ -102,17 +102,17 @@ const exportVariables: DirectiveFn = (evaluation, node, frame) => {
     const { module, state } = evaluation;
     const [block, ...others] = node.args;
     if (block?.type !== "block" || others.length > 0) {
-        const isReached = both(frame.isReached, "maybe");
+        const isReached = bothExist(frame.isReached, "maybe");
         evaluation.evaluateAll(node.args, { ...frame, isReached, isSilent: true });
         if (node.args.length !== 1 || block === undefined) {
-            const reason = wrongCount(node.args.length, 1, 1);
+            const reason = writeWrongCount(node.args.length, 1, 1);
             evaluation.reporter.report(frame, "eval.invalid-argument", reason, node);
             return undefined;
         }
         // These can be a block, but it has to be written here.
         const canBeBlock = ["variable", "modifier", "directive", "resolver"].includes(block.type);
         const what = canBeBlock ? "a literal block" : "`block`";
-        const reason = expected(what, writeNode(block, module.syntax.source));
+        const reason = expectedButFound(what, writeNode(block, module.syntax.source));
         evaluation.reporter.report(frame, "eval.type-mismatch", reason, block);
         return undefined;
     }
@@ -290,7 +290,7 @@ class DirectiveCall {
         const { length } = this.node.args;
         const isValid = length >= min && length <= max;
         if (!isValid) {
-            this.fail("eval.invalid-argument", wrongCount(length, min, max));
+            this.fail("eval.invalid-argument", writeWrongCount(length, min, max));
         }
         return isValid;
     }
@@ -321,7 +321,7 @@ class DirectiveCall {
             if (found.exists === "yes" && !isValid) {
                 const isOption = name === option;
                 const reason = isOption
-                    ? expected(quoteForMessage(writeKinds([kind])), writeFound(found.value))
+                    ? expectedButFound(quoteForMessage(writeKinds([kind])), writeFound(found.value))
                     : `Unknown option ${quoteForMessage(name)}`;
                 const part = isOption ? "value" : "key";
                 const problem = this.failInOption(
@@ -336,7 +336,7 @@ class DirectiveCall {
                     !isOption &&
                     findIntendedName(name, [option]) === option
                 ) {
-                    suggest(problem, option);
+                    addSuggestion(problem, option);
                 }
                 return ANYTHING;
             }
@@ -387,7 +387,7 @@ class DirectiveCall {
         }
         const { source } = this.evaluation.module.syntax;
         const found = isName ? writeNode(node, source) : writeFound(value);
-        const reason = expected(quoteForMessage(writeKinds([kind])), found);
+        const reason = expectedButFound(quoteForMessage(writeKinds([kind])), found);
         this.fail("eval.type-mismatch", reason, node);
         return ANYTHING;
     }

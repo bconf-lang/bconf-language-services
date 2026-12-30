@@ -8,7 +8,7 @@ import {
     BUILTIN_TYPES,
     STRUCTURE,
     createType,
-    detailsOf,
+    detailsTypeOf,
     findInvalid,
     kindOf,
 } from "./type-info.ts";
@@ -388,7 +388,7 @@ const ENTRIES = Object.fromEntries(
         new Set([
             "kind",
             ...(STRUCTURE[kind as TypeKind] ?? []),
-            ...detailsOf(kind as TypeKind).keys.map(({ name }) => name),
+            ...detailsTypeOf(kind as TypeKind).keys.map(({ name }) => name),
         ]),
     ]),
 ) as unknown as Record<TypeKind, ReadonlySet<string>>;

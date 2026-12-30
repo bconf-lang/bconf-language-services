@@ -12,10 +12,10 @@ import type {
 import { findParameter, type Arguments } from "./builtins.ts";
 import type { Evaluation } from "./evaluate.ts";
 import { locateValue, partAt, rangeOfSpot } from "./locate.ts";
-import { check, isUnknownKey, reportFindings } from "./schema.ts";
+import { compareWithType, isUnknownKey, reportFindings } from "./schema.ts";
 import type { Frame, Module } from "./state.ts";
-import { MAX_SUGGESTIONS, findIntendedName, suggest } from "./suggest.ts";
-import { quoteForMessage, rangeOf, shorten } from "./syntax.ts";
+import { MAX_SUGGESTIONS, findIntendedName, addSuggestion } from "./suggest.ts";
+import { quoteForMessage, rangeOf, rangeOfFirstLine } from "./syntax.ts";
 import { isSame, readKnown, toType, typeOfType } from "./type-data.ts";
 import { ANY, DECLARATION_DETAILS, TypeData } from "./type-info.ts";
 import { SyntaxReader } from "./type-reader.ts";
@@ -31,7 +31,7 @@ import {
     Container,
     Unknown,
     View,
-    both,
+    bothExist,
     canBe,
     isComplete,
     lookup,
@@ -41,12 +41,12 @@ import {
     type Type,
 } from "./values.ts";
 import {
-    expected,
+    expectedButFound,
     quoteWritten,
     writeExpected,
     writeFound,
     writeNode,
-    wrongCount,
+    writeWrongCount,
 } from "./write.ts";
 
 /** What a name can be, for a modifier or for a directive without its `@`. */
@@ -78,7 +78,7 @@ export function declarationKey({ type, name }: ModifierNode | DirectiveNode): st
 export function addDeclarations(module: Module, imported: Module, isReached: Existence): void {
     for (const [key, declaration] of imported.declared) {
         if (!module.declared.has(key)) {
-            const reached = both(isReached, declaration.isReached);
+            const reached = bothExist(isReached, declaration.isReached);
             module.declared.set(key, { ...declaration, isReached: reached });
         }
     }
@@ -91,7 +91,7 @@ export function readDeclaration(evaluation: Evaluation, node: DirectiveNode, out
     const frame = { ...outer, isDeclaration: true, isType: true };
     const [kind, name, ...rest] = node.args;
     const fail = (what: string, at: Expression | WordNode | undefined): Problem | undefined => {
-        const reason = expected(what, writeNode(at, module.syntax.source));
+        const reason = expectedButFound(what, writeNode(at, module.syntax.source));
         return reporter.report(frame, "eval.invalid-argument", reason, at ?? node);
     };
     if (kind?.type !== "word" || (kind.text !== "modifier" && kind.text !== "directive")) {
@@ -101,7 +101,7 @@ export function readDeclaration(evaluation: Evaluation, node: DirectiveNode, out
                 ? findIntendedName(kind.text, ["modifier", "directive"])
                 : undefined;
         if (problem !== undefined && similar !== undefined) {
-            suggest(problem, similar);
+            addSuggestion(problem, similar);
         }
         return;
     }
@@ -130,7 +130,7 @@ export function readDeclaration(evaluation: Evaluation, node: DirectiveNode, out
     } else if (
         other.isComplete &&
         declaration.isComplete &&
-        both(other.isReached, "yes") === "yes" &&
+        bothExist(other.isReached, "yes") === "yes" &&
         !isSame(toData(other), toData(declaration))
     ) {
         const word = kind.text === "modifier" ? "Modifier" : "Directive";
@@ -190,7 +190,7 @@ function readDetails(
     const [first, ...rest] = parts.contents;
     const contents = parts.separator && typeOfType(reader.readArguments(first, rest, frame).value);
     if (!canBe(value, ["block"])) {
-        const reason = expected("`block`", writeFound(value));
+        const reason = expectedButFound("`block`", writeFound(value));
         reporter.report(frame, "eval.invalid-type", reason, parts.details as Expression);
         return UNKNOWN_DETAILS;
     }
@@ -209,7 +209,7 @@ function readDetails(
     };
     const wanted = { data: DECLARATION_DETAILS[kind].data, isComplete: true };
     const start = { expression: parts.details, statement: frame.statement };
-    const findings = check(module, view, wanted, budget, start).filter(
+    const findings = compareWithType(module, view, wanted, budget, start).filter(
         ({ isAssumed }) => !isAssumed,
     );
     for (const finding of findings) {
@@ -398,8 +398,8 @@ function checkCall(
     const max = parameters.at(-1)?.isVariadic === true ? Infinity : parameters.length;
     const { length } = args.results;
     if (length > max || (args.isComplete && length < min)) {
-        const reason = wrongCount(length, min, max);
-        add("eval.invalid-argument", reason, shorten(node, source));
+        const reason = writeWrongCount(length, min, max);
+        add("eval.invalid-argument", reason, rangeOfFirstLine(node, source));
     }
 
     for (const [index, { value }] of args.results.entries()) {
@@ -414,20 +414,20 @@ function checkCall(
             }
             if (arg.value === null) {
                 const what = quoteWritten(writeExpected(type));
-                const reason = expected(what, writeNode(arg, source));
+                const reason = expectedButFound(what, writeNode(arg, source));
                 add("eval.type-mismatch", reason, rangeOf(arg));
                 continue;
             }
         }
         const read = value instanceof Container ? new View(value, time) : value;
         if (type.kind === "word") {
-            const reason = expected("`word`", writeFound(read));
-            add("eval.type-mismatch", reason, shorten(arg ?? node, source));
+            const reason = expectedButFound("`word`", writeFound(read));
+            add("eval.type-mismatch", reason, rangeOfFirstLine(arg ?? node, source));
             continue;
         }
         const start = { expression: arg, statement };
-        const findings = check(module, read, type, budget, start);
-        const fallback = shorten(node, source);
+        const findings = compareWithType(module, read, type, budget, start);
+        const fallback = rangeOfFirstLine(node, source);
         const left = fixable - problems.length;
         for (const { isAssumed: _, ...found } of reportFindings(module, findings, fallback, left)) {
             Object.assign(add("eval.type-mismatch", found.reason, found.range), found);
@@ -443,7 +443,7 @@ function checkCall(
         !canReturnNothing(returnType)
     ) {
         const reason = `The result of ${quoteForMessage(label)} is not used`;
-        add("eval.invalid-argument", reason, shorten(node, source));
+        add("eval.invalid-argument", reason, rangeOfFirstLine(node, source));
     }
     if (isDeprecated === true) {
         module.deprecations.push({

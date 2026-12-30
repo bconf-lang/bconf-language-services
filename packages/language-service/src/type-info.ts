@@ -276,7 +276,7 @@ export const BUILTIN_TYPES: ReadonlyMap<string, BuiltinType> = new Map(
 const COMMON_DETAILS = new TypeData(optionsType(COMMON), true);
 
 /** @returns A type for the details that a kind of type can have */
-export function detailsOf(kind: TypeKind): TypeInfo {
+export function detailsTypeOf(kind: TypeKind): TypeInfo {
     return BUILTIN_TYPES.get(kind)?.details ?? COMMON_DETAILS;
 }
 
@@ -344,8 +344,8 @@ export const DIRECTIVE_OPTIONS: ReadonlyMap<string, TypeInfo> = new Map([
 // --- Finding types
 
 /** @returns The type, or the ones in it if it is a union */
-export function alternatives(type: TypeInfo): readonly TypeInfo[] {
-    return type.kind === "union" ? type.branches.flatMap(alternatives) : [type];
+export function listUnionTypes(type: TypeInfo): readonly TypeInfo[] {
+    return type.kind === "union" ? type.branches.flatMap(listUnionTypes) : [type];
 }
 
 /** @returns What a key or item has to match, which is nothing if that is not known */
@@ -354,7 +354,7 @@ export function typesInside(type: TypeInfo, segment: Segment): readonly TypeInfo
         return [];
     }
     const kind = segment.type === "index" ? "array" : "block";
-    const candidates = alternatives(type).filter(({ kinds }) => kinds.includes(kind));
+    const candidates = listUnionTypes(type).filter(({ kinds }) => kinds.includes(kind));
     const [only] = candidates;
     if (only === undefined || candidates.length > 1) {
         return [];

@@ -58,8 +58,8 @@ export class Tracer {
         return {
             steps: steps.map(({ status, statement, link }) => ({
                 status,
-                location: locate(statement),
-                through: listLinks(link).map(locate),
+                location: toTracedLocation(statement),
+                through: listLinks(link).map(toTracedLocation),
             })),
             isComplete,
         };
@@ -274,7 +274,7 @@ function merge(left: readonly Write[], right: readonly Write[]): readonly Write[
         : [...left, ...right].toSorted((first, second) => first.time - second.time);
 }
 
-export function locate({ module: { file, syntax }, node }: StatementRef): TracedLocation {
+export function toTracedLocation({ module: { file, syntax }, node }: StatementRef): TracedLocation {
     const range = rangeOf(node);
     return {
         file,

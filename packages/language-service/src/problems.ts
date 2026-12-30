@@ -6,7 +6,7 @@ import type { Expression, KeyComponent, Severity, WordNode } from "bconfjs/tooli
 import { checkCalls } from "./declarations.ts";
 import { checkSchemas } from "./schema.ts";
 import type { Frame, ImportRecord, Module, UndefinedName } from "./state.ts";
-import { quoteForMessage, rangeOf, shorten } from "./syntax.ts";
+import { quoteForMessage, rangeOf, rangeOfFirstLine } from "./syntax.ts";
 import type {
     Existence,
     Kind,
@@ -17,7 +17,7 @@ import type {
     RelatedPlace,
     Segment,
 } from "./types.ts";
-import { expected, writeKinds, writeFound, countOf } from "./write.ts";
+import { expectedButFound, writeKinds, writeFound, writeCount } from "./write.ts";
 import {
     isDeclared,
     kindsOf,
@@ -53,7 +53,7 @@ export class Reporter {
         severity: Severity = "error",
         isAssumed = false,
     ): Problem | undefined {
-        const range = shorten(node, this.#module.syntax.source);
+        const range = rangeOfFirstLine(node, this.#module.syntax.source);
         return this.reportAt(frame, code, reason, range, severity, isAssumed);
     }
 
@@ -118,7 +118,8 @@ export class Reporter {
     missing(view: View, segment: Segment, node: KeyComponent, frame: Frame): void {
         if (segment.type === "index") {
             const { length } = view.container;
-            const items = length === undefined ? "" : `: the array has ${countOf(length, "item")}`;
+            const items =
+                length === undefined ? "" : `: the array has ${writeCount(length, "item")}`;
             const reason = `Undefined item ${quoteForMessage(segment.index)}${items}`;
             this.report(frame, "eval.undefined-key", reason, node);
             return;
@@ -177,7 +178,10 @@ export class Reporter {
             const isInside =
                 branch?.module === this.#module && start >= node.start && end <= (node.end ?? 0);
             if (isInside) {
-                const reason = expected(quoteForMessage(writeKinds(kinds)), writeFound(part.value));
+                const reason = expectedButFound(
+                    quoteForMessage(writeKinds(kinds)),
+                    writeFound(part.value),
+                );
                 this.report(frame, "eval.type-mismatch", reason, branch.value, "error", true);
             } else {
                 elsewhere.push(part);
@@ -198,7 +202,7 @@ export class Reporter {
             return [];
         }
         const { module, value } = branch;
-        const range = shorten(value, module.syntax.source);
+        const range = rangeOfFirstLine(value, module.syntax.source);
         const file = module === this.#module ? {} : { file: module.file };
         return [{ reason: "The value is from here", range, ...file }];
     }
@@ -209,7 +213,7 @@ export class Reporter {
         actual: StoredValue,
         frame: Frame,
     ): void {
-        const reason = expected(quoteForMessage(writeKinds(kinds)), writeFound(actual));
+        const reason = expectedButFound(quoteForMessage(writeKinds(kinds)), writeFound(actual));
         this.report(frame, "eval.type-mismatch", reason, node, "error", isDeclared(actual));
     }
 }
@@ -378,7 +382,7 @@ function checkImported(
             ...(isReached === "maybe" && { isConditional: true }),
             code: "import.has-errors",
             reason: `File ${quoteForMessage(readPath(path, source))} has an error`,
-            range: shorten(path, source),
+            range: rangeOfFirstLine(path, source),
             related: [cause ?? { reason, range, file: imported.file }],
         },
     ];

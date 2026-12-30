@@ -59,7 +59,7 @@ export class NameGroups {
 function identify(occurrence: Occurrence): string[] {
     const { definitions } = occurrence;
     if (definitions.length > 0) {
-        return definitions.map(idOf);
+        return definitions.map(toLocationId);
     }
     if (occurrence instanceof OccurrenceRecord) {
         const { view, path } = occurrence.place;
@@ -67,7 +67,7 @@ function identify(occurrence: Occurrence): string[] {
             const found = findDefinitions({ view, path: path.slice(0, length) });
             if (found.length > 0) {
                 const rest = writeKeyPath(path.slice(length));
-                return found.map((location) => `${idOf(location)} ${rest}`);
+                return found.map((location) => `${toLocationId(location)} ${rest}`);
             }
         }
     }
@@ -75,7 +75,7 @@ function identify(occurrence: Occurrence): string[] {
 }
 
 /** @returns The same text for the same place */
-export function idOf({ file, range }: Location): string {
+export function toLocationId({ file, range }: Location): string {
     return `${file} ${range.from}`;
 }
 
@@ -92,11 +92,11 @@ export function findOccurrences(
     target: Variable | Location | Occurrence,
 ): Occurrence[] {
     const isOccurrence = "segment" in target;
-    const id = isOccurrence ? undefined : idOf(target);
+    const id = isOccurrence ? undefined : toLocationId(target);
     const known = isOccurrence
         ? target
         : analysis.occurrences.find(({ definitions }) =>
-              definitions.some((definition) => idOf(definition) === id),
+              definitions.some((definition) => toLocationId(definition) === id),
           );
     if (known === undefined || known.segment.type === "index") {
         return [];

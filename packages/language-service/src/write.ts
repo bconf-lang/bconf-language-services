@@ -4,7 +4,7 @@
 import { BlockValue, FloatValue, type Value as BconfValue } from "bconfjs";
 import type { Expression, WordNode } from "bconfjs/tooling";
 import { writeKeyPath, quoteForMessage, rangeOf, writeString } from "./syntax.ts";
-import { KINDS, TypeData, alternatives, kindOf, listIn, STRUCTURE } from "./type-info.ts";
+import { KINDS, TypeData, listUnionTypes, kindOf, listIn, STRUCTURE } from "./type-info.ts";
 import type {
     ArrayInfo,
     BlockInfo,
@@ -290,7 +290,7 @@ const MAX_BRANCH = 60;
 const LIMITS = ["min", "max", "unique", "strict", "default", "examples"];
 
 /** @param what What it has to be, and `found` what it is, as they are written */
-export function expected(what: string, found: string): string {
+export function expectedButFound(what: string, found: string): string {
     return `Expected ${what}, found ${found}`;
 }
 
@@ -342,7 +342,9 @@ export function writeExpected(type: TypeInfo): string {
     const plain =
         data.size === type.data.size ? type : new TypeData(new BlockValue(data), type.isComplete);
     const text = summarizeType(plain);
-    return text === "union" ? limitNames([...new Set(alternatives(type).map(writeBranch))]) : text;
+    return text === "union"
+        ? limitNames([...new Set(listUnionTypes(type).map(writeBranch))])
+        : text;
 }
 
 function writeBranch(type: TypeInfo): string {
@@ -364,34 +366,34 @@ function limitNames(names: readonly string[]): string {
 }
 
 /** @returns Such as `1 item` or `2 items` */
-export function countOf(count: unknown, noun: string): string {
+export function writeCount(count: unknown, noun: string): string {
     return `${String(count)} ${noun}${Number(count) === 1 ? "" : "s"}`;
 }
 
 /** @returns Such as `at least 1 item` or `1 to 3 items`, without a limit that is missing */
 export function writeCounts(min: unknown, max: unknown, noun: string): string {
     if (max === undefined || max === null) {
-        return `at least ${countOf(min, noun)}`;
+        return `at least ${writeCount(min, noun)}`;
     }
     if (min === undefined || min === null) {
-        return `at most ${countOf(max, noun)}`;
+        return `at most ${writeCount(max, noun)}`;
     }
     return Number(min) === Number(max)
-        ? countOf(min, noun)
-        : `${Number(min)} to ${countOf(max, noun)}`;
+        ? writeCount(min, noun)
+        : `${Number(min)} to ${writeCount(max, noun)}`;
 }
 
 /** The message for a call that has too few or too many arguments. */
-export function wrongCount(count: number, min: number, max: number): string {
+export function writeWrongCount(count: number, min: number, max: number): string {
     let range: string;
     if (max === Infinity) {
-        range = `at least ${countOf(min, "argument")}`;
+        range = `at least ${writeCount(min, "argument")}`;
     } else if (max === min + 1) {
-        range = `${min} or ${countOf(max, "argument")}`;
+        range = `${min} or ${writeCount(max, "argument")}`;
     } else {
         range = writeCounts(min, max, "argument");
     }
-    return expected(range, String(count));
+    return expectedButFound(range, String(count));
 }
 
 /** @returns Names such as `` `a`, `b`, and `c` `` */

@@ -309,7 +309,7 @@ function createChoice(
 }
 
 /** @returns What is known about a value if it is certainly of one of the kinds */
-export function narrow(value: StoredValue, kinds: readonly Kind[]): StoredValue {
+export function narrowToKinds(value: StoredValue, kinds: readonly Kind[]): StoredValue {
     if (!(value instanceof Unknown) || isDeclared(value)) {
         return value;
     }
@@ -322,7 +322,7 @@ export function narrow(value: StoredValue, kinds: readonly Kind[]): StoredValue 
     }
     const parts = choice.parts.flatMap((part) =>
         shouldBe(part.value, kinds)
-            ? Object.assign({}, part, { value: narrow(part.value, kinds) as ReadValue })
+            ? Object.assign({}, part, { value: narrowToKinds(part.value, kinds) as ReadValue })
             : [],
     );
     return choose(left, createChoice(parts, choice.hasAllParts, false, choice.origin));
@@ -447,7 +447,7 @@ function isSame(left: StoredValue, right: StoredValue): boolean {
 }
 
 /** @returns Whether both are the case */
-export function both(left: Existence, right: Existence): Existence {
+export function bothExist(left: Existence, right: Existence): Existence {
     if (left === "no" || right === "no") {
         return "no";
     }
@@ -820,7 +820,7 @@ export function resolvePlace({ view, path, facts }: Place): Found {
     let { exists } = last;
     const absences: (Absence | undefined)[] = [];
     for (const segment of path) {
-        const value = given(last.value, facts);
+        const value = narrowByFacts(last.value, facts);
         if (isPrimitive(value) || (value instanceof View && !fits(segment, value))) {
             return MISSING;
         }
@@ -831,9 +831,9 @@ export function resolvePlace({ view, path, facts }: Place): Found {
         if (last.exists === "maybe") {
             absences.push(last.absence);
         }
-        exists = both(exists, last.exists);
+        exists = bothExist(exists, last.exists);
     }
-    const value = given(last.value, facts);
+    const value = narrowByFacts(last.value, facts);
     return value === last.value && absences.length === 0
         ? last
         : { ...last, value, exists, absence: joinAbsences(absences) };
@@ -851,7 +851,7 @@ export function readPart(value: View | Unknown, segment: Segment, facts: Facts |
         const absence = absenceOf(value, segment.type === "index" ? "array" : "block");
         found = {
             ...found,
-            exists: both(found.exists, "maybe"),
+            exists: bothExist(found.exists, "maybe"),
             absence: joinAbsences(found.exists === "yes" ? [absence] : [absence, found.absence]),
         };
     }
@@ -996,7 +996,7 @@ export function keyOf(value: Primitive): string {
 const MAX_BASES = 100;
 
 /** @returns What is left of a value where some things are known to be the case */
-export function given(value: ReadValue, facts: Facts | undefined): ReadValue {
+export function narrowByFacts(value: ReadValue, facts: Facts | undefined): ReadValue {
     if (facts === undefined || isPrimitive(value)) {
         return value;
     }

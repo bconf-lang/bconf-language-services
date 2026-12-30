@@ -6,7 +6,13 @@ import { BUILTIN_MODIFIERS } from "./builtins.ts";
 import { findBlockTypes, findDirective, findTypes, typesOfArgument } from "./expected.ts";
 import { collectImports, findHidden } from "./problems.ts";
 import { explainNames } from "./suggest.ts";
-import { OccurrenceRecord, ViewInfo, find, present, presentUncertainRead } from "./present.ts";
+import {
+    OccurrenceRecord,
+    ViewInfo,
+    readEntry,
+    toPublicValue,
+    presentUncertainRead,
+} from "./present.ts";
 import { findOccurrences } from "./names.ts";
 import type { Module, Scope } from "./state.ts";
 import { rangeOf } from "./syntax.ts";
@@ -197,7 +203,7 @@ export class FileAnalysis implements Analysis {
             const { exists, value, slot } = found;
             if (exists !== "no") {
                 const variable = slot?.variable;
-                return variable && { variable, exists, value: present(value) };
+                return variable && { variable, exists, value: toPublicValue(value) };
             }
             scope = scope.parent;
         }
@@ -227,28 +233,28 @@ export class FileAnalysis implements Analysis {
         switch (node.type) {
             case "int":
             case "boolean":
-                return present(node.value);
+                return toPublicValue(node.value);
             case "float":
-                return present(new FloatValue(node.value));
+                return toPublicValue(new FloatValue(node.value));
             case "null":
-                return present(null);
+                return toPublicValue(null);
             case "word": {
                 // One that is the name of a type stands for the type.
                 const known = this.module.results.get(node);
                 if (known !== undefined) {
-                    return present(known.value, known.time);
+                    return toPublicValue(known.value, known.time);
                 }
                 return node.value === null ? undefined : this.valueOf(node.value);
             }
             default: {
                 const known = this.module.results.get(node);
-                return known && present(known.value, known.time);
+                return known && toPublicValue(known.value, known.time);
             }
         }
     }
 
     get(path: readonly Segment[]): Entry {
-        return find({ view: this.#rootView, path });
+        return readEntry({ view: this.#rootView, path });
     }
 
     trace(target: readonly Segment[] | Occurrence): Trace {
@@ -318,7 +324,7 @@ function listVariables(view: View): Map<string, VisibleVariable> {
     for (const name of namesIn(view, "variable")) {
         const { exists, value, slot } = lookup(view, { type: "variable", name });
         if (slot?.variable !== undefined) {
-            variables.set(name, { variable: slot.variable, exists, value: present(value) });
+            variables.set(name, { variable: slot.variable, exists, value: toPublicValue(value) });
         }
     }
     return variables;

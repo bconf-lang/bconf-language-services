@@ -50,12 +50,12 @@ import {
     Unknown,
     View,
     asCopy,
-    both,
+    bothExist,
     canBe,
     conditionOf,
     createArray,
     createShared,
-    given,
+    narrowByFacts,
     shouldBe,
     isPrimitive,
     join,
@@ -211,7 +211,7 @@ export class Evaluation {
                 node,
                 {
                     ...frame,
-                    isReached: both(frame.isReached, isAssigned),
+                    isReached: bothExist(frame.isReached, isAssigned),
                     facts:
                         existing === "maybe" && absence?.isExact
                             ? Facts.assume(frame.facts, absence.when)
@@ -435,7 +435,7 @@ export class Evaluation {
             let isMet: Existence = "yes";
             let when = ALWAYS;
             if (condition !== undefined) {
-                const inner = { ...frame, facts, isReached: both(frame.isReached, isNext) };
+                const inner = { ...frame, facts, isReached: bothExist(frame.isReached, isNext) };
                 const { value } = this.evaluate(condition, inner);
                 this.reporter.checkKinds(condition, ["boolean"], value, inner);
                 when = conditionOf(value) ?? createCondition();
@@ -443,13 +443,13 @@ export class Evaluation {
                 canFail ||= isMet === "maybe";
             }
 
-            const isTaken = both(isNext, isMet);
+            const isTaken = bothExist(isNext, isMet);
             const result = this.evaluate(
                 valueNode,
                 {
                     ...frame,
                     facts: Facts.assume(facts, when),
-                    isReached: both(frame.isReached, isTaken),
+                    isReached: bothExist(frame.isReached, isTaken),
                 },
                 isTaken === "yes" ? path : undefined,
             );
@@ -460,7 +460,7 @@ export class Evaluation {
             }
             missed.push(not(when));
             facts = Facts.assume(facts, not(when));
-            isNext = both(isNext, isMet === "yes" ? "no" : isMet === "no" ? "yes" : "maybe");
+            isNext = bothExist(isNext, isMet === "yes" ? "no" : isMet === "no" ? "yes" : "maybe");
         }
 
         if (!frame.isType) {
@@ -542,7 +542,7 @@ export class Evaluation {
         const { facts } = frame;
         const start = this.state.view(container);
         const segments = knownSegments(parts);
-        let current: ReadValue = given(start, facts);
+        let current: ReadValue = narrowByFacts(start, facts);
         let uncertain: UncertainReadRecord | undefined;
         let variable: VariableRecord | undefined;
         let isValid = true;
@@ -575,7 +575,7 @@ export class Evaluation {
                     uncertain ??= { node, segment, owner, absence, value: whole };
                 }
                 variable = slot?.variable;
-                current = given(value, facts);
+                current = narrowByFacts(value, facts);
                 if (role === "read") {
                     this.#markRead(slot);
                 }
@@ -672,7 +672,7 @@ export class Evaluation {
         const inner = {
             ...frame,
             scope,
-            isReached: both(frame.isReached, "maybe"),
+            isReached: bothExist(frame.isReached, "maybe"),
             isSilent: true,
         };
         const { facts } = frame;
@@ -742,7 +742,7 @@ export class Evaluation {
         const inner = { ...frame, owner: frame.owner ?? node.name };
         if (directive === undefined) {
             // It decides itself which arguments to evaluate.
-            const isReached = both(frame.isReached, "maybe");
+            const isReached = bothExist(frame.isReached, "maybe");
             const values = this.evaluateAll(node.args, {
                 ...inner,
                 isReached,
