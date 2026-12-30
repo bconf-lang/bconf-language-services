@@ -5,15 +5,18 @@ import { test } from "vitest";
 import { LINT_RULES, lint } from "@bconf/linter";
 import { CONFIG, analyze } from "../../language-service/test/helpers.ts";
 
-test(`a document with ${CONFIG.split("\n").length} lines`, async ({ bench }) => {
-    // An analysis keeps what was asked for, so a new one is needed for each run.
-    const analyses = await Promise.all(Array.from({ length: 200 }, () => analyze(CONFIG)));
-    let next = 0;
+/** Most rules are too fast to measure one run of them. */
+const RUNS = 20;
+
+test(`${RUNS} times a document with ${CONFIG.split("\n").length} lines`, async ({ bench }) => {
+    // Each analysis keeps what was asked for, as it does while a document does not change.
+    const analyses = await Promise.all(Array.from({ length: RUNS }, () => analyze(CONFIG)));
     await bench.compare(
         ...Object.entries({ "every rule": { check: lint }, ...LINT_RULES }).map(([name, rule]) =>
             bench(name, () => {
-                rule.check(analyses[(next += 1) % analyses.length]!);
+                analyses.forEach((analysis) => rule.check(analysis));
             }),
         ),
+        { time: 300, warmupTime: 50 },
     );
 });

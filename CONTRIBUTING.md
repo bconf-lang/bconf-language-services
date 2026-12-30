@@ -30,6 +30,7 @@ or run `pnpm --filter @bconf/lsp build` and point the `bconf.server.path` settin
   `package.json` points to them. `npm publish` does not do this.
 - What is published is not a bundle, so that a tool which also uses `bconfjs` has only one copy of it.
   Values such as `FloatValue` are compared with `instanceof`.
-- Code in `packages/language-service/src` can only import `bconfjs`, because it also runs in browsers.
-  The linter checks this.
+- Code in `packages/language-service/src` can only import `bconfjs`, and code in `packages/linter/src` only
+  that and the service, because both also run in browsers. `pnpm lint` checks this.
+- `pnpm test -u` writes the lists of lint rules in the READMEs and in the setting of the extension.
 - Keep runtime dependencies to a minimum.

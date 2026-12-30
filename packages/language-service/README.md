@@ -96,16 +96,18 @@ analysis.assignments.filter(({ target }) => target?.before.exists === "yes");
 const { steps } = analysis.trace(occurrence);
 ```
 
-The problems include the ones of the [lint rules](https://github.com/bconf-lang/bconf-language-services/tree/main/packages/lsp#lint-rules), which a workspace has options for:
+`problems` only has what is certainly wrong. What is valid but probably a mistake, such as a variable that is
+never used, is up to
+[`@bconf/linter`](https://github.com/bconf-lang/bconf-language-services/tree/main/packages/linter). Its rules
+only use what an analysis has, so your own tool can do the same. `@bconf/language-service/utils` has what
+helps to write messages and fixes like the ones of the service:
 
 ```js
-new Workspace(host, { lint: { "lint.already-set": "off" } });
-workspace.setLint({ "lint.already-set": "error" }); // Returns the files to analyze again
-```
+import { findIntendedName, quoteForMessage } from "@bconf/language-service/utils";
 
-The rules only use what an analysis has, so your own rules can do the same. `LINT_RULES` has the built-in
-ones, and `analysis.ignoreComments` what the comments in the document say, also about rules with other
-names.
+findIntendedName("prot", ["host", "port"]); // "port", or nothing if no name is similar enough
+quoteForMessage("port"); // `port`, with escapes if it needs some
+```
 
 Types can be read as well. A type that is not completely known has `isComplete: false`, and matches at
 least everything that it could.

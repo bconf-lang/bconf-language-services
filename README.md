@@ -6,7 +6,8 @@ complex configurations.
 | Package                                                | What it is                                                     |
 | ------------------------------------------------------ | -------------------------------------------------------------- |
 | [`@bconf/language-service`](packages/language-service) | What a document means, for editors, other tools and web pages. |
-| [`@bconf/lsp`](packages/lsp)                           | The language server, which is built on the language service.   |
+| [`@bconf/linter`](packages/linter)                     | Finds what is valid but probably a mistake.                    |
+| [`@bconf/lsp`](packages/lsp)                           | The language server, which is built on both.                   |
 
 | Extension                 | What it is               |
 | ------------------------- | ------------------------ |

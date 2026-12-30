@@ -3,16 +3,17 @@
 ```
 bconfjs           lexer, parser, built-in functions, types
   └─ service      what a document means: problems, hover, completion, where a value comes from
-       ├─ server  translates between the service and the Language Server Protocol
-       │    └─ editors
-       └─ other tools and web pages
+       └─ linter  what is valid but probably a mistake
+            ├─ server  translates between the two and the Language Server Protocol
+            │    └─ editors
+            └─ other tools and web pages, which can also use only the service
 ```
 
 ## The service
 
-The service is the package `@bconf/language-service`, and the server is `@bconf/lsp`. The service has
-everything that is about bconf. The server only translates, so that every other tool gets the same
-features.
+The service is the package `@bconf/language-service`, the linter is `@bconf/linter`, and the server is
+`@bconf/lsp`. The first two have everything that is about bconf. The server only translates, so that every
+other tool gets the same features.
 
 - **It runs in browsers.** It only imports `bconfjs`. Files are given to it, and it never reads them
   itself.
@@ -25,8 +26,8 @@ features.
   document with every custom function and environment variable. The service goes through the syntax
   tree itself, continues after errors, and treats what it cannot know as unknown.
 - **Unknown is never a problem.** When only an evaluation could tell whether something is wrong, it
-  reports nothing. What is certainly wrong is an error, also in a part that may not be used, because it
-  fails as soon as it is.
+  reports nothing, and what is only suspicious is up to the linter. What is certainly wrong is an error,
+  also in a part that may not be used, because it fails as soon as it is.
 - **It reuses `bconfjs`** for everything that does not depend on this: the parser, the built-in
   modifiers, and comparing values with types. The built-in directives are written again, because the
   ones in `bconfjs` are asynchronous and need values that are completely known. Tests compare which
@@ -45,8 +46,7 @@ imports changes. Then only that file and the ones that import it are evaluated a
 workspace.ts  which files there are, and what is kept
   └─ source ─ syntax.ts ─ evaluate.ts ─ problems.ts ─ analysis.ts
                                │                          ├─ present.ts   how values look to other code
-                               │                          ├─ trace.ts
-                               │                          └─ lint.ts      the lint rules
+                               │                          └─ trace.ts
                                ├─ directives.ts    @import, @export, ...
                                ├─ type-reader.ts   the arguments of @type and @schema
                                ├─ declarations.ts  @declare, and calls of what it declares
@@ -71,6 +71,8 @@ completions.ts  what can be written at a position
 functions.ts    which function a position is at, and which argument it is in
 brackets.ts     which brackets and quotes are open or belong together, from the tokens
 write.ts        values, types and signatures as text
+
+utils.ts      what tools such as the linter use to write messages and fixes
 
 remote.ts     downloads the remote files that were allowed, for a tool that wants that
 ```
@@ -166,31 +168,6 @@ A rename evaluates the files again with the new name. It is refused if a renamed
 group as one that had the new name before. What only an evaluation could tell is left alone, because
 somebody who renames something has to check that anyway.
 
-### Lint rules
-
-`lint.ts` has the rules for what is valid, but probably not what somebody meant. They run when somebody
-asks for the problems of a file, so they cost nothing for the files that it imports.
-
-- **A rule only uses `Analysis`**, so that a rule outside of this repository can do the same. If one needs
-  something that only the evaluation knows, add it to `Analysis` first.
-- **No warning is better than a wrong one.** A rule reports what is certain: a statement whose
-  `isReached` is `yes`, and a value that is known. The rules that compare statements report nothing
-  in a file with a syntax error, because a bracket that is missing moves statements to another block.
-- **A rule can be turned off**, or reported as something else, with `LintOptions`, and in a document with
-  `// bconf-ignore` comments. `lint()` does both, so a rule does not have to know about them.
-- **One cause is reported once.** The rules that compare values leave a mismatch with a schema to the
-  schema.
-- **A finding says more about itself**: `isUnnecessary` if the marked text does nothing, which editors
-  show faded, and `fixes`. A rule gives its fixes as a function, which `lint()` only calls for the first
-  problems, and `lint()` adds the fix that ignores the rule.
-- **Types are not values.** `assignments`, `blocks` and `resolvers` do not have the ones in the arguments of
-  `@type`, `@schema` and `@declare`. A rule that looks at something else has to skip them itself.
-
-To add a rule, add its code to `LintCode` in `types.ts` and the rule to `LINT_RULES` in `lint.ts`. The
-`bconf.lint` setting of the extension also lists every rule, which a test checks. Every rule goes through
-all assignments or blocks each time that somebody types, so look at what is cheap first, and only read
-`occurrences` or `nodesAt()` for what is left.
-
 ### What the service cannot know
 
 - The results of `env()` and of custom modifiers and directives, other than their declared types. A
@@ -226,10 +203,39 @@ all assignments or blocks each time that somebody types, so look at what is chea
 - Names are only compared for the document that somebody asks for, and not for its imports. A test
   applies each kind of fix and checks that the document is valid.
 
+## The linter
+
+The service reports what is wrong, and fails if an evaluation gets there. The linter reports what may be
+fine, but is suspicious or could fail, so its rules can be turned off. It is a package of its own, and a tool
+that wants both asks both.
+
+- **Each rule is a file in `rules/`**, with its test next to it. A rule is a `LintRule`: what its problems are
+  reported as by default, a description, and `check()`, which returns what it finds. What several rules need is
+  in `helpers.ts`.
+- **A rule only uses `Analysis`** and `@bconf/language-service/utils`, so that a rule outside of this repository
+  can do the same. If one needs something that only the evaluation knows, add it to `Analysis` first.
+- **No warning is better than a wrong one.** A rule reports what is certain: a statement whose
+  `isReached` is `yes`, and a value that is known. The rules that compare statements report nothing
+  in a file with a syntax error, because a bracket that is missing moves statements to another block.
+- **A few general rules are better than many small ones.** Before adding one, look whether an existing rule
+  could say it. The rules that compare values leave a mismatch with a schema to the schema.
+- **A rule does not know about the options.** `lint()` runs the ones that are not `off`, and leaves out what a
+  `// bconf-ignore` comment is for.
+- **A finding says more about itself**: `isUnnecessary` if the marked text does nothing, which editors
+  show faded, and `fixes`. A rule gives its fixes as a function, which `lint()` only calls for the first
+  problems, and `lint()` adds the fix that ignores the rule.
+- **Types are not values.** `assignments`, `blocks` and `resolvers` do not have the ones in the arguments of
+  `@type`, `@schema` and `@declare`. A rule that looks at something else has to skip them itself.
+
+To add a rule, write its file and add it to `LINT_RULES` in `rules/index.ts`. `LintCode` and the options
+follow from that, and `pnpm test -u` adds it to the READMEs and to the `bconf.lint` setting of the extension.
+Every rule goes through all assignments or blocks each time that somebody types, so look at what is cheap
+first, and only read `occurrences` or `nodesAt()` for what is left. `pnpm bench` shows how long each one takes.
+
 ## The server
 
-The server holds a `Workspace` and publishes the problems of open documents. A document that is open
-is used instead of the file on the disk. When a file changes, every open document that imports it is
+The server holds a `Workspace` and publishes the problems of open documents, with what the linter finds in
+them. A document that is open is used instead of the file on the disk. When a file changes, every open document that imports it is
 checked again. Editors that can watch files say when one changes on the disk, and saving a document
 also reads the others again. What was found out about them is only thrown away if they are different.
 
@@ -250,7 +256,7 @@ extension only trusts this one command in Markdown.
   An import of a remote file is marked, and its values are unknown until then. Files on another computer
   are never read, and ones that are far too large are left out.
 - **Custom functions are never run.** They are described with `@declare`. A call to one that is not
-  declared is a warning and not an error, because the application may still provide it.
+  declared is a warning of the linter and not an error, because the application may still provide it.
 
 ### Remote files
 

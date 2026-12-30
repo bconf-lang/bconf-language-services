@@ -9,8 +9,7 @@ It reports problems while you write:
 - values of the wrong type, and wrong arguments of the built-in modifiers and directives
 - imports of files that do not exist, that have an error, or that import each other
 - values that do not match a `@schema`, also if they come from an imported file, and mistakes in types
-- modifiers and directives that are neither built in nor declared with `@declare`, and calls that do not
-  fit the declaration
+- calls that do not fit the `@declare` of a modifier or directive
 - what is valid but probably a mistake, see [Lint rules](#lint-rules)
 
 If it can tell what you meant, such as `$port` instead of `$prot`, the problem says so and has a quick fix.
@@ -36,48 +35,19 @@ in only one of the branches is an error too, because it fails as soon as that br
 
 ## Lint rules
 
-| Rule                        | Reported as | What it reports                                                                                                        |
-| --------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `lint.already-set`          | `warning`   | A `?=` that does nothing, or a `=` for a key that is set already and whose first value is not used or has another type |
-| `lint.changed-export`       | `warning`   | A variable that changes after `@export`, which exports the value that it had until then                                |
-| `lint.unused-variable`      | `warning`   | A variable that is never read or exported                                                                              |
-| `lint.possibly-missing`     | `warning`   | Something that is read, but does not exist in every case, such as a key that only one branch has                       |
-| `lint.no-fallback`          | `warning`   | A resolver in which every branch has a condition, so that it fails if none is met                                      |
-| `lint.variable-in-text`     | `warning`   | A string with the name of a variable instead of its value, such as `"Hello $name"` or `'Hello ${$name}'`               |
-| `lint.impossible-condition` | `warning`   | An `eq()` that is always `false`, because the types are different, as in `eq(env("PORT"), 80)`                         |
-| `lint.unreachable-branch`   | `warning`   | A branch after one without a condition, or with the same condition as one before it                                    |
-| `lint.deprecated`           | `warning`   | A key, value or function that its type or declaration says should no longer be used                                    |
-
-`lint` changes what the problems of a rule are reported as: `error`, `warning`, `info`, `hint` or `off`.
-`all` is for the rules that are not listed, so `{ "lint": { "all": "off" } }` turns off all of them.
+What is valid but probably a mistake is reported by the
+[lint rules](https://github.com/bconf-lang/bconf-language-services/tree/main/packages/linter#rules) of
+`@bconf/linter`. `lint` changes what the problems of a rule are reported as: `error`, `warning`, `info`,
+`hint` or `off`. `all` is for the rules that are not listed, so `{ "lint": { "all": "off" } }` turns off
+all of them.
 
 ```json
 { "lint": { "lint.already-set": "error", "lint.no-fallback": "off" } }
 ```
 
 Set it in the initialization options of your editor, or in its settings under `bconf`, like the option for
-[remote imports](#remote-imports).
-
-Comments turn rules off in a document:
-
-```bconf
-port = 80
-// bconf-ignore lint.already-set: the application takes both
-port = { http = 80 }
-
-$build = 7 // bconf-ignore
-```
-
-- `// bconf-ignore` is for the problems that start on its own line, or on the next line with something on it
-  if the comment is alone on its line.
-- `// bconf-ignore-file` is for the whole file, wherever it is.
-- Both are for every lint rule, or only for the ones that follow. What comes after those is a note.
-
-Other problems cannot be ignored.
-
-Nothing is reported if it depends on something that is not known, such as an import that is not loaded.
-`null` and `false` can be replaced with any other type, and a default for a key that comes from an import
-or a spread is fine.
+[remote imports](#remote-imports). A `// bconf-ignore` comment turns rules
+[off in a document](https://github.com/bconf-lang/bconf-language-services/tree/main/packages/linter#comments).
 
 ## Renaming
 

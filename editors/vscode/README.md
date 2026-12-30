@@ -12,8 +12,7 @@ complex configurations. It supports version 0.7 of the spec.
     - values of the wrong type, and wrong arguments of the built-in modifiers and directives
     - imports of files that do not exist, that have an error, or that import each other
     - values that do not match a `@schema`, also from imported files, and mistakes in types
-    - modifiers and directives that are neither built in nor declared with `@declare`, and calls that do
-      not fit the declaration
+    - calls that do not fit the `@declare` of a modifier or directive
     - what is valid but probably a mistake, see [Lint rules](#lint-rules)
 - Quick fixes for typing mistakes in names.
 - Hovering over a key or variable shows its value or type, its description, and where it is set, also in
@@ -37,16 +36,18 @@ in only one of the branches is an error too, because it fails as soon as that br
 
 ## Lint rules
 
-| Rule                        | Reported as | What it reports                                                                                                        |
-| --------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `lint.already-set`          | `warning`   | A `?=` that does nothing, or a `=` for a key that is set already and whose first value is not used or has another type |
-| `lint.changed-export`       | `warning`   | A variable that changes after `@export`, which exports the value that it had until then                                |
-| `lint.unused-variable`      | `warning`   | A variable that is never read or exported                                                                              |
-| `lint.no-fallback`          | `warning`   | A resolver in which every branch has a condition, so that it fails if none is met                                      |
-| `lint.variable-in-text`     | `warning`   | A string with the name of a variable instead of its value, such as `"Hello $name"` or `'Hello ${$name}'`               |
-| `lint.impossible-condition` | `warning`   | An `eq()` that is always `false`, because the types are different, as in `eq(env("PORT"), 80)`                         |
-| `lint.unreachable-branch`   | `warning`   | A branch after one without a condition, or with the same condition as one before it                                    |
-| `lint.deprecated`           | `warning`   | A key, value or function that its type or declaration says should no longer be used                                    |
+| Rule                        | Reported as | What it reports                                                                                                                                                                                    |
+| --------------------------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `lint.already-set`          | `warning`   | A key or variable that is set again for nothing or for another type: a `?=` after `port = 80`, a `port = 81` before anything uses the first value, a `port = { http = 80 }`, or a `$port = $port`. |
+| `lint.changed-export`       | `warning`   | A variable that changes after `@export`, which exports the value that it had until then.                                                                                                           |
+| `lint.deprecated`           | `warning`   | A key, value or function that its type or declaration says should no longer be used.                                                                                                               |
+| `lint.impossible-condition` | `warning`   | An `eq()` that is always `false`, because its arguments have different types, as in `eq(env("PORT"), 80)`, or are blocks or arrays.                                                                |
+| `lint.no-fallback`          | `warning`   | A resolver in which every branch has a condition, so that it fails if none of them is met.                                                                                                         |
+| `lint.possibly-missing`     | `warning`   | A key, variable or item that is read, but does not exist in every case, such as `$config.tls` if only one branch of `$config` has `tls`. The document fails if it does not exist.                  |
+| `lint.unknown-function`     | `warning`   | A modifier or directive that is neither built in nor declared with `@declare`, such as `lowr()` instead of `lower()`. The application may still provide it.                                        |
+| `lint.unreachable-branch`   | `warning`   | A branch that is never used, because one before it has no condition, or has the same one.                                                                                                          |
+| `lint.unused-variable`      | `warning`   | A variable that is never read or exported. One in a block does not change the one with the same name outside of it, as in `$debug = false` and `server = { $debug = true }`.                       |
+| `lint.variable-in-text`     | `warning`   | A string that has the name of a variable, but not its value, such as `"Hello $name"` instead of `"Hello ${$name}"`, or `${$name}` in single quotes.                                                |
 
 The `bconf.lint` setting changes what the problems of a rule are reported as, or turns it `off`:
 
