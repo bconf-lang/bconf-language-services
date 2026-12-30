@@ -4,13 +4,6 @@ on:
     push:
         branches: [main]
     pull_request:
-    # The publish workflow runs these same checks before a release, and publishes what the builds make.
-    workflow_call:
-        inputs:
-            build:
-                description: Build everything, whatever has changed
-                type: boolean
-                default: false
 
 concurrency:
     group: ${{ github.workflow }}-${{ github.ref }}
@@ -120,21 +113,19 @@ jobs:
             packages: ${{ steps.changed.outputs.packages }}
             extension: ${{ steps.changed.outputs.extension }}
         steps:
+            # A PR is checked out as merged into its base, which is the commit before that.
             - name: Checkout
               uses: actions/checkout@v7
               with:
-                  fetch-depth: 0
+                  fetch-depth: 2
 
             - name: Find what to build
               id: changed
-              env:
-                  BUILD: ${{ inputs.build }}
-                  # A PR is checked out as merged into its base, which is the commit before that.
-                  BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
               run: |
-                  # If git can't compare them, this counts as a change.
+                  # The publish workflows take what is built on main, so that always has everything. If git
+                  # can't compare the commits, this counts as a change.
                   has_changed() {
-                      [ "$BUILD" = true ] || ! git diff --quiet "$BASE" HEAD -- "$@" \
+                      [ "$GITHUB_EVENT_NAME" != pull_request ] || ! git diff --quiet HEAD^1 HEAD -- "$@" \
                           package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.json .github/workflows/ci.yml \
                           ":(exclude)*.test.ts" ":(exclude)*/test/*"
                   }

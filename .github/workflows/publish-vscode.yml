@@ -1,0 +1,144 @@
+name: Publish extension
+
+# The rule: if the version of the VS Code extension on main has no tag yet, publish it. 0.0.0 is for what is
+# not released yet, and is never published.
+#
+# Merging the PR of release.yml raises the versions, and is the sign-off. Every other push to main stops
+# after the first job. This publishes the files that CI has built and tested for the same push. If a job
+# fails, use "Re-run failed jobs" before pushing anything else to main.
+#
+# The Visual Studio Marketplace trusts this file name and the `vscode-marketplace` environment (OIDC), so
+# there is no token to store. Renaming either one breaks publishing.
+
+on:
+    push:
+        branches: [main]
+
+permissions:
+    contents: read
+
+# One release at a time, and never cancel one halfway.
+concurrency:
+    group: ${{ github.workflow }}
+    cancel-in-progress: false
+
+jobs:
+    plan:
+        name: Check version
+        runs-on: ubuntu-latest
+        timeout-minutes: 20
+        permissions:
+            actions: read
+            contents: read
+        outputs:
+            version: ${{ steps.plan.outputs.version }}
+            run: ${{ steps.ci.outputs.run }}
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v7
+              with:
+                  # The tags say what is released.
+                  fetch-depth: 0
+
+            - name: Check whether this version is released
+              id: plan
+              run: |
+                  version=$(jq --raw-output .version editors/vscode/package.json)
+                  if [ "$version" = 0.0.0 ] || [ -n "$(git tag --list "vscode-v$version")" ]; then
+                      echo "Nothing to publish" >> "$GITHUB_STEP_SUMMARY"
+                  else
+                      echo "version=$version" >> "$GITHUB_OUTPUT"
+                      echo "vscode v$version" >> "$GITHUB_STEP_SUMMARY"
+                  fi
+
+            - name: Wait for CI
+              if: steps.plan.outputs.version
+              id: ci
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  status=
+                  while [ "$status" != completed ]; do
+                      sleep 5
+                      read -r id status conclusion < <(gh run list --workflow ci.yml --event push \
+                          --commit "$GITHUB_SHA" --limit 1 --json databaseId,status,conclusion \
+                          --jq '.[] | "\(.databaseId) \(.status) \(.conclusion)"') || true
+                  done
+                  echo "run=$id" >> "$GITHUB_OUTPUT"
+                  echo "CI: $conclusion"
+                  [ "$conclusion" = success ]
+
+    marketplace:
+        name: Publish to the Visual Studio Marketplace
+        needs: plan
+        if: needs.plan.outputs.version
+        runs-on: ubuntu-latest
+        timeout-minutes: 10
+        environment: vscode-marketplace
+        permissions:
+            actions: read
+            contents: read
+            id-token: write
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v7
+
+            - name: Set up pnpm
+              uses: pnpm/action-setup@v6
+
+            - name: Set up Node.js
+              uses: actions/setup-node@v7
+              with:
+                  node-version-file: package.json
+
+            - name: Install dependencies
+              run: pnpm install --frozen-lockfile --ignore-scripts --filter bconf-vscode
+
+            - name: Download the extension
+              uses: actions/download-artifact@v8
+              with:
+                  name: extension
+                  path: packed
+                  run-id: ${{ needs.plan.outputs.run }}
+                  github-token: ${{ github.token }}
+
+            - name: Publish the extension
+              working-directory: editors/vscode
+              run: >-
+                  pnpm exec vsce publish --oidc
+                  --packagePath "$GITHUB_WORKSPACE/packed/bconf.vsix" --skip-duplicate
+
+    # The only job that can write to the repository. It runs no project code.
+    github:
+        name: Create GitHub release
+        needs: [plan, marketplace]
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        permissions:
+            actions: read
+            contents: write
+            pull-requests: read
+        steps:
+            - name: Download the extension
+              uses: actions/download-artifact@v8
+              with:
+                  name: extension
+                  path: packed
+                  run-id: ${{ needs.plan.outputs.run }}
+                  github-token: ${{ github.token }}
+
+            - name: Create tag and GitHub release
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  GH_REPO: ${{ github.repository }}
+                  VERSION: ${{ needs.plan.outputs.version }}
+              run: |
+                  # The PR has the notes of every package, each below its title. A fork can have a branch
+                  # with this name too.
+                  gh pr list --head release --state merged --json body,isCrossRepository \
+                      --jq 'map(select(.isCrossRepository | not))[0].body // ""' \
+                      | tr -d '\r' > release.md
+                  awk -v title="## vscode v$VERSION" '/^## / { found = $0 == title; next } found' \
+                      release.md > notes.md
+                  gh release create "vscode-v$VERSION" packed/bconf.vsix --target "$GITHUB_SHA" \
+                      --title "vscode v$VERSION" --notes-file notes.md

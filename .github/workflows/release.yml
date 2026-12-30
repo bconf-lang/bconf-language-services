@@ -1,10 +1,11 @@
 name: Release PR
 
 # Keeps a PR open that raises the versions of what has changed, as the files of `pnpm change` say.
-# Merging it is what publishes, see publish.yml. Do not push to its branch, which every run replaces.
+# Merging it is what publishes, see publish-npm.yml and publish-vscode.yml. Do not push to its branch, which
+# every run replaces.
 #
 # This needs the variable RELEASES_ENABLED, and the setting that lets GitHub Actions create PRs. GitHub
-# does not run CI on a PR that a workflow made, but publish.yml runs the same checks before it publishes.
+# does not run CI on a PR that a workflow made, but nothing is published before CI has passed on main.
 
 on:
     push:
