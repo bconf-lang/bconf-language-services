@@ -8,13 +8,23 @@ import type { DirectiveNode, Statement } from "bconfjs/tooling";
 import { addDeclarations, readDeclaration } from "./declarations.ts";
 import type { Evaluation } from "./evaluate.ts";
 import { checkImport, isRemote, resolveImport } from "./imports.ts";
-import { describe, describeNode, wrongCount } from "./problems.ts";
+import { locateValue, rangeOfSpot } from "./locate.ts";
+import {
+    expected,
+    quoteWritten,
+    writeFound,
+    writeKinds,
+    writeNode,
+    writeOptions,
+    wrongCount,
+} from "./problems.ts";
 import type { Frame, ImportRecord } from "./state.ts";
+import { closest, suggest } from "./suggest.ts";
 import { quote, rangeOf, shorten } from "./syntax.ts";
 import { hasOpenSelf, typeOfType } from "./type-data.ts";
 import { SUPPORTED_VERSIONS } from "./type-info.ts";
 import { readType } from "./type-reader.ts";
-import type { Existence, Kind, ProblemCode, Segment } from "./types.ts";
+import type { Existence, Kind, Problem, ProblemCode, Segment } from "./types.ts";
 import {
     ANYTHING,
     createShared,
@@ -45,12 +55,9 @@ const checkOptions: DirectiveFn = (evaluation, node, frame) => {
     if (call.hasCount(1)) {
         const version = call.readOption(0, "version", "string");
         if (typeof version === "string" && !SUPPORTED_VERSIONS.includes(version)) {
-            const supported = SUPPORTED_VERSIONS.map(quote).join(", ");
-            call.fail(
-                "eval.unsupported-version",
-                `Unsupported bconf version ${quote(version)}: supported versions are ${supported}`,
-                node.args[0],
-            );
+            const what = quoteWritten(writeOptions(SUPPORTED_VERSIONS));
+            const reason = expected(what, writeFound(version));
+            call.failInOption("eval.unsupported-version", reason, 0, "version", "value");
         }
     }
     return undefined;
@@ -65,7 +72,7 @@ const checkSchema: DirectiveFn = (evaluation, node, frame) => {
         readType(evaluation, node.args, node, { ...frame, isType: true }).value,
     );
     if (hasOpenSelf(type.data)) {
-        const reason = "Expected `self` inside a block type but found it outside one";
+        const reason = "`self` can only be used inside a block type";
         reporter.report(frame, "eval.invalid-type", reason, node.args[0] ?? node);
         return undefined;
     }
@@ -97,12 +104,16 @@ const exportVariables: DirectiveFn = (evaluation, node, frame) => {
     if (block?.type !== "block" || others.length > 0) {
         const isReached = both(frame.isReached, "maybe");
         evaluation.evaluateAll(node.args, { ...frame, isReached, isSilent: true });
-        const reason =
-            node.args.length === 1
-                ? wrongArgument(node, 0, "a block", describeNode(block))
-                : `${node.name} ${wrongCount(node.args.length, 1, 1)}`;
-        const code = node.args.length === 1 ? "eval.type-mismatch" : "eval.invalid-argument";
-        evaluation.reporter.report(frame, code, reason, node);
+        if (node.args.length !== 1 || block === undefined) {
+            const reason = wrongCount(node.args.length, 1, 1);
+            evaluation.reporter.report(frame, "eval.invalid-argument", reason, node);
+            return undefined;
+        }
+        // These can be a block, but it has to be written here.
+        const canBeBlock = ["variable", "modifier", "directive", "resolver"].includes(block.type);
+        const what = canBeBlock ? "a literal block" : "`block`";
+        const reason = expected(what, writeNode(block, module.syntax.source));
+        evaluation.reporter.report(frame, "eval.type-mismatch", reason, block);
         return undefined;
     }
 
@@ -111,7 +122,7 @@ const exportVariables: DirectiveFn = (evaluation, node, frame) => {
         scope.times.push(state.time);
         if (statement.type !== "badStatement") {
             const outer = { ...frame, statement: { module, node: statement } };
-            exportStatement(evaluation, node, statement, outer, { ...outer, scope });
+            exportStatement(evaluation, statement, outer, { ...outer, scope });
         }
     }
     scope.times.push(state.time);
@@ -124,7 +135,6 @@ const exportVariables: DirectiveFn = (evaluation, node, frame) => {
  */
 function exportStatement(
     evaluation: Evaluation,
-    { name }: DirectiveNode,
     statement: Statement,
     outer: Frame,
     inner: Frame,
@@ -132,13 +142,13 @@ function exportStatement(
     const { module, reporter, state } = evaluation;
     const [first, ...rest] = statement.type === "keyValue" ? statement.path.segments : [];
     if (statement.type !== "keyValue" || first?.type !== "variableKey") {
-        const reason = `${name}: only variables can be exported`;
+        const reason = "Only variables can be exported";
         reporter.report(outer, "eval.invalid-argument", reason, statement);
         return;
     }
     const isStandalone = statement.value === null;
     if (isStandalone && rest.length > 0) {
-        const reason = `${name}: a standalone export must be a single variable`;
+        const reason = "Cannot export a part of a variable";
         reporter.report(outer, "eval.invalid-argument", reason, statement);
         return;
     }
@@ -203,15 +213,12 @@ const importFile: DirectiveFn = (evaluation, node, frame) => {
         reporter.report(frame, "syntax.unexpected", reason, path);
     } else if (status === "not-allowed") {
         const kind = isRemote(loaded?.file ?? file ?? "") ? "Remote file" : "File";
-        const reason = `${kind} ${quote(specifier)} is not loaded, so its values are not known`;
+        const reason = `${kind} ${quote(specifier)} is not loaded`;
         reporter.report({ ...frame, isReached: "yes" }, "import.not-loaded", reason, path, "info");
     } else if (specifier !== undefined && file === undefined && !isSkipped) {
-        const reason = `File ${quote(specifier)} is not loaded, because this file has no location`;
+        const reason = `File ${quote(specifier)} is not loaded, because this file is not saved`;
         const certain = { ...frame, isReached: "yes" as const };
-        const problem = reporter.report(certain, "import.not-loaded", reason, path, "info");
-        if (problem !== undefined) {
-            problem.advice = "Save this file first";
-        }
+        reporter.report(certain, "import.not-loaded", reason, path, "info");
     }
     return { value: importedBlock(evaluation, loaded, isOptional, frame) };
 };
@@ -220,11 +227,12 @@ const importFile: DirectiveFn = (evaluation, node, frame) => {
 function readImport(call: DirectiveCall): { specifier: string | undefined; isOptional: Existence } {
     const [, options] = call.node.args;
     const hasCount = call.hasCount(1, 2);
-    const path = call.readString(0, "a string path");
+    const path = call.readString(0);
     const { specifier, reason } =
         path === undefined ? {} : checkImport(path, call.evaluation.module.file);
     if (reason !== undefined) {
-        call.fail("eval.invalid-import", `Cannot import ${quote(path)}: ${reason}`);
+        const reported = `Cannot import ${quote(path)}: ${reason}`;
+        call.fail("eval.invalid-import", reported, call.node.args[0]);
     }
     // Options that are not known or not valid do not change which file it is.
     let isOptional: Existence = options === undefined ? "no" : "maybe";
@@ -282,15 +290,14 @@ class DirectiveCall {
         const { length } = this.node.args;
         const isValid = length >= min && length <= max;
         if (!isValid) {
-            const reason = `${this.node.name} ${wrongCount(length, min, max)}`;
-            this.fail("eval.invalid-argument", reason);
+            this.fail("eval.invalid-argument", wrongCount(length, min, max));
         }
         return isValid;
     }
 
     /** @returns `undefined` if it is wrong or not known */
-    readString(index: number, expected: string): string | undefined {
-        const value = this.#read(index, "string", expected);
+    readString(index: number): string | undefined {
+        const value = this.#read(index, "string");
         return typeof value === "string" ? value : undefined;
     }
 
@@ -301,23 +308,32 @@ class DirectiveCall {
      */
     readOption(index: number, option: string, kind: Kind): Primitive | Unknown | undefined {
         const { state, budget } = this.evaluation;
-        const value = this.#read(index, "block", "a block");
+        const value = this.#read(index, "block");
         const view = value instanceof Container ? state.view(value) : value;
         const names = view instanceof View && budget.take(1) ? namesIn(view, "key") : [];
         if (!(view instanceof View) || !budget.take(names.length)) {
             return ANYTHING;
         }
 
-        const { name: directive, args } = this.node;
         for (const name of names) {
             const found = lookup(view, { type: "key", name });
             const isValid = name === option && canBe(found.value, [kind]);
             if (found.exists === "yes" && !isValid) {
-                const reason =
-                    name === option
-                        ? `option \`${option}\` must be a ${kind} but found ${describe(found.value)}`
-                        : `only the option \`${option}\` is valid but found ${quote(name)}`;
-                this.fail("eval.invalid-argument", `${directive}: ${reason}`, args[index]);
+                const isOption = name === option;
+                const reason = isOption
+                    ? expected(quote(writeKinds([kind])), writeFound(found.value))
+                    : `Unknown option ${quote(name)}`;
+                const part = isOption ? "value" : "key";
+                const problem = this.failInOption(
+                    "eval.invalid-argument",
+                    reason,
+                    index,
+                    name,
+                    part,
+                );
+                if (problem !== undefined && !isOption && closest(name, [option]) === option) {
+                    suggest(problem, option);
+                }
                 return ANYTHING;
             }
         }
@@ -328,8 +344,36 @@ class DirectiveCall {
         return exists === "yes" && isPrimitive(found) ? found : ANYTHING;
     }
 
+    /** Marks the key or value of an option in the block that is an argument. */
+    failInOption(
+        code: ProblemCode,
+        reason: string,
+        index: number,
+        option: string,
+        part: "key" | "value",
+    ): Problem | undefined {
+        const { module, state } = this.evaluation;
+        const node = this.node.args[index];
+        const value = this.#values[index];
+        const view = value instanceof Container ? state.view(value) : value;
+        const spot =
+            view instanceof View
+                ? locateValue(module, view, [option], {
+                      expression: node,
+                      statement: this.#frame.statement,
+                  })
+                : undefined;
+        const range = spot && rangeOfSpot(module, spot, part);
+        if (this.#hasFailed || range === undefined) {
+            this.fail(code, reason, node);
+            return undefined;
+        }
+        this.#hasFailed = true;
+        return this.evaluation.reporter.reportAt(this.#frame, code, reason, range);
+    }
+
     /** @returns `ANYTHING` if it is wrong */
-    #read(index: number, kind: Kind, expected: string): StoredValue {
+    #read(index: number, kind: Kind): StoredValue {
         const node = this.node.args[index];
         const value = this.#values[index];
         // A word is only a name here, also if it is one of a value.
@@ -337,24 +381,12 @@ class DirectiveCall {
         if (!isName && canBe(value, [kind])) {
             return value;
         }
-        const reason = wrongArgument(
-            this.node,
-            index,
-            expected,
-            isName ? describeNode(node) : describe(value),
-        );
-        this.fail("eval.type-mismatch", reason);
+        const { source } = this.evaluation.module.syntax;
+        const found = isName ? writeNode(node, source) : writeFound(value);
+        const reason = expected(quote(writeKinds([kind])), found);
+        this.fail("eval.type-mismatch", reason, node);
         return ANYTHING;
     }
-}
-
-function wrongArgument(
-    { name }: DirectiveNode,
-    index: number,
-    expected: string,
-    found: string,
-): string {
-    return `${name} argument ${index + 1} must be ${expected} but found ${found}`;
 }
 
 /** By name, without the `@`. */

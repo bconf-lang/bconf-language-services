@@ -403,10 +403,13 @@ describe("values that do not match", () => {
         "@schema { a = @type int }",
         "@schema { a = @type int }\nb = 1",
         "@schema { a = @type int; b = @type int }\n",
-    ])("reports each missing key of the document: %s", async (source) => {
+    ])("reports every missing key of the document at once: %s", async (source) => {
         const analysis = await analyze(source);
-        const count = source.includes("b = @type") ? 2 : 1;
-        expect(mismatched(analysis)).toHaveLength(count);
+        const reason = source.includes("b = @type")
+            ? "Missing keys `a` and `b`"
+            : "Missing key `a` of type `int`";
+        expect(mismatched(analysis)).toHaveLength(1);
+        expect(analysis.problems.map((problem) => problem.reason)).toEqual([reason]);
     });
 
     test("reports a missing key at the block that misses it", async () => {
@@ -512,7 +515,7 @@ $Config = @type { servers = @type array :: $Server }
             "@schema { a ?= @type int : { deprecated }; b ?= @type int }\na = 1",
         );
         expect(analysis.problems.map((p) => [p.severity, p.code])).toEqual([
-            ["hint", "lint.deprecated"],
+            ["warning", "lint.deprecated"],
         ]);
     });
 });
@@ -664,7 +667,7 @@ describe("declarations", () => {
     test("hints at the use of something deprecated", async () => {
         const analysis = await analyze("@declare modifier old : { deprecated }\na = old()");
         expect(listProblems(analysis).map((p) => p.split(" ").slice(0, 2))).toEqual([
-            ["hint", "lint.deprecated"],
+            ["warning", "lint.deprecated"],
         ]);
     });
 });
@@ -904,5 +907,29 @@ server.h = "b"
             }),
         );
         expect(wrong.filter((cut) => cut !== undefined)).toEqual([]);
+    });
+});
+
+describe("messages that no one type explains", () => {
+    test.each([
+        [
+            "$Node = @type { next = (@type self | null) }\n@schema { node = $Node }\nnode = { next = { next = 1 } }",
+            "Expected `self | null`, found `1`",
+        ],
+        ["@schema { a = @type array : { unique } : int }\na = [1, 1]", "Duplicate item `1`"],
+        ["$type = { kind = 1 }\nport = @type $type", "Expected `string`, found `1`"],
+        ['$type = { kind = "integer" }\nport = @type $type', 'Unknown kind of type `"integer"`'],
+        ["ratio = @type int : { values = [1, 2.0] }", "Expected `int`, found `2.0`"],
+        [
+            '$type = { kind = "block"; keys = {}; optional = ["port"] }\nserver = @type $type',
+            "Unknown key `port`",
+        ],
+        [
+            '$type = { kind = "block"; patterns = [{ key = ["x-"]; type = { kind = "int" } }] }\nserver = @type $type',
+            "A pattern needs a type",
+        ],
+    ])("says what is wrong in %j", async (source, reason) => {
+        const { problems } = await analyze(source);
+        expect(problems.map((problem) => problem.reason)).toEqual([reason]);
     });
 });

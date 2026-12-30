@@ -112,6 +112,18 @@
                             ],
                             "markdownDescription": "What to report the problems of every rule as that is not listed here. `off` turns all of them off."
                         },
+                        "lint.already-set": {
+                            "type": "string",
+                            "enum": [
+                                "off",
+                                "hint",
+                                "info",
+                                "warning",
+                                "error"
+                            ],
+                            "default": "warning",
+                            "markdownDescription": "A key or variable that is set again for nothing or for another type: a `?=` after `port = 80`, a `port = 81` before anything uses the first value, or a `port = { http = 80 }`."
+                        },
                         "lint.changed-export": {
                             "type": "string",
                             "enum": [
@@ -133,7 +145,7 @@
                                 "warning",
                                 "error"
                             ],
-                            "default": "hint",
+                            "default": "warning",
                             "markdownDescription": "A key, value or function that its type or declaration says should no longer be used."
                         },
                         "lint.impossible-condition": {
@@ -157,10 +169,10 @@
                                 "warning",
                                 "error"
                             ],
-                            "default": "hint",
+                            "default": "warning",
                             "markdownDescription": "A statement that does nothing, such as `$port = $port` in the block that has `$port`, or `...{}`."
                         },
-                        "lint.overwritten-value": {
+                        "lint.no-fallback": {
                             "type": "string",
                             "enum": [
                                 "off",
@@ -170,7 +182,7 @@
                                 "error"
                             ],
                             "default": "warning",
-                            "markdownDescription": "A key or variable that is set again in the same block before anything uses its first value, such as `port = 80` and later `port = 81`."
+                            "markdownDescription": "A resolver in which every branch has a condition, so that it fails if none of them is met."
                         },
                         "lint.shadowed-variable": {
                             "type": "string",
@@ -183,18 +195,6 @@
                             ],
                             "default": "warning",
                             "markdownDescription": "A variable that is set in a block but never used there, while there is one with the same name outside of the block. That one does not change, as in `$debug = false` and `server = { $debug = true }`."
-                        },
-                        "lint.type-change": {
-                            "type": "string",
-                            "enum": [
-                                "off",
-                                "hint",
-                                "info",
-                                "warning",
-                                "error"
-                            ],
-                            "default": "warning",
-                            "markdownDescription": "A key or variable that is assigned a value of a different type, such as `port = 80` and later `port = { http = 80 }`."
                         },
                         "lint.possibly-missing": {
                             "type": "string",
@@ -217,20 +217,8 @@
                                 "warning",
                                 "error"
                             ],
-                            "default": "hint",
+                            "default": "warning",
                             "markdownDescription": "A branch that is never used, because one before it has no condition, or has the same one."
-                        },
-                        "lint.unused-default": {
-                            "type": "string",
-                            "enum": [
-                                "off",
-                                "hint",
-                                "info",
-                                "warning",
-                                "error"
-                            ],
-                            "default": "hint",
-                            "markdownDescription": "A `?=` that never does anything, because its key is always set before it, such as `port = 80` and later `port ?= 8080`. A default for a key that comes from an import or a spread is fine."
                         },
                         "lint.unused-variable": {
                             "type": "string",
@@ -265,7 +253,7 @@
                                 "warning",
                                 "error"
                             ],
-                            "default": "info",
+                            "default": "warning",
                             "markdownDescription": "A block that has variables but no keys, so that its value is an empty block. Variables that are read from outside of it, as in `$ports.$http`, are fine."
                         }
                     },

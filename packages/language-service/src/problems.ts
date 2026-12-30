@@ -1,15 +1,30 @@
-// Reports the problems of a file, with the same messages as `bconfjs`: the ones that are found while
-// it is evaluated, and the ones that are only clear afterwards. The lint rules are in `lint.ts`.
+// Reports the problems of a file: the ones that are found while it is evaluated, and the ones that are
+// only clear afterwards. It also has how they are worded, so that all of them read the same way. The
+// lint rules are in `lint.ts`.
+//
+// A message is short and says one thing. It starts with a capital, has no full stop, and has names,
+// types and values in backticks.
 
-import { FloatValue } from "bconfjs";
+import { BlockValue, type Value as BconfValue } from "bconfjs";
 import type { Expression, KeyComponent, Severity, WordNode } from "bconfjs/tooling";
 import { checkCalls, declarationKey } from "./declarations.ts";
 import { checkSchemas } from "./schema.ts";
 import type { Frame, ImportRecord, Module, UndefinedName } from "./state.ts";
-import { quote, rangeOf, shorten } from "./syntax.ts";
-import type { Existence, Kind, Occurrence, Problem, ProblemCode, Range, Segment } from "./types.ts";
-import { KINDS } from "./type-info.ts";
+import { formatPath, quote, rangeOf, shorten } from "./syntax.ts";
+import type {
+    Existence,
+    Kind,
+    Occurrence,
+    Problem,
+    ProblemCode,
+    Range,
+    Segment,
+    TypeInfo,
+} from "./types.ts";
+import { KINDS, TypeData, alternatives, writeData } from "./type-info.ts";
+import { summarizeType } from "./write.ts";
 import {
+    Unknown,
     isDeclared,
     isPrimitive,
     kindsOf,
@@ -102,9 +117,8 @@ export class Reporter {
     missing(view: View, segment: Segment, node: KeyComponent, frame: Frame): void {
         if (segment.type === "index") {
             const { length } = view.container;
-            const array =
-                length === undefined ? "each of the arrays" : `an array of length ${length}`;
-            const reason = `Array index ${segment.index} is out of bounds for ${array}`;
+            const items = length === undefined ? "" : `: the array has ${countOf(length, "item")}`;
+            const reason = `Undefined item ${quote(segment.index)}${items}`;
             this.report(frame, "eval.undefined-key", reason, node);
             return;
         }
@@ -114,85 +128,169 @@ export class Reporter {
 
     /** Reports that something cannot be read from a value. */
     mismatch(value: StoredValue, { segment, node }: PathPart, frame: Frame): void {
-        if (segment === undefined) {
-            this.wrongType(node, "Value accessed with a key", "a block", value, frame);
-        } else if (segment.type === "index") {
-            const subject = `Value indexed with ${quote(segment.index)}`;
-            this.wrongType(node, subject, "an array", value, frame);
-        } else {
-            const subject = `Value accessed with ${quote(segment.name)}`;
-            this.wrongType(node, subject, "a block", value, frame);
+        let part = "a key";
+        if (segment !== undefined) {
+            part =
+                segment.type === "index"
+                    ? `item ${quote(segment.index)}`
+                    : `${segment.type} ${quote(segment.name)}`;
         }
+        const reason = `Cannot read ${part} of ${quote(writeKinds(kindsOf(value)))}`;
+        this.report(frame, "eval.type-mismatch", reason, node, "error", isDeclared(value));
     }
 
     wrongType(
         node: { start: number },
-        subject: string,
-        expected: string,
+        kinds: readonly Kind[],
         actual: StoredValue,
         frame: Frame,
     ): void {
-        const reason = `${subject} must be ${expected} but found ${describe(actual)}`;
+        const reason = expected(quote(writeKinds(kinds)), writeFound(actual));
         this.report(frame, "eval.type-mismatch", reason, node, "error", isDeclared(actual));
     }
 }
 
-const KIND_NAMES: Record<Kind, string> = {
-    string: "a string",
-    int: "an int",
-    float: "a float",
-    boolean: "a boolean",
-    null: "null",
-    array: "an array",
-    block: "a block",
-};
+// --- Wording
 
-/** Describes what a value can be, such as `a string or a number`. */
-export function describeKinds(kinds: readonly Kind[]): string {
+/** How many of the allowed values or of the types in a union a message names. */
+const MAX_NAMES = 10;
+/** How long a block type in a union can be to be written with its keys. */
+const MAX_BRANCH = 60;
+/** The details of a type that say nothing about the kind of value that it expects. */
+const LIMITS = ["min", "max", "unique", "strict", "default", "examples"];
+
+/** @param what What it has to be, and `found` what it is, as they are written */
+export function expected(what: string, found: string): string {
+    return `Expected ${what}, found ${found}`;
+}
+
+/** Quotes what is already written as bconf, whose escapes `quote()` would write twice. */
+export function quoteWritten(text: string): string {
+    return quote(text).replaceAll("\\\\", "\\");
+}
+
+/** @returns Kinds as a type, such as `number | string` */
+export function writeKinds(kinds: readonly Kind[]): string {
     if (kinds.length === KINDS.length) {
-        return "a value";
+        return "any";
     }
     const isNumber = kinds.includes("int") && kinds.includes("float");
-    const names = kinds
+    return kinds
         .filter((kind) => !(isNumber && kind === "float"))
-        .map((kind) => (isNumber && kind === "int" ? "a number" : KIND_NAMES[kind]));
-    const last = names.pop() ?? "nothing";
-    return names.length === 0 ? last : `${names.join(", ")} or ${last}`;
+        .map((kind) => (isNumber && kind === "int" ? "number" : kind))
+        .join(" | ");
 }
 
-/** Describes a value for a message. */
-export function describe(value: StoredValue): string {
-    if (!isPrimitive(value) || value === null || typeof value === "string") {
-        return describeKinds(kindsOf(value));
+/** @returns A value in backticks, as bconf writes it, or its kinds if it is not known */
+export function writeFound(value: StoredValue): string {
+    if (value instanceof Unknown) {
+        return quote(writeKinds(value.kinds));
     }
-    return `${kindsOf(value)[0]} (${value instanceof FloatValue ? value.value : value})`;
+    return isPrimitive(value) ? quoteWritten(writeData(value)) : quote(value.kind);
 }
 
-/** Describes an argument by how it is written. */
-export function describeNode(node: Expression | WordNode | undefined): string {
+/** @returns The same for a value as data */
+export function writeFoundData(data: BconfValue): string {
+    if (Array.isArray(data)) {
+        return quote("array");
+    }
+    return data instanceof Map ? quote("block") : quoteWritten(writeData(data));
+}
+
+/** @returns Values such as `"dev" | "prod"` */
+export function writeOptions(values: readonly BconfValue[]): string {
+    return limitNames([...new Set(values.map((value) => writeData(value)))]);
+}
+
+/**
+ * @returns A type in the short notation, such as `int | "auto"`, without the limits that its values
+ *   also have to keep. A union always names its types.
+ */
+export function writeExpected(type: TypeInfo): string {
+    const data = new Map(type.data);
+    LIMITS.forEach((name) => data.delete(name));
+    const plain =
+        data.size === type.data.size ? type : new TypeData(new BlockValue(data), type.isComplete);
+    const text = summarizeType(plain);
+    return text === "union" ? limitNames([...new Set(alternatives(type).map(writeBranch))]) : text;
+}
+
+function writeBranch(type: TypeInfo): string {
+    const text = summarizeType(type);
+    if (type.kind !== "block" || text !== "block" || type.keys.length === 0) {
+        return text;
+    }
+    const keys = type.keys.map(
+        ({ name, isOptional, type: inner }) =>
+            `${formatPath([{ type: "key", name }])} ${isOptional ? "?=" : "="} ${summarizeType(inner)}`,
+    );
+    const written = `{ ${keys.join("; ")} }`;
+    return written.length > MAX_BRANCH ? text : written;
+}
+
+function limitNames(names: readonly string[]): string {
+    const written = names.slice(0, MAX_NAMES).join(" | ");
+    return names.length > MAX_NAMES ? `${written} | ...` : written;
+}
+
+/** @returns Such as `1 item` or `2 items` */
+export function countOf(count: unknown, noun: string): string {
+    return `${String(count)} ${noun}${Number(count) === 1 ? "" : "s"}`;
+}
+
+/** @returns Such as `at least 1 item` or `1 to 3 items`, without a limit that is missing */
+export function writeCounts(min: unknown, max: unknown, noun: string): string {
+    if (max === undefined || max === null) {
+        return `at least ${countOf(min, noun)}`;
+    }
+    if (min === undefined || min === null) {
+        return `at most ${countOf(max, noun)}`;
+    }
+    return Number(min) === Number(max)
+        ? countOf(min, noun)
+        : `${Number(min)} to ${countOf(max, noun)}`;
+}
+
+/** The message for a call that has too few or too many arguments. */
+export function wrongCount(count: number, min: number, max: number): string {
+    let range: string;
+    if (max === Infinity) {
+        range = `at least ${countOf(min, "argument")}`;
+    } else if (max === min + 1) {
+        range = `${min} or ${countOf(max, "argument")}`;
+    } else {
+        range = writeCounts(min, max, "argument");
+    }
+    return expected(range, String(count));
+}
+
+/** @returns Names such as `` `a`, `b`, and `c` `` */
+export function listNames(names: readonly string[]): string {
+    const written = names.slice(0, 5).map(quote);
+    if (names.length > written.length) {
+        written.push(`${names.length - written.length} more`);
+    }
+    const last = written.pop() ?? "";
+    if (written.length < 2) {
+        return written.length === 0 ? last : `${written[0]} and ${last}`;
+    }
+    return `${written.join(", ")}, and ${last}`;
+}
+
+/** @returns An argument as it is written, in backticks, or only its kind if that is long */
+export function writeNode(node: Expression | WordNode | undefined, source: string): string {
     if (node === undefined) {
         return "nothing";
     }
-    switch (node.type) {
-        case "null":
-            return "null";
-        case "word":
-            return `word ${quote(node.text)}`;
-        case "array":
-            return "an array";
-        case "int":
-        case "float":
-        case "boolean":
-            return `${node.type} (${String(node.value)})`;
-        default:
-            return `a ${node.type}`;
+    if (node.type === "word") {
+        return quote(node.text);
     }
-}
-
-/** The rest of a message that starts with the name of a function. */
-export function wrongCount(count: number, min: number, max: number): string {
-    const range = max === Infinity ? `at least ${min}` : min === max ? min : `${min}-${max}`;
-    return `expects ${range} argument(s) but received ${count}`;
+    const { from, to } = rangeOf(node);
+    const text = source.slice(from, to);
+    const isShort = text.length <= 40 && !text.includes("\n");
+    return isShort && node.type !== "block" && node.type !== "array"
+        ? quoteWritten(text)
+        : quote(node.type);
 }
 
 // --- After it was evaluated
@@ -329,7 +427,7 @@ function checkCircular(
             reason:
                 file === module.file
                     ? "A file cannot import itself"
-                    : `Circular import: ${quote(path)} imports this file, directly or through another one`,
+                    : `Circular import of ${quote(path)}`,
             range: rangeOf(node.args[0] ?? node),
             related: [],
         },
@@ -358,7 +456,7 @@ function checkImported(
             severity: "error",
             ...(isReached === "maybe" && { isConditional: true }),
             code: "import.has-errors",
-            reason: `File ${quote(readPath(path, source))} cannot be imported, because it has an error`,
+            reason: `File ${quote(readPath(path, source))} has an error`,
             range: shorten(path, source),
             related: [cause ?? { reason, range, file: imported.file }],
         },
@@ -382,7 +480,6 @@ function findUnknownFunctions({ calls, declared }: Module): Problem[] {
                   severity: "warning",
                   code: type === "directive" ? "eval.unknown-directive" : "eval.unknown-modifier",
                   reason: `Unknown ${type} ${quote(name)}`,
-                  advice: "If your application provides it, describe it with `@declare`",
                   range: { from: start, to: start + name.length },
                   related: [],
               };

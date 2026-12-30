@@ -346,7 +346,7 @@ type InitializationOptions = {
     /** The URLs and hosts that may be downloaded, such as `https://example.com/*`. */
     allowedImports?: unknown;
     /**
-     * What to report the problems of each lint rule as, such as `{ "lint.type-change": "off" }`.
+     * What to report the problems of each lint rule as, such as `{ "lint.already-set": "off" }`.
      * `all` is for the rules that are not listed.
      */
     lint?: unknown;
@@ -378,20 +378,15 @@ function describe(error: unknown): string {
     return error instanceof Error ? (error.stack ?? error.message) : String(error);
 }
 
-const TAGS: Partial<Record<Problem["code"], DiagnosticTag>> = {
-    "lint.deprecated": DiagnosticTag.Deprecated,
-    "lint.unused-variable": DiagnosticTag.Unnecessary,
-    "lint.unused-default": DiagnosticTag.Unnecessary,
-    "lint.unreachable-branch": DiagnosticTag.Unnecessary,
-    "lint.no-effect": DiagnosticTag.Unnecessary,
-};
-
 async function toDiagnostic(
-    { severity, code, reason, advice, range, related }: Problem,
+    { severity, code, reason, advice, range, related, isUnnecessary, isDeprecated }: Problem,
     document: TextDocument,
     load: Load,
 ): Promise<Diagnostic> {
-    const tag = TAGS[code];
+    const tags = [
+        ...(isUnnecessary ? [DiagnosticTag.Unnecessary] : []),
+        ...(isDeprecated ? [DiagnosticTag.Deprecated] : []),
+    ];
     const places = await Promise.all(
         related.map(async (place) => {
             const target = place.file === undefined ? document : await load(place.file);
@@ -409,7 +404,7 @@ async function toDiagnostic(
         code,
         message: advice === undefined ? reason : `${reason}. ${advice}`,
         range: toRange(range, document),
-        ...(tag !== undefined && { tags: [tag] }),
+        ...(tags.length > 0 && { tags }),
         relatedInformation: places.flat(),
     };
 }

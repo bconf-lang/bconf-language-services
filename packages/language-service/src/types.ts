@@ -44,15 +44,20 @@ export type Problem = {
     /** Says what is wrong, but neither where it is nor what to do about it. */
     reason: string;
     /**
-     * What somebody could do about it, or what they probably meant. It is written like `reason`, so
-     * that `${reason}. ${advice}` is a message with both.
+     * What was probably meant, such as ``Did you mean `port`?``. It is written like `reason`, so
+     * that `${reason}. ${advice}` is a message with both. What somebody could do about a problem is
+     * in `fixes`.
      */
     advice?: string;
     /** Empty if there is no text to point at, such as at the end of the source. */
     range: Range;
     related: RelatedPlace[];
-    /** What could be written instead, with the most likely one first. */
+    /** What would solve it, with the most likely one first. */
     fixes?: Fix[];
+    /** Set if the marked text does nothing, so that the document means the same without it. */
+    isUnnecessary?: true;
+    /** Set if the marked text is for something that should no longer be used. */
+    isDeprecated?: true;
 };
 
 /** A change that would solve a problem. It is a guess, so a person has to choose it. */
@@ -75,12 +80,11 @@ export type RelatedPlace = {
 export type LintCode =
     /** A key, value or function that its type or declaration says should no longer be used. */
     | "lint.deprecated"
-    | "lint.type-change"
-    | "lint.overwritten-value"
+    | "lint.already-set"
     | "lint.shadowed-variable"
     | "lint.changed-export"
     | "lint.unused-variable"
-    | "lint.unused-default"
+    | "lint.no-fallback"
     | "lint.variables-only"
     | "lint.variable-in-text"
     | "lint.impossible-condition"
@@ -95,7 +99,16 @@ export type LintCode =
 export type LintOptions = Partial<Record<LintCode | "all", Severity | "off">>;
 
 /** What a rule reports, without what the options decide. */
-export type Finding = Pick<Problem, "reason" | "advice" | "range" | "related">;
+export type Finding = Pick<
+    Problem,
+    "reason" | "advice" | "range" | "related" | "isUnnecessary" | "isDeprecated"
+> & {
+    /**
+     * What would solve it. A function is only called for the problems that get fixes, which not all
+     * do in a document with very many.
+     */
+    fixes?: Fix[] | (() => Fix[]);
+};
 
 export type LintRule = {
     /** What its problems are reported as by default. */

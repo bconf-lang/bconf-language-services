@@ -264,8 +264,8 @@ describe("arguments of built-ins", () => {
         },
     );
 
-    test("marks the modifier that has an argument of the wrong type", async () => {
-        expect(await problems('a = lt(1, "b")')).toEqual(["error eval.type-mismatch lt"]);
+    test("marks the argument of the wrong type", async () => {
+        expect(await problems('a = lt(1, "b")')).toEqual(['error eval.type-mismatch "b"']);
     });
 
     test("checks the items of a spread argument", async () => {
@@ -353,14 +353,57 @@ describe("arguments of built-in directives", () => {
         const actual = await evaluate(source, files);
         const { problems: found } = await analyze(source, files);
         const errors = found.filter(isCertainError);
-        expect(errors.map(({ code, reason, range }) => [code, reason, range.from])).toEqual(
-            actual instanceof BconfError ? [[actual.code, actual.reason, actual.loc?.offset]] : [],
+        // The messages and what they mark are our own.
+        expect(errors.map(({ code }) => code)).toEqual(
+            actual instanceof BconfError ? [actual.code] : [],
         );
     });
 
+    const VERSIONS = 'Expected `"0.7" | "0.7.0" | "0.7.1"`';
+
     test.each([
-        ['$o = { other = env("A") }\n@bconf $o', "only the option `version` is valid"],
-        ['a = @import [env("A")]', "must be a string path but found an array"],
+        ["@bconf", "Expected 1 argument, found 0", "@bconf"],
+        ["@bconf {} {}", "Expected 1 argument, found 2", "@bconf"],
+        ["@bconf 1.0", "Expected `block`, found `1.0`", "1.0"],
+        ["@bconf null", "Expected `block`, found `null`", "null"],
+        ["@bconf foo", "Expected `block`, found `foo`", "foo"],
+        ["@bconf { version = 1.5 }", "Expected `string`, found `1.5`", "1.5"],
+        ['@bconf { version = "0.7"; other = 1 }', "Unknown option `other`", "other"],
+        ['@bconf { version = "0.8" }', `${VERSIONS}, found \`"0.8"\``, '"0.8"'],
+        ["a = @import", "Expected 1 or 2 arguments, found 0", "@import"],
+        ["a = @import foo", "Expected `string`, found `foo`", "foo"],
+        ["a = @import [1]", "Expected `string`, found `array`", "[1]"],
+        ['a = @import "./x.bconf" foo', "Expected `block`, found `foo`", "foo"],
+        ['a = @import "./x.bconf" {} {}', "Expected 1 or 2 arguments, found 3", "@import"],
+        ['a = @import "./x.bconf" { optional = 1 }', "Expected `boolean`, found `1`", "1"],
+        ['a = @import "./x.bconf" { other = 1 }', "Unknown option `other`", "other"],
+        ["@export", "Expected 1 argument, found 0", "@export"],
+        ["@export [1]", "Expected `block`, found `array`", "[1]"],
+        ['@export "a"', 'Expected `block`, found `"a"`', '"a"'],
+        ["@export { a = 1 }", "Only variables can be exported", "a = 1"],
+        ["$a = {}\n@export { $a.b }", "Cannot export a part of a variable", "$a.b"],
+    ])("says what is wrong with %s", async (source, reason, text) => {
+        const { problems: found } = await analyze(source, { "x.bconf": "" });
+        expect(
+            found
+                .filter(isCertainError)
+                .map((problem) => [
+                    problem.reason,
+                    source.slice(problem.range.from, problem.range.to),
+                ]),
+        ).toEqual([[reason, text]]);
+    });
+
+    test("says what option was probably meant", async () => {
+        const { problems: found } = await analyze('@bconf { versio = "0.7" }');
+        expect(found.map(({ reason, advice }) => [reason, advice])).toEqual([
+            ["Unknown option `versio`", "Did you mean `version`?"],
+        ]);
+    });
+
+    test.each([
+        ['$o = { other = env("A") }\n@bconf $o', "Unknown option `other`"],
+        ['a = @import [env("A")]', "Expected `string`, found `array`"],
         ['...@import "./x.bconf" { optional = 1; ...x() }', undefined],
     ])("reports what is certain about %s", async (source, reason) => {
         const { problems: found } = await analyze(source, { "x.bconf": "" });
@@ -472,7 +515,7 @@ describe("unknown modifiers and directives", () => {
     test("are not reported in a branch that is not taken", async () => {
         expect(await problems("a = (false => foo() | false => @bar | 1)")).toEqual([]);
         expect(await problems("a = 1\na ?= foo()")).toEqual([
-            "hint lint.unused-default a ?= foo()",
+            "warning lint.already-set a ?= foo()",
         ]);
     });
 
@@ -626,7 +669,7 @@ describe("imports that cannot be used", () => {
             {
                 severity: "error",
                 code: "import.has-errors",
-                reason: "File `./deep.bconf` cannot be imported, because it has an error",
+                reason: "File `./deep.bconf` has an error",
                 related: [
                     {
                         file: "file:///bad.bconf",

@@ -81,8 +81,18 @@ describe("a string that is not closed in its line", () => {
     });
 
     test("says how to write several lines", () => {
-        const advice = findSyntaxProblems('a = "x\ny\nz"\nb = 1').map((problem) => problem.advice);
-        expect(advice).toEqual(['Use three quotes, as in `"""`']);
+        const fixes = findSyntaxProblems('a = "x\ny\nz"\nb = 1').map((problem) => problem.fixes);
+        expect(fixes).toEqual([
+            [
+                {
+                    title: "Use three quotes",
+                    edits: [
+                        { range: { from: 4, to: 5 }, text: '"""' },
+                        { range: { from: 10, to: 11 }, text: '"""' },
+                    ],
+                },
+            ],
+        ]);
         expect(find('a = "x\ny\nz"\nb = 1')).toEqual([{ reason: SEVERAL_LINES, text: '"x' }]);
         expect(find("a = 'x\ny'")).toEqual([{ reason: SEVERAL_LINES, text: "'x" }]);
     });

@@ -173,11 +173,11 @@ export function explainProblem(
         return reason;
     }
     if (/^https?:/i.test(file) && urlEntry(file) === undefined) {
-        return `${reason}. A URL with a user name or password is never downloaded`;
+        return `${reason} (a URL with a user name or password is never downloaded)`;
     }
     const download = remote.explain(file);
     if (download.blocked !== undefined) {
-        return `${reason}. It redirects to \`${download.blocked}\`, which is not allowed`;
+        return `${reason} (it redirects to \`${download.blocked}\`, which is not allowed)`;
     }
     return download.reason === undefined ? reason : `${reason} (${download.reason})`;
 }

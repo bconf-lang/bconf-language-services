@@ -3,13 +3,15 @@
 
 import { BlockValue, typeOf, type FunctionContext, type ModifierFn } from "bconfjs";
 import * as core from "bconfjs/core";
-import type { ModifierNode } from "bconfjs/tooling";
+import type { Expression, ModifierNode, SpreadNode } from "bconfjs/tooling";
 import { ALWAYS, NEVER, all, createCondition, not, some, type Condition } from "./conditions.ts";
 import type { Evaluation } from "./evaluate.ts";
-import { describe, describeKinds, wrongCount } from "./problems.ts";
+import { partAt } from "./locate.ts";
+import { expected, quoteWritten, writeFound, writeKinds, wrongCount } from "./problems.ts";
 import type { Frame } from "./state.ts";
-import { KINDS } from "./type-info.ts";
-import type { Kind, Parameter, Signature } from "./types.ts";
+import { quote } from "./syntax.ts";
+import { KINDS, writeData } from "./type-info.ts";
+import type { Kind, Parameter, ProblemCode, Signature } from "./types.ts";
 import {
     ANYTHING,
     Container,
@@ -245,9 +247,48 @@ type Context = Pick<FunctionContext, "node" | "env" | "fail">;
 /** Thrown where a modifier fails. There is only one, because creating an error is slow. */
 const FAILED = new Error("The call is wrong");
 
+/** The modifiers that convert their argument, and what to. */
+const CONVERSIONS: ReadonlyMap<string, string> = new Map([
+    ["string", "string"],
+    ["number", "number"],
+    ["int", "int"],
+    ["float", "float"],
+    ["bool", "boolean"],
+]);
+
+/**
+ * Says why a modifier of `bconfjs` failed, although its arguments have the right types.
+ *
+ * @returns The message and the argument that it is about, or `undefined` for what cannot fail
+ */
+function describeFailure(
+    name: string,
+    values: readonly StoredValue[],
+): [string, number | undefined] | undefined {
+    const [first = null, second = null, third] = values;
+    const target = CONVERSIONS.get(name);
+    if (target !== undefined) {
+        return [`Cannot convert ${writeFound(first)} to ${quote(target)}`, 0];
+    }
+    switch (name) {
+        case "trim":
+            return [expected('`"start" | "end" | "both"`', writeFound(second)), 1];
+        case "clamp": {
+            const max = isPrimitive(third ?? null) ? writeData(third as Primitive) : "`max`";
+            return [expected(`a minimum of at most ${quoteWritten(max)}`, writeFound(second)), 1];
+        }
+        case "coalesce":
+            return ["Every argument is `null`", undefined];
+        case "contains":
+            return [expected("`string`", writeFound(second)), 1];
+        default:
+            return undefined;
+    }
+}
+
 /** Calls a built-in modifier, and reports the call if it is wrong. */
 export function callModifier(
-    { reporter, state, budget }: Evaluation,
+    { module, reporter, state, budget }: Evaluation,
     node: ModifierNode,
     args: Arguments,
     frame: Frame,
@@ -261,21 +302,38 @@ export function callModifier(
     // The modifiers only use these parts of a context. The environment is never read, so for `env()`
     // the variable is set, which still checks the arguments.
     const [variable] = values;
+    /** Marks the argument with an index, or the call if it is not known where that is. */
+    const report = (
+        code: ProblemCode,
+        reason: string,
+        index: number | undefined,
+        isAssumed = false,
+    ): void => {
+        const argument =
+            index === undefined
+                ? undefined
+                : partAt<Expression | SpreadNode>(module, node.args, index);
+        reporter.report(frame, code, reason, argument ?? node, "error", isAssumed);
+    };
     const ctx: Context = {
         node,
         env: name === "env" && typeof variable === "string" ? { [variable]: "" } : {},
-        fail: (reason, { code = "eval.custom" } = {}): never => {
-            reporter.report(frame, code, reason, node);
+        fail: (given, { code = "eval.custom" } = {}): never => {
+            const [reason, index] = describeFailure(name, values) ?? [given, undefined];
+            report(code, reason, index);
             throw FAILED;
         },
     };
 
     try {
-        if (!isKnown) {
-            const reportAssumed = (reason: string): void => {
-                reporter.report(frame, "eval.type-mismatch", reason, node, "error", true);
-            };
-            checkArguments(name, signature, values, args.isComplete, ctx, reportAssumed);
+        // A conversion takes any type, and says itself what it cannot convert.
+        const isAnyType = isKnown && CONVERSIONS.has(name);
+        const wrong = findWrong(signature, values, args.isComplete, isAnyType);
+        for (const { code, reason, index, isAssumed = false } of wrong) {
+            report(code, reason, index, isAssumed);
+            if (!isAssumed) {
+                throw FAILED;
+            }
         }
         if (args.isComplete) {
             const { statement } = frame;
@@ -377,36 +435,41 @@ function run(name: string, values: readonly StoredValue[], ctx: Context): Primit
     return modifier(args, ctx as FunctionContext) as Primitive;
 }
 
+type Wrong = {
+    code: ProblemCode;
+    reason: string;
+    /** Which argument it is about, if it is about one. */
+    index: number | undefined;
+    /** Whether it is only wrong if a declaration is right. */
+    isAssumed?: boolean;
+};
+
 /**
- * Checks arguments that are not all known, in the same way as `bconfjs`.
+ * Checks the number and types of arguments in the same way as `bconfjs`, also if not all of them
+ * are known.
  *
  * @param hasAll Whether there are no other arguments
- * @param reportAssumed Called with what is only wrong if a declaration is right
+ * @param isAnyType Whether it takes every type
+ * @yields What is wrong
  */
-function checkArguments(
-    name: string,
+function* findWrong(
     { parameters }: Signature,
     values: readonly StoredValue[],
     hasAll: boolean,
-    ctx: Context,
-    reportAssumed: (reason: string) => void,
-): void {
+    isAnyType: boolean,
+): Iterable<Wrong> {
     const min = parameters.filter(({ isOptional = false }) => !isOptional).length;
     const max = parameters.at(-1)?.isVariadic ? Infinity : parameters.length;
     if (values.length > max || (hasAll && values.length < min)) {
-        ctx.fail(`${name}() ${wrongCount(values.length, min, max)}`, {
-            code: "eval.invalid-argument",
-        });
+        const reason = wrongCount(values.length, min, max);
+        yield { code: "eval.invalid-argument", reason, index: undefined };
     }
-    for (const [index, value] of values.entries()) {
+    for (const [index, value] of isAnyType ? [] : values.entries()) {
         const { kinds } = (parameters[index] ?? parameters.at(-1)) as Parameter;
         if (!shouldBe(value, kinds)) {
-            const reason = `${name}() argument ${index + 1} must be ${describeKinds(kinds)} but found ${describe(value)}`;
-            if (isDeclared(value)) {
-                reportAssumed(reason);
-            } else {
-                ctx.fail(reason, { code: "eval.type-mismatch" });
-            }
+            const reason = expected(quote(writeKinds(kinds)), writeFound(value));
+            const isAssumed = isDeclared(value);
+            yield { code: "eval.type-mismatch", reason, index, isAssumed };
         }
     }
 }

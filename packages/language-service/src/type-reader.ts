@@ -3,29 +3,29 @@
 // entries can be read and traced like any others. `bconfjs` still decides whether a type is valid.
 
 import { BlockValue, type Value as BconfValue } from "bconfjs";
-import {
-    describeMismatch,
-    type ArrayLiteralNode,
-    type BlockLiteralNode,
-    type DirectiveNode,
-    type Expression,
-    type ResolverNode,
-    type SpreadNode,
-    type Statement,
-    type StringLiteralNode,
-    type WordNode,
+import type {
+    ArrayLiteralNode,
+    BlockLiteralNode,
+    DirectiveNode,
+    Expression,
+    ResolverNode,
+    SpreadNode,
+    Statement,
+    StringLiteralNode,
+    WordNode,
 } from "bconfjs/tooling";
 import { sortNames } from "./builtins.ts";
 import type { Evaluation } from "./evaluate.ts";
 import { locateValue, rangeOfSpot, relatedTo } from "./locate.ts";
 import { OccurrenceRecord } from "./present.ts";
-import { describe, describeNode } from "./problems.ts";
-import { checkKinds } from "./schema.ts";
+import { expected, writeFound, writeNode } from "./problems.ts";
+import { checkKinds, describeInvalid, describeWrongKind } from "./schema.ts";
 import type { Frame } from "./state.ts";
+import { closest, suggest } from "./suggest.ts";
 import { quote, rangeOf, shorten } from "./syntax.ts";
 import { isDefault, isSame, readKnown, toType, typeOfType } from "./type-data.ts";
 import { ANY, BUILTIN_TYPES, STRUCTURE, detailsOf, kindOf } from "./type-info.ts";
-import type { Location, Segment, TypeKind } from "./types.ts";
+import type { Location, Problem, Segment, TypeKind } from "./types.ts";
 import {
     ANYTHING,
     createShared,
@@ -49,6 +49,7 @@ import {
     type ReadValue,
     type Result,
     type StoredValue,
+    kindsOf,
 } from "./values.ts";
 
 const UNKNOWN_BLOCK = createShared(["block"]);
@@ -107,14 +108,18 @@ export class SyntaxReader {
         return rest.length === 0 ? type : this.#readDetails(type, rest, node, frame);
     }
 
-    #wrongArgument(expected: string, node: Expression | WordNode | undefined, frame: Frame): void {
-        const reason = `${this.#directive.name}: expected ${expected} but found ${describeNode(node)}`;
+    #wrongArgument(what: string, node: Expression | WordNode | undefined, frame: Frame): void {
+        const reason = expected(what, writeNode(node, this.#evaluation.module.syntax.source));
         const at = node ?? this.#directive;
         this.#evaluation.reporter.report(frame, "eval.invalid-argument", reason, at);
     }
 
+    #report(reason: string, node: { start: number }, frame: Frame): Problem | undefined {
+        return this.#evaluation.reporter.report(frame, "eval.invalid-type", reason, node);
+    }
+
     #invalid(reason: string, node: { start: number }, frame: Frame): Result {
-        this.#evaluation.reporter.report(frame, "eval.invalid-type", reason, node);
+        this.#report(reason, node, frame);
         return { value: UNKNOWN_BLOCK };
     }
 
@@ -158,7 +163,7 @@ export class SyntaxReader {
             const [node, ...rest] = contents;
             const result = this.readArguments(node, rest, frame);
             if (kind !== undefined && STRUCTURE[kind]?.includes("contents") !== true) {
-                const reason = `Expected no contents for ${quote(kind)} but found some`;
+                const reason = `${quote(kind)} cannot have contents`;
                 return this.#invalid(reason, separator, frame);
             }
             entries.set("contents", result);
@@ -190,12 +195,12 @@ export class SyntaxReader {
         }
         // Most likely contents, which need `::` when there are no details.
         if (second === undefined || (second.type === "word" && second.value === null)) {
-            this.#wrongArgument("a block of details after `:`", second, frame);
+            this.#wrongArgument("a block of details", second, frame);
             this.#skip(args.slice(1), frame);
             return undefined;
         }
         if (third !== undefined && !isWord(third, ":")) {
-            this.#wrongArgument("`:` after the details", third, frame);
+            this.#wrongArgument("`:`", third, frame);
             this.#skip(args.slice(1), frame);
             return undefined;
         }
@@ -214,7 +219,7 @@ export class SyntaxReader {
         const result = this.#evaluation.evaluate(node, frame);
         const { value } = result;
         if (!canBe(value, ["block"])) {
-            const reason = `Expected a block of details but found ${describe(value)}`;
+            const reason = expected("`block`", writeFound(value));
             this.#invalid(reason, node, frame);
             return false;
         }
@@ -225,9 +230,14 @@ export class SyntaxReader {
                 const entry = entryOf(view, name, result);
                 if (allowed?.includes(name) === false && entry.exists !== "maybe") {
                     const spot = locateValue(module, view, [name], { expression: node, statement });
-                    const reason = `Expected a detail of ${quote(kind)} but found ${quote(name)}`;
+                    const reason = `Unknown detail ${quote(name)} of ${quote(kind)}`;
                     const range = rangeOfSpot(module, spot, "key") ?? rangeOf(node);
-                    reporter.reportAt(frame, "eval.invalid-type", reason, range);
+                    const problem = reporter.reportAt(frame, "eval.invalid-type", reason, range);
+                    const similar = closest(name, allowed);
+                    const isWritten = module.syntax.source.slice(range.from, range.to) === name;
+                    if (problem !== undefined && similar !== undefined && isWritten) {
+                        suggest(problem, similar);
+                    }
                     return false;
                 }
                 const [mismatch] =
@@ -240,12 +250,9 @@ export class SyntaxReader {
                 if (mismatch !== undefined) {
                     const spot = locateValue(module, view, [name], { expression: node, statement });
                     const range = rangeOfSpot(module, spot, "value") ?? rangeOf(node);
-                    reporter.reportAt(
-                        frame,
-                        "eval.invalid-type",
-                        describeMismatch(mismatch),
-                        range,
-                    );
+                    const types = detailsOf(kind as TypeKind).typesOf(name);
+                    const reason = describeWrongKind(types, kindsOf(entry.value));
+                    reporter.reportAt(frame, "eval.invalid-type", reason, range);
                     return false;
                 }
                 const before = entries.get(name);
@@ -285,8 +292,13 @@ export class SyntaxReader {
                     return this.#create([["kind", { value: node.text }]], node, frame);
                 }
                 if (node.value === null) {
-                    const reason = `Expected the name of a built-in type but found ${describeNode(node)}`;
-                    return this.#invalid(reason, node, frame);
+                    const reason = `Unknown type ${quote(node.text)}`;
+                    const similar = closest(node.text, BUILTIN_TYPES.keys());
+                    const problem = this.#report(reason, node, frame);
+                    if (problem !== undefined && similar !== undefined) {
+                        suggest(problem, similar);
+                    }
+                    return { value: UNKNOWN_BLOCK };
                 }
                 return this.#stand(this.#evaluation.evaluate(node, frame), node, frame);
             }
@@ -355,7 +367,7 @@ export class SyntaxReader {
             this.#evaluation.reporter.reportAt(
                 frame,
                 "eval.invalid-type",
-                describeMismatch(type),
+                describeInvalid(type.data, type),
                 rangeOfSpot(module, spot, "value") ?? rangeOf(node),
             );
             return { value: UNKNOWN_BLOCK };
@@ -405,8 +417,7 @@ export class SyntaxReader {
         let isValid = true;
         for (const { condition, value } of branches) {
             if (condition !== undefined && isValid) {
-                const reason =
-                    "Expected a branch without a condition but found one with a condition";
+                const reason = "A union branch cannot have a condition";
                 this.#invalid(reason, condition, frame);
                 this.#skip([condition], frame);
                 isValid = false;
@@ -468,8 +479,7 @@ export class SyntaxReader {
         let isValid = true;
         for (const item of node.values) {
             if (contents?.value !== null && !(contents?.value instanceof Unknown) && isValid) {
-                const reason =
-                    "Expected nothing after a spread of a type with contents but found more";
+                const reason = "Nothing can follow a spread of a type with contents";
                 this.#invalid(reason, item, frame);
                 isValid = false;
             }
@@ -529,7 +539,7 @@ export class SyntaxReader {
         const view = value instanceof Container ? this.#evaluation.state.view(value) : value;
         const { value: actual } = lookup(view, { type: "key", name: "kind" });
         if (typeof actual === "string" && actual !== kind) {
-            const reason = `Expected a type of the kind \`${kind}\` but found ${quote(actual)}`;
+            const reason = expected(`a type of kind ${quote(kind)}`, quote(actual));
             this.#invalid(reason, source, frame);
             return { view: undefined, isValid: false };
         }
@@ -633,11 +643,7 @@ export class SyntaxReader {
                     : statement.value === null
                       ? "a key without a type"
                       : "a key path";
-            this.#invalid(
-                `Expected a single key and its type but found ${found}`,
-                statement,
-                frame,
-            );
+            this.#invalid(expected("a key with a type", found), statement, frame);
             return false;
         }
 
@@ -677,7 +683,7 @@ export class SyntaxReader {
             return true;
         }
         if (statement.op === "?=") {
-            this.#invalid("Expected `=` after a pattern key but found `?=`", statement, frame);
+            this.#invalid(expected("`=`", "`?=`"), statement, frame);
             return false;
         }
         const pattern = new Container("block");
@@ -789,15 +795,14 @@ export class SyntaxReader {
             } else if (isPrimitive(value)) {
                 add(String(value));
             } else if (value.kind === "array") {
-                const reason = `Expected a type or primitive in a key but found ${describe(value)}`;
+                const reason = expected("a type or a primitive", writeFound(value));
                 reporter.report(frame, "eval.type-mismatch", reason, chunk);
                 isKnown = false;
             } else {
                 const type = this.#stand(result, node, frame);
                 const { data, isComplete: isTypeKnown } = typeOfType(type.value);
                 if (isTypeKnown && !onlyMatchesStrings(data)) {
-                    const reason =
-                        "Expected a type that only matches strings in a key but found another";
+                    const reason = "A type in a key must only match strings";
                     this.#invalid(reason, chunk, frame);
                 }
                 isKnown &&= isTypeKnown && onlyMatchesStrings(data);
@@ -805,7 +810,7 @@ export class SyntaxReader {
             }
         }
         if (isKnown && parts.length === 0) {
-            const reason = "Quoted key cannot resolve to an empty string";
+            const reason = "A key cannot be an empty string";
             reporter.report(frame, "eval.invalid-key", reason, key);
             return undefined;
         }
@@ -851,7 +856,7 @@ export class SyntaxReader {
             const spot = locateValue(module, view, type.path);
             const source = rangeOfSpot(module, spot, "value");
             const isInherited = inherited.has(type.path[0] ?? "");
-            const reason = describeMismatch(type);
+            const reason = describeInvalid(type.data, type);
             const problem = reporter.reportAt(
                 frame,
                 "eval.invalid-type",

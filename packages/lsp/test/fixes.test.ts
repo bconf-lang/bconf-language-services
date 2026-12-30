@@ -46,7 +46,7 @@ test("offers what could be written instead", async () => {
     );
 
     const titles = (await actions(opened, [name!, unknown!])).map(({ title }) => title);
-    expect(titles).toEqual(["Change to $port", "Change to lower"]);
+    expect(titles).toEqual(["Change to $port", "Change to lower", "Declare lowr"]);
     expect(initialized.capabilities.codeActionProvider).toEqual({ codeActionKinds: ["quickfix"] });
 });
 

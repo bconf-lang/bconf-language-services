@@ -156,15 +156,13 @@ describe("the server", () => {
         };
 
         expect(list(await open(text))).toEqual([
-            "2 lint.type-change ",
-            "4 lint.unused-default 1",
-            "3 lint.variables-only ",
+            "2 lint.already-set ",
+            "2 lint.already-set 1",
+            "2 lint.variables-only ",
             "2 lint.unused-variable 1",
         ]);
         const lint = {
-            "lint.type-change": "off",
-            "lint.overwritten-value": "off",
-            "lint.unused-default": "error",
+            "lint.already-set": "error",
             "lint.variables-only": "off",
             // These are ignored.
             "lint.unused-variable": "loud",
@@ -172,12 +170,13 @@ describe("the server", () => {
             constructor: "off",
         };
         expect(await change({ bconf: { lint } })).toEqual([
-            "1 lint.unused-default 1",
+            "1 lint.already-set ",
+            "1 lint.already-set 1",
             "2 lint.unused-variable 1",
         ]);
         expect(
-            await change({ bconf: { lint: { all: "off", "lint.type-change": "info" } } }),
-        ).toEqual(["3 lint.type-change "]);
+            await change({ bconf: { lint: { all: "off", "lint.already-set": "info" } } }),
+        ).toEqual(["3 lint.already-set ", "3 lint.already-set 1"]);
         expect(await change({ bconf: { lint: "off" } })).toHaveLength(4);
     });
 

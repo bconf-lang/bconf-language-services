@@ -2,6 +2,7 @@
 
 import { BUILTIN_MODIFIERS } from "./builtins.ts";
 import { BUILTIN_DIRECTIVES } from "./directives.ts";
+import { declareFix, type Usage } from "./fixes.ts";
 import type { Module, Scope, UndefinedName } from "./state.ts";
 import { quote } from "./syntax.ts";
 import type { Fix, Problem, Range, Segment } from "./types.ts";
@@ -68,9 +69,12 @@ export function changeTo(text: string, range: Range): Fix {
 }
 
 /** Adds the name that was probably meant to a problem. */
-export function suggest(problem: Problem, name: string, range = problem.range): void {
-    const question = `Did you mean ${quote(name)}?`;
-    problem.advice = problem.advice === undefined ? question : `${question} ${problem.advice}`;
+export function suggest(
+    problem: Pick<Problem, "advice" | "range" | "fixes">,
+    name: string,
+    range = problem.range,
+): void {
+    problem.advice = `Did you mean ${quote(name)}?`;
     problem.fixes = [changeTo(name, range)];
 }
 
@@ -123,7 +127,8 @@ function findFunctions({ declared }: Module): string[] {
 
 function explainFunction(problem: Problem, functions: readonly string[], module: Module): void {
     const { from, to } = problem.range;
-    const name = module.syntax.source.slice(from, to);
+    const { source, document } = module.syntax;
+    const name = source.slice(from, to);
     const similar = closest(
         name,
         functions.filter((other) => other.startsWith("@") === name.startsWith("@")),
@@ -131,6 +136,24 @@ function explainFunction(problem: Problem, functions: readonly string[], module:
     if (similar !== undefined) {
         suggest(problem, similar);
     }
+    const type = name.startsWith("@") ? "directive" : "modifier";
+    const bare = type === "directive" ? name.slice(1) : name;
+    if (isPlain(bare)) {
+        const fix = declareFix(source, document, type, bare, usageOf(name, module));
+        problem.fixes = [...(problem.fixes ?? []), fix];
+    }
+}
+
+/** @returns How all the calls of a function that is not built in are written */
+function usageOf(name: string, { customCalls }: Module): Usage {
+    const calls = customCalls.filter(({ node }) => node.name === name);
+    const args = calls.flatMap<{ type: string; value?: unknown }>(({ node }) => node.args);
+    const hasWords = args.some((arg) => arg.type === "word" && arg.value === null);
+    return {
+        arguments: args.length === 0 ? "none" : hasWords ? "words" : "values",
+        isStatement: calls.some(({ isStatement }) => isStatement),
+        isValue: calls.some(({ isStatement }) => !isStatement),
+    };
 }
 
 function explainName(undefinedName: UndefinedName, module: Module): void {
@@ -168,7 +191,7 @@ function explainVariable(
     for (const { container } of scopes) {
         const variable = container.variables.get(name)?.variable;
         if (variable !== undefined && variable.range.from >= problem.range.from) {
-            const reason = `${quote(name)} is only declared here`;
+            const reason = `${quote(name)} is declared later`;
             problem.related.push({ reason, range: variable.range });
             return;
         }
@@ -185,7 +208,15 @@ function explainVariable(
     }
     if (owner !== undefined) {
         // `ref()` cannot read a block before all of it was evaluated.
-        problem.reason += `. ${quote(key)} is a key, and only variables can be used here`;
+        const view = new View(owner.container, time);
+        const definition = lookup(view, { type: "key", name: key }).slot?.definition;
+        if (definition !== undefined) {
+            problem.related.push({
+                reason: `${quote(key)} is a key, not a variable`,
+                range: definition.range,
+                ...(definition.file !== module.file && { file: definition.file }),
+            });
+        }
         return;
     }
 
@@ -204,7 +235,7 @@ function explainVariable(
 
     const hidden = module.variables.find((variable) => variable.name === name);
     if (hidden !== undefined) {
-        const reason = `${quote(name)} is declared here, and only exists in this block`;
+        const reason = `${quote(name)} only exists in this block`;
         problem.related.push({ reason, range: hidden.range });
     }
 }
@@ -215,7 +246,7 @@ function suggestReference(problem: Problem, name: string, { syntax }: Module): v
     const [rest = ""] = /^(?:\.[\p{L}\p{N}_-]+)*/u.exec(syntax.source.slice(to, to + 1000)) ?? [];
     const target = name + rest;
     const call = `ref("${target}")`;
-    problem.advice = `Use ${quote(call)} to read the key ${quote(name)}`;
+    problem.advice = `Did you mean ${quote(call)}?`;
     // `ref()` cannot be a part of a longer path.
     if (!/[.[]/.test(syntax.source[to + rest.length] ?? "")) {
         problem.fixes = [changeTo(call, { from, to: to + rest.length })];

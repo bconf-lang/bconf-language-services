@@ -2,20 +2,27 @@
 // document is evaluated, so every mistake in one is a conditional error.
 
 import { BlockValue, type Value as BconfValue } from "bconfjs";
-import {
-    describeMismatch,
-    type DirectiveNode,
-    type Expression,
-    type ModifierNode,
-    type SpreadNode,
-    type WordNode,
+import type {
+    DirectiveNode,
+    Expression,
+    ModifierNode,
+    SpreadNode,
+    WordNode,
 } from "bconfjs/tooling";
 import type { Arguments } from "./builtins.ts";
 import type { Evaluation } from "./evaluate.ts";
-import { locateValue, partAt, rangeOfSpot, relatedTo } from "./locate.ts";
-import { describe, describeNode, wrongCount } from "./problems.ts";
-import { check } from "./schema.ts";
+import { locateValue, partAt, rangeOfSpot } from "./locate.ts";
+import {
+    expected,
+    quoteWritten,
+    writeExpected,
+    writeFound,
+    writeNode,
+    wrongCount,
+} from "./problems.ts";
+import { check, describeDeprecated, isUnknownKey, reportFindings } from "./schema.ts";
 import type { Frame, Module } from "./state.ts";
+import { MAX_SUGGESTIONS, closest, suggest } from "./suggest.ts";
 import { quote, rangeOf, shorten } from "./syntax.ts";
 import { isSame, readKnown, toType, typeOfType } from "./type-data.ts";
 import { ANY, DECLARATION_DETAILS, TypeData } from "./type-info.ts";
@@ -83,12 +90,17 @@ export function readDeclaration(evaluation: Evaluation, node: DirectiveNode, out
     const { module, reporter } = evaluation;
     const frame = { ...outer, isDeclaration: true, isType: true };
     const [kind, name, ...rest] = node.args;
-    const fail = (expected: string, at: Expression | WordNode | undefined): void => {
-        const reason = `${node.name}: expected ${expected} but found ${describeNode(at)}`;
-        reporter.report(frame, "eval.invalid-argument", reason, at ?? node);
+    const fail = (what: string, at: Expression | WordNode | undefined): Problem | undefined => {
+        const reason = expected(what, writeNode(at, module.syntax.source));
+        return reporter.report(frame, "eval.invalid-argument", reason, at ?? node);
     };
     if (kind?.type !== "word" || (kind.text !== "modifier" && kind.text !== "directive")) {
-        fail("`modifier` or `directive`", kind);
+        const problem = fail("`modifier` or `directive`", kind);
+        const similar =
+            kind?.type === "word" ? closest(kind.text, ["modifier", "directive"]) : undefined;
+        if (problem !== undefined && similar !== undefined) {
+            suggest(problem, similar);
+        }
         return;
     }
     if (name?.type !== "word" || !NAME.test(name.text)) {
@@ -119,7 +131,8 @@ export function readDeclaration(evaluation: Evaluation, node: DirectiveNode, out
         both(other.isReached, "yes") === "yes" &&
         !isSame(toData(other), toData(declaration))
     ) {
-        const reason = `The ${kind.text} ${quote(name.text)} is already declared in another way`;
+        const word = kind.text === "modifier" ? "Modifier" : "Directive";
+        const reason = `${word} ${quote(name.text)} is already declared differently`;
         const problem = reporter.report(frame, "eval.invalid-type", reason, name);
         const isHere = other.file === module.file;
         problem?.related.push({
@@ -175,7 +188,7 @@ function readDetails(
     const [first, ...rest] = parts.contents;
     const contents = parts.separator && typeOfType(reader.readArguments(first, rest, frame).value);
     if (!canBe(value, ["block"])) {
-        const reason = `Expected a block of details but found ${describe(value)}`;
+        const reason = expected("`block`", writeFound(value));
         reporter.report(frame, "eval.invalid-type", reason, parts.details as Expression);
         return UNKNOWN_DETAILS;
     }
@@ -192,17 +205,25 @@ function readDetails(
         reporter.reportAt(frame, "eval.invalid-type", reason, range);
         isValid = false;
     };
-    const expected = { data: DECLARATION_DETAILS[kind].data, isComplete: true };
-    for (const finding of check(module, view, expected, budget)) {
-        const { path, isAboutKey, isAssumed } = finding;
-        if (isAssumed) {
-            continue;
+    const wanted = { data: DECLARATION_DETAILS[kind].data, isComplete: true };
+    const start = { expression: parts.details, statement: frame.statement };
+    const findings = check(module, view, wanted, budget, start).filter(
+        ({ isAssumed }) => !isAssumed,
+    );
+    for (const finding of findings) {
+        const [found] = reportFindings(module, [finding], rangeOf(directive), MAX_SUGGESTIONS);
+        const { reason = "", range = rangeOf(directive), advice, fixes } = found ?? {};
+        const isDetail = finding.path.length === 1 && isUnknownKey(finding);
+        const problem = reporter.reportAt(
+            frame,
+            "eval.invalid-type",
+            isDetail ? `Unknown detail ${quote(finding.path[0])} of ${quote(kind)}` : reason,
+            range,
+        );
+        if (problem !== undefined) {
+            Object.assign(problem, advice && { advice }, fixes && { fixes });
         }
-        const isDetail = isAboutKey && path.length === 1;
-        const reason = isDetail
-            ? `Expected a detail of ${quote(kind)} but found ${quote(path[0])}`
-            : describeMismatch(finding);
-        report(reason, path, isAboutKey ? "key" : "value");
+        isValid = false;
     }
     if (!isValid) {
         return UNKNOWN_DETAILS;
@@ -260,11 +281,7 @@ function readDetails(
 
     const returns = readType(view, "returns");
     if (kind === "modifier" && returns.isComplete && returns.data.get("kind") === "void") {
-        report(
-            "A modifier always produces a value, so it cannot return `void`",
-            ["returns"],
-            "value",
-        );
+        report("A modifier cannot return `void`", ["returns"], "value");
     }
     const returnType = new TypeData(returns.data, returns.isComplete);
     const description = read(view, "desc");
@@ -324,6 +341,7 @@ export function resolveCalls(module: Module): void {
 /** Compares the calls of declared functions with their declarations. */
 export function checkCalls(module: Module, budget: Budget): Problem[] {
     const { customCalls, declared, syntax } = module;
+    let fixable = MAX_SUGGESTIONS;
     return customCalls.flatMap((call) => {
         const declaration = declared.get(declarationKey(call.node));
         // While a call is written, the parser adds what is missing.
@@ -336,7 +354,9 @@ export function checkCalls(module: Module, budget: Budget): Problem[] {
         ) {
             return [];
         }
-        return checkCall(module, call, declaration, budget);
+        const problems = checkCall(module, call, declaration, budget, fixable);
+        fixable -= problems.length;
+        return problems;
     });
 }
 
@@ -345,6 +365,7 @@ function checkCall(
     { node, args, time, statement, isStatement }: CustomCall,
     { signature, isDiscardable }: FunctionDeclaration,
     budget: Budget,
+    fixable: number,
 ): Problem[] {
     const { source } = module.syntax;
     const { parameters, returns, returnType, description, isDeprecated } = signature;
@@ -373,7 +394,7 @@ function checkCall(
     const max = parameters.at(-1)?.isVariadic === true ? Infinity : parameters.length;
     const { length } = args.results;
     if (length > max || (args.isComplete && length < min)) {
-        const reason = `${label} ${wrongCount(length, min, max)}`;
+        const reason = wrongCount(length, min, max);
         add("eval.invalid-argument", reason, shorten(node, source));
     }
 
@@ -389,25 +410,24 @@ function checkCall(
                 continue;
             }
             if (arg.value === null) {
-                const reason = `Expected ${type.kind === "union" ? "a value that matches one of the types" : nameOf(type)} but found ${describeNode(arg)}`;
+                const what = quoteWritten(writeExpected(type));
+                const reason = expected(what, writeNode(arg, source));
                 add("eval.type-mismatch", reason, rangeOf(arg));
                 continue;
             }
         }
         const read = value instanceof Container ? new View(value, time) : value;
         if (type.kind === "word") {
-            const reason = `Expected a word but found ${describe(read)}`;
+            const reason = expected("`word`", writeFound(read));
             add("eval.type-mismatch", reason, shorten(arg ?? node, source));
             continue;
         }
         const start = { expression: arg, statement };
-        for (const finding of check(module, read, type, budget, start)) {
-            const { spot, isAboutKey } = finding;
-            const range = rangeOfSpot(module, spot, isAboutKey ? "key" : "value");
-            const reason = describeMismatch(finding);
-            add("eval.type-mismatch", reason, range ?? shorten(node, source)).related.push(
-                ...relatedTo(spot),
-            );
+        const findings = check(module, read, type, budget, start);
+        const fallback = shorten(node, source);
+        const left = fixable - problems.length;
+        for (const { isAssumed: _, ...found } of reportFindings(module, findings, fallback, left)) {
+            Object.assign(add("eval.type-mismatch", found.reason, found.range), found);
         }
     }
 
@@ -419,13 +439,18 @@ function checkCall(
         returns.length > 0 &&
         !canReturnNothing(returnType)
     ) {
-        const reason = `${label} has a result, so it can only be used as a value`;
+        const reason = `The result of ${quote(label)} is not used`;
         add("eval.invalid-argument", reason, shorten(node, source));
     }
     if (isDeprecated === true) {
-        const reason = `${quote(label)} is deprecated${description === "" ? "" : `: ${description}`}`;
-        const range = { from: node.start, to: node.start + node.name.length };
-        problems.push({ severity: "hint", code: "lint.deprecated", reason, range, related: [] });
+        problems.push({
+            severity: "warning",
+            code: "lint.deprecated",
+            reason: describeDeprecated(quote(label), description),
+            isDeprecated: true,
+            range: { from: node.start, to: node.start + node.name.length },
+            related: [],
+        });
     }
     return problems;
 }
@@ -437,8 +462,4 @@ function takesWords(type: TypeInfo): boolean {
 
 function canReturnNothing(type: TypeInfo): boolean {
     return type.kind === "void" || type.kind === "any" || type.branches.some(canReturnNothing);
-}
-
-function nameOf({ kind, values }: TypeInfo): string {
-    return values === undefined ? `a value of the type ${quote(kind)}` : "another value";
 }
