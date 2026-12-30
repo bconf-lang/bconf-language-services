@@ -183,8 +183,10 @@ jobs:
                   GH_REPO: ${{ github.repository }}
                   PACKAGES: ${{ needs.plan.outputs.packages }}
               run: |
-                  # The PR has the notes of every package, each below its title.
-                  gh pr list --head release --state merged --limit 1 --json body --jq '.[].body' \
+                  # The PR has the notes of every package, each below its title. A fork can have a branch
+                  # with this name too.
+                  gh pr list --head release --state merged --json body,isCrossRepository \
+                      --jq 'map(select(.isCrossRepository | not))[0].body // ""' \
                       | tr -d '\r' > release.md
                   jq --compact-output '.[]' <<< "$PACKAGES" > list.txt
                   while read -r package; do

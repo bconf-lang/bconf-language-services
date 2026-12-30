@@ -38,7 +38,9 @@ jobs:
                   GH_TOKEN: ${{ github.token }}
               run: |
                   pnpm version --recursive
-                  number=$(gh pr list --head release --state open --json number --jq '.[].number')
+                  # A fork can have a branch with this name too.
+                  number=$(gh pr list --head release --state open --json number,isCrossRepository \
+                      --jq '.[] | select(.isCrossRepository | not) | .number')
                   if git diff --quiet -- "*package.json"; then
                       echo "Nothing to release" >> "$GITHUB_STEP_SUMMARY"
                       if [ -n "$number" ]; then gh pr close "$number"; fi

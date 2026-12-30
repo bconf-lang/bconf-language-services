@@ -17,7 +17,7 @@ jobs:
     changes:
         name: Change files
         # The PR of release.yml has used them.
-        if: github.head_ref != 'release'
+        if: github.head_ref != 'release' || github.event.pull_request.head.repo.fork
         runs-on: ubuntu-latest
         timeout-minutes: 5
         steps:
