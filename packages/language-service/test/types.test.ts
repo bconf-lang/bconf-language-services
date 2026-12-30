@@ -515,7 +515,7 @@ $Config = @type { servers = @type array :: $Server }
             "@schema { a ?= @type int : { deprecated }; b ?= @type int }\na = 1",
         );
         expect(analysis.problems.map((p) => [p.severity, p.code])).toEqual([
-            ["hint", "lint.deprecated"],
+            ["warning", "lint.deprecated"],
         ]);
     });
 });
@@ -667,7 +667,7 @@ describe("declarations", () => {
     test("hints at the use of something deprecated", async () => {
         const analysis = await analyze("@declare modifier old : { deprecated }\na = old()");
         expect(listProblems(analysis).map((p) => p.split(" ").slice(0, 2))).toEqual([
-            ["hint", "lint.deprecated"],
+            ["warning", "lint.deprecated"],
         ]);
     });
 });

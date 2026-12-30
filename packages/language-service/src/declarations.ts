@@ -444,7 +444,7 @@ function checkCall(
     }
     if (isDeprecated === true) {
         problems.push({
-            severity: "hint",
+            severity: "warning",
             code: "lint.deprecated",
             reason: describeDeprecated(quote(label), description),
             isDeprecated: true,

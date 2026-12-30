@@ -97,8 +97,8 @@ const { steps } = analysis.trace(occurrence);
 The problems include the ones of the [lint rules](https://github.com/bconf-lang/bconf-language-services/tree/main/packages/lsp#lint-rules), which a workspace has options for:
 
 ```js
-new Workspace(host, { lint: { "lint.type-change": "off" } });
-workspace.setLint({ "lint.type-change": "error" }); // Returns the files to analyze again
+new Workspace(host, { lint: { "lint.already-set": "off" } });
+workspace.setLint({ "lint.already-set": "error" }); // Returns the files to analyze again
 ```
 
 The rules only use what an analysis has, so your own rules can do the same. `LINT_RULES` has the built-in

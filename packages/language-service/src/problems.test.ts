@@ -515,7 +515,7 @@ describe("unknown modifiers and directives", () => {
     test("are not reported in a branch that is not taken", async () => {
         expect(await problems("a = (false => foo() | false => @bar | 1)")).toEqual([]);
         expect(await problems("a = 1\na ?= foo()")).toEqual([
-            "hint lint.unused-default a ?= foo()",
+            "warning lint.already-set a ?= foo()",
         ]);
     });
 

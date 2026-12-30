@@ -315,8 +315,8 @@ describe("schemas", () => {
 a = (${A} => 1 | 2)
 b = (${A} => { c = 1 } | {})`;
         expect(listProblems(await analyze(source))).toEqual([
-            "hint lint.deprecated a",
-            "hint lint.deprecated c",
+            "warning lint.deprecated a",
+            "warning lint.deprecated c",
         ]);
     });
 });

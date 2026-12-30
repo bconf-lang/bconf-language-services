@@ -5,16 +5,15 @@ import { APP, analyze, createHost, listProblems } from "../test/helpers.ts";
 type Files = Record<string, string>;
 
 const UNUSED = "lint.unused-variable";
-const TYPE = "lint.type-change";
+const SET = "lint.already-set";
 const EMPTY = "lint.variables-only";
-const DEFAULT = "lint.unused-default";
-const OVERWRITTEN = "lint.overwritten-value";
 const SHADOWED = "lint.shadowed-variable";
 const EXPORT = "lint.changed-export";
 const TEXT = "lint.variable-in-text";
 const CONDITION = "lint.impossible-condition";
 const BRANCH = "lint.unreachable-branch";
 const NOTHING = "lint.no-effect";
+const FALLBACK = "lint.no-fallback";
 
 const BASE = { "base.bconf": 'port = 80\nname = "a"\nserver.host = "h"\nserver.port = 1' };
 
@@ -24,6 +23,22 @@ async function report(code: LintCode, source: string, files?: Files): Promise<st
     return problems
         .filter((problem) => problem.code === code)
         .map(({ range }) => source.slice(range.from, range.to));
+}
+
+/**
+ * Like `report()`, in a document that can read any path, so that no value is certainly unused and
+ * only a change of the type is reported.
+ */
+async function reportChange(source: string, files?: Files): Promise<string[]> {
+    return report(SET, `${source}\nunknown = ref(env('R'))`, files);
+}
+
+/** The problems of a document, with only the titles of their fixes. */
+async function problemsOf(source: string): Promise<unknown[]> {
+    const { problems } = await analyze(source);
+    return problems.map((problem) =>
+        Object.assign({}, problem, { fixes: problem.fixes?.map(({ title }) => title) }),
+    );
 }
 
 /** What a rule says about a document that it reports one thing in. */
@@ -94,16 +109,15 @@ describe("unused variables", () => {
 });
 
 describe("a change of the type", () => {
-    test("says what the type was and where the key is set first", async () => {
-        const { problems } = await analyze("port = 80\nport = { http = 80 }");
-        expect(problems).toEqual([
+    test("says where the key is set first", async () => {
+        expect(await problemsOf("port = 80\nx = ref('port')\nport = { http = 80 }")).toEqual([
             {
                 severity: "warning",
-                code: TYPE,
-                reason: "`port` was an int, and this replaces it with a block",
-                advice: "Use another name if both are needed",
-                range: { from: 10, to: 14 },
+                code: SET,
+                reason: "`port` is already set",
+                range: { from: 26, to: 30 },
                 related: [{ reason: "It is set here first", range: { from: 0, to: 4 } }],
+                fixes: ["Ignore this lint.already-set problem"],
             },
         ]);
     });
@@ -120,17 +134,14 @@ describe("a change of the type", () => {
         ["$b = 1\na = $b\na = [$b]", "a"],
         // The kind is known, also if the value is not.
         ["a = env('A')\na = { b = 1 }", "a"],
-        ["$b = { c = 1 }\na = { ...$b; c = {} }", "c"],
         ["a = foo({ b = 1; b = {} })", "b"],
     ])("is reported in %j", async (source, marked) => {
-        expect(await report(TYPE, source)).toEqual([marked]);
+        expect(await reportChange(source)).toEqual([marked]);
     });
 
-    test("is reported for a key from another file", async () => {
+    test("is not reported for a key from another file, which is meant to be changed", async () => {
         const source = '...@import "./base.bconf"\nport = { http = 80 }\nserver.host = 1';
-        expect(await report(TYPE, source, BASE)).toEqual(["port", "server.host"]);
-        const { problems } = await analyze(source, BASE);
-        expect(problems.flatMap(({ related }) => related)).toEqual([]);
+        expect(await reportChange(source, BASE)).toEqual([]);
     });
 
     test.each([
@@ -149,7 +160,7 @@ describe("a change of the type", () => {
         ["a branch that is not taken", "a = (false => { b = 1; b = {} } | 1)"],
         ["a branch that may not be taken", "a = (foo() => { b = 1; b = {} } | 1)"],
         ["a type", "a = @type { b = 1; b = {} }\n@declare modifier foo { b = 1; b = {} }"],
-        ["a default", "a = 1\na ?= {}"],
+        ["a key from a spread", "$b = { c = 1 }\na = { ...$b; c = {} }"],
         ["a name that is still being written", "port = 80\nport"],
         ["a value that is still being written", "port = 80\nport = {"],
         ["a block that is not closed", "a = {\n port = 80\n\nport = {}"],
@@ -157,12 +168,12 @@ describe("a change of the type", () => {
         ["the same key of another block", "a = { b = 1 }\nc = { b = {} }\nb = 'x'"],
         ["a variable of another block", "$a = 1\nb = { $a = {}; c = $a }\nd = $a"],
     ])("is not reported for %s", async (_name, source) => {
-        expect(await report(TYPE, source)).toEqual([]);
+        expect(await reportChange(source)).toEqual([]);
     });
 
     test("is not reported if the import is not loaded", async () => {
         const source = '...@import "https://example.com/a.bconf"\nport = {}';
-        expect(await report(TYPE, source)).toEqual([]);
+        expect(await report(SET, source)).toEqual([]);
     });
 });
 
@@ -170,9 +181,7 @@ describe("a block with only variables", () => {
     test("is reported at its first line", async () => {
         const source = "a = {\n    $b = 1\n    $c = $b\n}";
         expect(await report(EMPTY, source)).toEqual(["{"]);
-        expect(await reason(EMPTY, source)).toBe(
-            "This block only has variables, so its value is an empty block",
-        );
+        expect(await reason(EMPTY, source)).toBe("This block has no keys");
     });
 
     test.each([
@@ -211,14 +220,15 @@ describe("a block with only variables", () => {
 
 describe("a default that is never used", () => {
     test("says where the key is set", async () => {
-        const { problems } = await analyze("port = 80\nport ?= 8080");
-        expect(problems).toEqual([
+        expect(await problemsOf("port = 80\nport ?= 8080")).toEqual([
             {
-                severity: "hint",
-                code: DEFAULT,
-                reason: "`port` is always set already, so this default is never used",
+                severity: "warning",
+                code: SET,
+                reason: "`port` is already set",
                 range: { from: 10, to: 22 },
                 related: [{ reason: "It is set here first", range: { from: 0, to: 4 } }],
+                isUnnecessary: true,
+                fixes: ["Remove this default", "Ignore this lint.already-set problem"],
             },
         ]);
     });
@@ -234,7 +244,7 @@ describe("a default that is never used", () => {
         ["a = 1\n...foo()\na ?= 2", "a ?= 2"],
         ["a = (true => { b = 1; b ?= 2 } | 1)", "b ?= 2"],
     ])("is reported in %j", async (source, marked) => {
-        expect(await report(DEFAULT, source)).toEqual([marked]);
+        expect(await report(SET, source)).toEqual([marked]);
     });
 
     test.each([
@@ -253,8 +263,9 @@ describe("a default that is never used", () => {
         ["a type", "a = @type { b = 1; b ?= 2 }"],
         ["a value that is still being written", "a = 1\na ?="],
         ["a block that is not closed", "a = {\n b = 1\n\nb ?= 2"],
+        ["an item of an array", "a = [1]\na[0] ?= 2"],
     ])("is not reported for %s", async (_name, source) => {
-        expect(await report(DEFAULT, source)).toEqual([]);
+        expect(await report(SET, source)).toEqual([]);
     });
 
     test.each([
@@ -263,21 +274,20 @@ describe("a default that is never used", () => {
         '...@import "./base.bconf"\nserver.host ?= "x"',
         '...@import "https://example.com/a.bconf"\nport ?= 2',
     ])("is not reported for a key from another file in %j", async (source) => {
-        expect(await report(DEFAULT, source, BASE)).toEqual([]);
+        expect(await report(SET, source, BASE)).toEqual([]);
     });
 });
 
 describe("a value that is overwritten", () => {
     test("says where the key is set before", async () => {
-        const { problems } = await analyze("port = 80\nport = 81");
-        expect(problems).toEqual([
+        expect(await problemsOf("port = 80\nport = 81")).toEqual([
             {
                 severity: "warning",
-                code: OVERWRITTEN,
-                reason: "`port` is set again before anything uses its first value",
-                advice: "Remove one of them",
+                code: SET,
+                reason: "`port` is already set",
                 range: { from: 10, to: 14 },
                 related: [{ reason: "It is set here first", range: { from: 0, to: 4 } }],
+                fixes: ["Remove the first value", "Ignore this lint.already-set problem"],
             },
         ]);
     });
@@ -288,14 +298,17 @@ describe("a value that is overwritten", () => {
         ["x = { a = 1; a = 2 }", ["a"]],
         ["a = 1\na = 2\na = 3", ["a", "a"]],
         ["a = env('A')\nb = 1\na = env('B')", ["a"]],
-        ["a = 1\na ?= 2\na = 3", ["a"]],
+        ["a = 1\na ?= 2\na = 3", ["a ?= 2", "a"]],
         ["a ?= 1\na = 2", ["a"]],
         ["$a = { b = 1 }\n$a.c = 2\n$a = {}\nd = $a", ["$a"]],
         ["$a = 1\nc = { $a = 5; b = $a }\n$a = 2\nd = $a", ["$a"]],
         ["$b = 1\n$a = $b\n$a = $b\nc = $a", ["$a"]],
         ["$a = 1\nb = $a\n$a = 2\n$a = 3\nc = $a", ["$a"]],
+        ["a = 1\na = 1", ["a"]],
+        ["a = 1\na = {}", ["a"]],
+        ["a = 1\na ?= 2", ["a ?= 2"]],
     ])("is reported in %j", async (source, marked) => {
-        expect(await report(OVERWRITTEN, source)).toEqual(marked);
+        expect(await report(SET, source)).toEqual(marked);
     });
 
     test.each([
@@ -311,7 +324,6 @@ describe("a value that is overwritten", () => {
         ["a value that `ref()` may read", "a = 1\nb = ref(foo())\na = 2"],
         ["a value that a function may look up", "a = 1\nb = foo()\na = 2"],
         ["a value that is spread", "$a = { b = 1 }\n...$a\n$a = {}\nc = $a"],
-        ["a change of the type, which has its own rule", "a = 1\na = {}"],
         ["what does not match a schema", "@schema { a = @type int }\na = 1\na = 'x'"],
         ["a key from a spread", "$a = { b = 1 }\n...$a\nb = 2"],
         ["a change to a part", "a = { b = 1 }\na.b = 2"],
@@ -319,16 +331,15 @@ describe("a value that is overwritten", () => {
         ["other branches", "a = (foo() => { b = 1 } | { b = 2 })"],
         ["a branch that is not taken", "a = (false => { b = 1; b = 2 } | 1)"],
         ["a type", "a = @type { b = 1; b = 2 }\n@schema { c = 1; c = 1 }"],
-        ["a default", "a = 1\na ?= 2"],
         ["an array that grows", "a = [1]\na[0] = 2"],
         ["a value that is still being written", "a = 1\na ="],
         ["a block that is not closed", "a = {\n b = 1\n\nb = 2"],
     ])("is not reported for %s", async (_name, source) => {
-        expect(await report(OVERWRITTEN, source)).toEqual([]);
+        expect(await report(SET, source)).toEqual([]);
     });
 
     test("is not reported for a key from another file", async () => {
-        expect(await report(OVERWRITTEN, '...@import "./base.bconf"\nport = 2', BASE)).toEqual([]);
+        expect(await report(SET, '...@import "./base.bconf"\nport = 2', BASE)).toEqual([]);
     });
 });
 
@@ -336,14 +347,14 @@ describe("a variable that was meant to change another one", () => {
     const source = "$debug = false\nx = { $debug = true }\ny = $debug";
 
     test("is the only thing that is reported there", async () => {
-        const { problems } = await analyze(source);
-        expect(problems).toEqual([
+        expect(await problemsOf(source)).toEqual([
             {
                 severity: "warning",
                 code: SHADOWED,
-                reason: "This is a new `$debug` that only exists in this block. The one outside of it does not change",
+                reason: "This `$debug` is a new variable, and the outer one does not change",
                 range: { from: 21, to: 27 },
                 related: [{ reason: "The one outside of the block", range: { from: 0, to: 6 } }],
+                fixes: ["Ignore this lint.shadowed-variable problem"],
             },
         ]);
     });
@@ -373,14 +384,14 @@ describe("a variable that was meant to change another one", () => {
 
 describe("a change after an export", () => {
     test("says where the variable is exported", async () => {
-        const { problems } = await analyze("$a = 1\n@export { $a }\n$a = 2");
-        expect(problems).toEqual([
+        expect(await problemsOf("$a = 1\n@export { $a }\n$a = 2")).toEqual([
             {
                 severity: "warning",
                 code: EXPORT,
-                reason: "`$a` is already exported, so files that import it do not get this change",
+                reason: "`$a` is already exported without this change",
                 range: { from: 22, to: 24 },
                 related: [{ reason: "It is exported here", range: { from: 17, to: 19 } }],
+                fixes: ["Ignore this lint.changed-export problem"],
             },
         ]);
     });
@@ -406,18 +417,19 @@ describe("a change after an export", () => {
     });
 });
 
+/** Each problem as its message and the title of its first fix. */
 async function explain(source: string): Promise<unknown> {
     const { problems } = await analyze(source);
-    return problems.map((problem) => [problem.reason, problem.advice]);
+    return problems.map((problem) => [problem.reason, problem.fixes?.[0]?.title]);
 }
 
 describe("a variable in text", () => {
     test("says how to insert the value", async () => {
         expect(await explain('$n = 1\na = "hi $n"\nb = $n')).toEqual([
-            ["`$n` is only text here", "Write `${$n}` to insert its value"],
+            ["`$n` is text here, not the variable", "Change to ${$n}"],
         ]);
         expect(await explain("$n = 1\na = 'hi ${$n}'\nb = $n")).toEqual([
-            ["`${$n}` is only text here", "Use double quotes to insert the value of `$n`"],
+            ["`$n` is text here, not the variable", "Use double quotes"],
         ]);
     });
 
@@ -457,10 +469,10 @@ describe("a variable in text", () => {
 describe("a condition that is never true", () => {
     test("says why", async () => {
         expect(await reason(CONDITION, "a = (eq(env('PORT'), 80) => 1 | 2)")).toBe(
-            "This is always `false`, because it compares a string with an int",
+            "This is always `false`: `string` never equals `int`",
         );
         expect(await reason(CONDITION, "a = eq([1], [1])")).toBe(
-            "This is always `false`, because blocks and arrays are never equal",
+            "This is always `false`: blocks and arrays are never equal",
         );
     });
 
@@ -504,14 +516,15 @@ describe("a branch that is never reached", () => {
     });
 
     test("says why", async () => {
-        const { problems } = await analyze("$e = true\na = ($e => 1 | $e => 2)");
-        expect(problems).toEqual([
+        expect(await problemsOf("$e = true\na = ($e => 1 | $e => 2)")).toEqual([
             {
-                severity: "hint",
+                severity: "warning",
                 code: BRANCH,
-                reason: "This is never used, because a branch before it has the same condition",
+                reason: "This branch is never used",
                 range: { from: 25, to: 32 },
                 related: [{ reason: "The same condition", range: { from: 15, to: 17 } }],
+                isUnnecessary: true,
+                fixes: ["Remove this branch", "Ignore this lint.unreachable-branch problem"],
             },
         ]);
     });
@@ -527,6 +540,28 @@ describe("a branch that is never reached", () => {
         ["a branch of a branch that is not taken", "a = (false => (1 | 2) | 3)"],
     ])("is not reported for %s", async (_name, source) => {
         expect(await report(BRANCH, source)).toEqual([]);
+    });
+});
+
+describe("a resolver without a fallback", () => {
+    test.each([
+        ["a = (eq(env('A'), '1') => 1)", ["(eq(env('A'), '1') => 1)"]],
+        ["$on = true\na = (not($on) => 1 | eq(env('A'), '1') => 2)", expect.any(Array)],
+        ["a = (\n  foo() => 1\n  | foo() => 2\n)", ["("]],
+        ["a = (foo() => (foo() => 1) | 2)", ["(foo() => 1)"]],
+    ])("is reported in %j", async (source, marked) => {
+        expect(await report(FALLBACK, source)).toEqual(marked);
+    });
+
+    test.each([
+        ["one with a fallback", "a = (foo() => 1 | 2)"],
+        ["a condition that is true for now", "$dev = true\na = ($dev => 1)"],
+        ["one that already fails", "a = (false => 1)"],
+        ["a branch that is not taken", "a = (false => (foo() => 1) | 2)"],
+        ["a type", "a = @type ('x' | 'y')"],
+        ["a file with a syntax error", "a = (foo() => 1)\nb ="],
+    ])("is not reported for %s", async (_name, source) => {
+        expect(await report(FALLBACK, source)).toEqual([]);
     });
 });
 
@@ -585,22 +620,21 @@ async function lines(source: string): Promise<string[]> {
 
 describe("a comment that turns off rules", () => {
     const WRONG = "a = 1\n%\na = {}\nb = 1\nb = {}";
-    const BOTH = [`${TYPE} 3`, `${TYPE} 5`];
+    const BOTH = [`${SET} 3`, `${SET} 5`];
 
     test.each([
-        ["// bconf-ignore", [`${TYPE} 5`]],
-        ["//bconf-ignore", [`${TYPE} 5`]],
-        [`// bconf-ignore ${TYPE}`, [`${TYPE} 5`]],
-        [`// bconf-ignore ${UNUSED}, ${TYPE}`, [`${TYPE} 5`]],
-        [`// bconf-ignore ${UNUSED} ${TYPE}: both are needed`, [`${TYPE} 5`]],
-        ["// bconf-ignore: both are needed", [`${TYPE} 5`]],
+        ["// bconf-ignore", [`${SET} 5`]],
+        ["//bconf-ignore", [`${SET} 5`]],
+        [`// bconf-ignore ${SET}`, [`${SET} 5`]],
+        [`// bconf-ignore ${UNUSED}, ${SET}`, [`${SET} 5`]],
+        [`// bconf-ignore ${UNUSED} ${SET}: both are needed`, [`${SET} 5`]],
+        ["// bconf-ignore: both are needed", [`${SET} 5`]],
         [`// bconf-ignore ${UNUSED}`, BOTH],
-        [`// bconf-ignore ${UNUSED} instead of ${TYPE}`, BOTH],
+        [`// bconf-ignore ${UNUSED} instead of ${SET}`, BOTH],
         ["// bconf-ignored", BOTH],
         ["// use bconf-ignore", BOTH],
         ["// bconf-ignore-file", []],
-        // Without that rule, the values are only overwritten.
-        [`// bconf-ignore-file ${TYPE}`, [`${OVERWRITTEN} 3`, `${OVERWRITTEN} 5`]],
+        [`// bconf-ignore-file ${SET}`, []],
         [`// bconf-ignore-file ${UNUSED}`, BOTH],
     ])("%s", async (comment, left) => {
         expect(await lines(WRONG.replace("%", comment))).toEqual(left);
@@ -608,13 +642,13 @@ describe("a comment that turns off rules", () => {
 
     test("is for its own line if something else is on it", async () => {
         expect(await lines("a = 1 // bconf-ignore\na = {} // bconf-ignore\nb = 1\nb = {}")).toEqual(
-            [`${TYPE} 4`],
+            [`${SET} 4`],
         );
-        expect(await lines("a = 1 // bconf-ignore\na = {}")).toEqual([`${TYPE} 2`]);
+        expect(await lines("a = 1 // bconf-ignore\na = {}")).toEqual([`${SET} 2`]);
     });
 
     test("can have other comments and empty lines after it", async () => {
-        const comments = `// bconf-ignore ${TYPE}\n\n// Really\n// bconf-ignore ${NOTHING}`;
+        const comments = `// bconf-ignore ${SET}\n\n// Really\n// bconf-ignore ${NOTHING}`;
         expect(await lines(`a = 1\n${comments}\na = {}; ...{}\n...{}`)).toEqual([`${NOTHING} 7`]);
     });
 
@@ -623,13 +657,12 @@ describe("a comment that turns off rules", () => {
         expect(await lines(text)).toEqual([]);
         expect(await lines(`${text}\nc = "$n"`)).toEqual([`${TEXT} 7`]);
         expect(await lines('$n = 1\nb = $n\na = """\n$n\n""" // bconf-ignore')).toEqual([]);
-        expect(await lines("// bconf-ignore\na = {\n  b = 1\n  b = 2\n}")).toEqual([
-            `${OVERWRITTEN} 4`,
-        ]);
+        expect(await lines("// bconf-ignore\na = {\n  b = 1\n  b = 2\n}")).toEqual([`${SET} 4`]);
     });
 
     test("does not show what the rule would have hidden", async () => {
-        expect(await lines(`a = 1\na = {} // bconf-ignore ${TYPE}`)).toEqual([]);
+        const source = `$a = 1\n@export { $a }\n$a = {} // bconf-ignore ${SET}`;
+        expect(await lines(source)).toEqual([]);
     });
 
     test("only turns off lint rules", async () => {
@@ -639,10 +672,8 @@ describe("a comment that turns off rules", () => {
     });
 
     test("does nothing at the end of a file or in a string", async () => {
-        expect(await lines("a = 1\na = 2\n// bconf-ignore")).toEqual([`${OVERWRITTEN} 2`]);
-        expect(await lines("a = 1\nb = '// bconf-ignore-file'\na = 2")).toEqual([
-            `${OVERWRITTEN} 3`,
-        ]);
+        expect(await lines("a = 1\na = 2\n// bconf-ignore")).toEqual([`${SET} 2`]);
+        expect(await lines("a = 1\nb = '// bconf-ignore-file'\na = 2")).toEqual([`${SET} 3`]);
     });
 
     test("can be read by other tools", async () => {
@@ -667,8 +698,6 @@ async function list(workspace: Workspace): Promise<string[]> {
 describe("the options", () => {
     const source = `$u = 1
 a = { $b = 1; c = $b }
-a = 1
-a ?= 2
 d = { $e = 1 }
 @declare modifier f : { deprecated = true }
 f = f()
@@ -679,6 +708,7 @@ h = { i = "$v"; $v = 2 }
 @export { $v }
 $v = 3
 j = (eq(1, "x") => 1 | 2 | 3)
+k = (eq(env("A"), "1") => 1)
 ...{}`;
     const open = (lint?: LintOptions): Workspace => {
         const workspace = new Workspace(createHost({}), { lint });
@@ -711,24 +741,24 @@ j = (eq(1, "x") => 1 | 2 | 3)
 
     test("have a level for all rules that are not listed", async () => {
         expect(await list(open({ all: "off" }))).toEqual([]);
-        expect(await list(open({ all: "off", [TYPE]: "error" }))).toEqual([`error ${TYPE}`]);
-        const found = await list(open({ all: "info", [TYPE]: "off" }));
+        expect(await list(open({ all: "off", [SET]: "error" }))).toEqual([`error ${SET}`]);
+        const found = await list(open({ all: "info", [SET]: "off" }));
         expect(new Set(found.map((line) => line.split(" ")[0]))).toEqual(new Set(["info"]));
-        expect(found.join()).not.toContain(TYPE);
+        expect(found.join()).not.toContain(SET);
     });
 
     test("change what a rule reports its problems as", async () => {
-        const found = await list(open({ [TYPE]: "error" }));
-        expect(found).toContain(`error ${TYPE}`);
-        expect(found).not.toContain(`warning ${TYPE}`);
+        const found = await list(open({ [SET]: "error" }));
+        expect(found).toContain(`error ${SET}`);
+        expect(found).not.toContain(`warning ${SET}`);
     });
 
     test("can be changed later, which leaves an older analysis as it is", async () => {
         const workspace = open();
         const before = (await workspace.analyze(APP))!;
-        expect(workspace.setLint({ [TYPE]: "off" })).toEqual([APP]);
-        expect((await list(workspace)).join()).not.toContain(TYPE);
-        expect(listProblems(before).join()).toContain(TYPE);
+        expect(workspace.setLint({ [SET]: "off" })).toEqual([APP]);
+        expect((await list(workspace)).join()).not.toContain(SET);
+        expect(listProblems(before).join()).toContain(SET);
     });
 });
 

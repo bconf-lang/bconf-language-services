@@ -988,7 +988,7 @@ function findDeprecated(
         if (range !== undefined && spot.elsewhere === undefined) {
             const name = quote(value === undefined ? path.at(-1) : value);
             problems.push({
-                severity: "hint",
+                severity: "warning",
                 code: "lint.deprecated",
                 reason: describeDeprecated(name, description),
                 isDeprecated: true,
