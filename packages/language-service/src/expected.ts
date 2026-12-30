@@ -9,9 +9,11 @@ import type {
     Token,
     TokenType,
 } from "bconfjs/tooling";
+import { findParameter } from "./builtins.ts";
 import { declarationKey } from "./declarations.ts";
 import { isMeantFor } from "./schema.ts";
 import type { Module } from "./state.ts";
+import { toSegment } from "./syntax.ts";
 import { DataReader, typeOfType } from "./type-data.ts";
 import {
     DECLARATION_DETAILS,
@@ -202,30 +204,6 @@ function followPath(
     return types;
 }
 
-/** @returns `undefined` if the name depends on a value */
-function toSegment(node: KeyComponent | undefined): Segment | undefined {
-    switch (node?.type) {
-        case "identifier":
-            return { type: "key", name: node.name };
-        case "variableKey":
-            return { type: "variable", name: node.name };
-        case "indexKey":
-            return { type: "index", index: node.index };
-        case "string": {
-            const texts = node.chunks.map((chunk) =>
-                chunk.type === "textChunk"
-                    ? chunk.text
-                    : chunk.type === "escapeSequenceChunk"
-                      ? chunk.value
-                      : undefined,
-            );
-            return texts.includes(undefined) ? undefined : { type: "key", name: texts.join("") };
-        }
-        default:
-            return undefined;
-    }
-}
-
 /** @returns The types of an argument, by its index. */
 export function typesOfArgument(
     module: Module,
@@ -246,8 +224,7 @@ export function typesOfArgument(
         }
     }
     const { parameters = [] } = module.declared.get(declarationKey(node))?.signature ?? {};
-    const last = parameters.at(-1);
-    return listOf((parameters[index] ?? (last?.isVariadic === true ? last : undefined))?.type);
+    return listOf(findParameter(parameters, index)?.type);
 }
 
 function listOf(type: TypeInfo | undefined): readonly TypeInfo[] {

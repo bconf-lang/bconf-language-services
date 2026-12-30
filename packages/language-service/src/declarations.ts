@@ -9,7 +9,7 @@ import type {
     SpreadNode,
     WordNode,
 } from "bconfjs/tooling";
-import type { Arguments } from "./builtins.ts";
+import { findParameter, type Arguments } from "./builtins.ts";
 import type { Evaluation } from "./evaluate.ts";
 import { locateValue, partAt, rangeOfSpot } from "./locate.ts";
 import { check, isUnknownKey, reportFindings } from "./schema.ts";
@@ -403,8 +403,7 @@ function checkCall(
     }
 
     for (const [index, { value }] of args.results.entries()) {
-        const type = (parameters[index] ?? (max === Infinity ? parameters.at(-1) : undefined))
-            ?.type;
+        const type = findParameter(parameters, index)?.type;
         if (type === undefined) {
             break;
         }

@@ -3,7 +3,7 @@
 
 import { BlockValue, FloatValue, type Value as BconfValue } from "bconfjs";
 import type { Expression, WordNode } from "bconfjs/tooling";
-import { writeKeyPath, quoteForMessage, rangeOf } from "./syntax.ts";
+import { writeKeyPath, quoteForMessage, rangeOf, writeString } from "./syntax.ts";
 import { KINDS, TypeData, alternatives, kindOf, listIn, STRUCTURE } from "./type-info.ts";
 import type {
     ArrayInfo,
@@ -534,7 +534,7 @@ class TypeWriter {
     #writePattern(parts: readonly (string | BlockValue)[]): string {
         const written = parts.map((part) =>
             typeof part === "string"
-                ? JSON.stringify(part).slice(1, -1).replaceAll("${", "\\${")
+                ? writeString(part).slice(1, -1)
                 : // Without `@type`, it would be the value and not a type.
                   `\${@type ${this.write(part, MAX_TYPE_NESTING)}}`,
         );
@@ -593,7 +593,7 @@ export function writeData(value: BconfValue, depth = 0): string {
     }
     if (typeof value === "string") {
         const text = value.length > MAX_STRING ? `${value.slice(0, MAX_STRING)}…` : value;
-        return JSON.stringify(text).replaceAll("${", "\\${");
+        return writeString(text);
     }
     return value instanceof FloatValue ? value.toString() : String(value);
 }

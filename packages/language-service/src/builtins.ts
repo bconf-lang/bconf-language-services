@@ -338,7 +338,7 @@ export function callModifier(
         }
         const { parameters } = signature;
         for (const [index, value] of values.entries()) {
-            const { kinds } = (parameters[index] ?? parameters.at(-1)) as Parameter;
+            const { kinds } = findParameter(parameters, index) as Parameter;
             const argument = partAt<Expression | SpreadNode>(module, node.args, index);
             reporter.wrongCases(argument ?? node, kinds, value, frame);
         }
@@ -472,7 +472,7 @@ function* findWrong(
         yield { code: "eval.invalid-argument", reason, index: undefined };
     }
     for (const [index, value] of isAnyType ? [] : values.entries()) {
-        const { kinds } = (parameters[index] ?? parameters.at(-1)) as Parameter;
+        const { kinds } = findParameter(parameters, index) as Parameter;
         if (!shouldBe(value, kinds)) {
             const reason = expected(quoteForMessage(writeKinds(kinds)), writeFound(value));
             const isAssumed = isDeclared(value);
@@ -651,6 +651,15 @@ function contains(array: View, item: StoredValue): boolean | Unknown {
         }
     }
     return isKnown ? false : new Unknown(["boolean"]);
+}
+
+/** @returns The parameter that an argument is for, because the last one can take several */
+export function findParameter(
+    parameters: readonly Parameter[],
+    argument: number,
+): Parameter | undefined {
+    const last = parameters.at(-1);
+    return parameters[argument] ?? (last?.isVariadic === true ? last : undefined);
 }
 
 /** @returns The names in the order that `keys()` has, which is not the one that JavaScript has */

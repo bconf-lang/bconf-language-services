@@ -354,6 +354,30 @@ export function parseKeyPath(text: string, offset: number): KeyComponent[] | und
     return segments;
 }
 
+/** @returns What a part of a path stands for, or `undefined` if that depends on a value */
+export function toSegment(node: KeyComponent | undefined): Segment | undefined {
+    switch (node?.type) {
+        case "identifier":
+            return { type: "key", name: node.name };
+        case "variableKey":
+            return { type: "variable", name: node.name };
+        case "indexKey":
+            return { type: "index", index: node.index };
+        case "string": {
+            const texts = node.chunks.map((chunk) =>
+                chunk.type === "textChunk"
+                    ? chunk.text
+                    : chunk.type === "escapeSequenceChunk"
+                      ? chunk.value
+                      : undefined,
+            );
+            return texts.includes(undefined) ? undefined : { type: "key", name: texts.join("") };
+        }
+        default:
+            return undefined;
+    }
+}
+
 /** Moves a node and everything in it. */
 function move(node: { start: number; end?: number }, offset: number): void {
     node.start += offset;
@@ -385,6 +409,11 @@ export function shorten(node: { start: number; end?: number }, source: string): 
     return { from, to: from + line.length };
 }
 
+/** Writes a string the way it is written in a document, with double quotes. */
+export function writeString(text: string): string {
+    return JSON.stringify(text).replaceAll("${", "\\${");
+}
+
 /** Writes a path the way it is written in a document, such as `servers[0].$port`. */
 export function writeKeyPath(path: readonly Segment[]): string {
     return path
@@ -394,8 +423,7 @@ export function writeKeyPath(path: readonly Segment[]): string {
             }
             const isPlain = segment.type === "variable" || /^[\p{L}\p{N}_-]+$/u.test(segment.name);
             return (
-                (position === 0 ? "" : ".") +
-                (isPlain ? segment.name : JSON.stringify(segment.name).replaceAll("${", "\\${"))
+                (position === 0 ? "" : ".") + (isPlain ? segment.name : writeString(segment.name))
             );
         })
         .join("");

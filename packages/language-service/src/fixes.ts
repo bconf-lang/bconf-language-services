@@ -2,7 +2,7 @@
 
 import { BlockValue, FloatValue, type Value as BconfValue } from "bconfjs";
 import { findMismatches, type BlockLiteralNode, type DocumentNode } from "bconfjs/tooling";
-import { writeKeyPath } from "./syntax.ts";
+import { writeKeyPath, writeString } from "./syntax.ts";
 import type { Fix, Range, TextEdit, TypeInfo } from "./types.ts";
 
 /** How deeply the blocks of a new value are written, which `self` could make endless. */
@@ -206,7 +206,7 @@ function writeLiteral(value: BconfValue): string {
         return entries.length === 0 ? "{}" : `{ ${entries.join("; ")} }`;
     }
     if (typeof value === "string") {
-        return JSON.stringify(value).replaceAll("${", "\\${");
+        return writeString(value);
     }
     return value instanceof FloatValue ? value.toString() : String(value);
 }

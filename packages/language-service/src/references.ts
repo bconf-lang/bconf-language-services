@@ -2,7 +2,7 @@
 // is left alone, such as a name that is read from an import with an unknown path.
 
 import { NameGroups, idOf, isNamed, type Name } from "./names.ts";
-import { parseKeyPath, quoteForMessage } from "./syntax.ts";
+import { parseKeyPath, quoteForMessage, toSegment } from "./syntax.ts";
 import type { Analysis, Location, Occurrence, Range, TextEdit } from "./types.ts";
 import type { Snapshot, Workspace } from "./workspace.ts";
 
@@ -253,16 +253,8 @@ function readName(text: string, type: Name["type"]): Name | undefined {
     // Somebody may type the quotes that a key needs.
     const [segment, ...others] = /^["']/.test(typed) ? (parseKeyPath(typed, 0) ?? []) : [];
     if (segment?.type === "string" && others.length === 0) {
-        const parts = segment.chunks.map((chunk) =>
-            chunk.type === "textChunk"
-                ? chunk.text
-                : chunk.type === "escapeSequenceChunk"
-                  ? chunk.value
-                  : undefined,
-        );
-        return parts.includes(undefined) || parts.join("") === ""
-            ? undefined
-            : { type, name: parts.join("") };
+        const read = toSegment(segment);
+        return read?.type === "key" && read.name !== "" ? read : undefined;
     }
     return ["", '""', "''"].includes(typed) ? undefined : { type, name: typed };
 }

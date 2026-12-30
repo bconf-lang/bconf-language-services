@@ -3,9 +3,9 @@
 
 import type { Token, TokenType } from "bconfjs/tooling";
 import { isString, scan, type Open } from "./brackets.ts";
-import { BUILTIN_MODIFIERS } from "./builtins.ts";
+import { BUILTIN_MODIFIERS, findParameter } from "./builtins.ts";
 import { BUILTIN_DIRECTIVES } from "./directives.ts";
-import { writeKeyPath, parseKeyPath, rangeOf } from "./syntax.ts";
+import { writeKeyPath, parseKeyPath, rangeOf, writeString } from "./syntax.ts";
 import { BUILTIN_TYPES, alternatives } from "./type-info.ts";
 import type {
     Analysis,
@@ -202,11 +202,8 @@ class Completer {
                 return [];
             default: {
                 const signature = this.#analysis.signatureOf("directive", name.slice(1));
-                const hasMore =
-                    signature !== undefined &&
-                    (args.length < signature.parameters.length ||
-                        signature.parameters.at(-1)?.isVariadic === true);
-                return hasMore ? this.#listValues(range) : [];
+                const next = findParameter(signature?.parameters ?? [], args.length);
+                return next !== undefined ? this.#listValues(range) : [];
             }
         }
     }
@@ -249,9 +246,7 @@ class Completer {
     #listAllowed(range: Range): Completion[] {
         return this.#listFromTypes(range, (value, { kind }) => {
             const text =
-                typeof value === "string" && kind !== "word"
-                    ? quoteForMessage(value)
-                    : String(value);
+                typeof value === "string" && kind !== "word" ? writeString(value) : String(value);
             return { name: text, insert: text };
         });
     }
@@ -263,7 +258,7 @@ class Completer {
         return this.#listFromTypes(range, (value) =>
             typeof value !== "string" || (isRaw && /['\n\r]/.test(value))
                 ? undefined
-                : { name: value, insert: isRaw ? value : quoteForMessage(value).slice(1, -1) },
+                : { name: value, insert: isRaw ? value : writeString(value).slice(1, -1) },
         );
     }
 
@@ -510,11 +505,6 @@ function isRawString({ token: { type } }: Open): boolean {
     return type === "SingleQuote" || type === "TripleSingleQuote";
 }
 
-/** @returns A string the way it is written in a document */
-function quoteForMessage(text: string): string {
-    return JSON.stringify(text).replaceAll("${", "\\${");
-}
-
 // --- Functions
 
 /** The name of a modifier or directive in the document. */
@@ -571,9 +561,8 @@ export function findCallAt(analysis: Analysis, offset: number): OpenCall | undef
 
 function toCall(name: FunctionName, argument: number): OpenCall {
     const parameters = name.signature?.parameters ?? [];
-    const last = parameters.length - 1;
-    const index = parameters[last]?.isVariadic === true ? Math.min(argument, last) : argument;
-    return { ...name, argument, parameter: index <= last ? index : undefined };
+    const parameter = findParameter(parameters, argument);
+    return { ...name, argument, parameter: parameter && parameters.indexOf(parameter) };
 }
 
 function toFunctionName(
