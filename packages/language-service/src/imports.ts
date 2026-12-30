@@ -5,7 +5,7 @@ const REMOTE = /^https?:/i;
 const WINDOWS_DRIVE = /^[a-z]:[\\/]/i;
 
 /** @returns Whether it is loaded over HTTP or HTTPS */
-export function isRemote(file: string): boolean {
+export function isRemoteUrl(file: string): boolean {
     return REMOTE.test(file);
 }
 
@@ -17,9 +17,9 @@ export function isRemote(file: string): boolean {
  * @returns The specifier for `resolveImport`, or why it cannot be imported
  */
 export function checkImport(path: string, from: string): { specifier?: string; reason?: string } {
-    const isFromRemote = isRemote(from);
+    const isFromRemote = isRemoteUrl(from);
     const url = URL.parse(path, isFromRemote ? from : "file:///");
-    if (url !== null && isRemote(url.href)) {
+    if (url !== null && isRemoteUrl(url.href)) {
         return { specifier: url.href };
     }
     // A two-character protocol is a Windows drive letter, such as `c:`.
@@ -42,10 +42,10 @@ export function checkImport(path: string, from: string): { specifier?: string; r
  *   saved, or is a remote file that imports a local one
  */
 export function resolveImport(specifier: string, from: string): string | undefined {
-    if (isRemote(specifier) || isRemote(from)) {
+    if (isRemoteUrl(specifier) || isRemoteUrl(from)) {
         // A remote file cannot name one on the disk.
         const file = URL.parse(specifier, from)?.href;
-        return file !== undefined && isRemote(file) ? file : undefined;
+        return file !== undefined && isRemoteUrl(file) ? file : undefined;
     }
     if (/^file:/i.test(specifier)) {
         return normalizeFile(URL.parse(specifier, from));

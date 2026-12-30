@@ -13,6 +13,7 @@ import {
     type Analysis,
     type Reference,
     type RenameResult,
+    isRemoteUrl,
 } from "@bconf/language-service";
 import type { Load } from "./hover.ts";
 import { toRange } from "./navigation.ts";
@@ -28,7 +29,7 @@ export async function toLocations(
         await Promise.all(
             [...files]
                 // The editor cannot open a remote file.
-                .filter((file) => !/^https?:/i.test(file))
+                .filter((file) => !isRemoteUrl(file))
                 .map(async (file) => [file, await load(file)] as const),
         ),
     );

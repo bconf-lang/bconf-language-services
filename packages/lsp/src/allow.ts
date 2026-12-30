@@ -1,6 +1,7 @@
 /* oxlint-disable no-await-in-loop -- imports are followed one at a time */
 // Offers to allow the remote files that a document needs, and says why one has no values.
 
+import { normalizeRemoteUrl, type RemoteFiles } from "@bconf/language-service/remote";
 import type { TextDocument } from "vscode-languageserver-textdocument";
 import {
     CodeActionKind,
@@ -9,13 +10,7 @@ import {
     type Command,
     type Diagnostic,
 } from "vscode-languageserver/node";
-import {
-    urlEntry,
-    type Analysis,
-    type Import,
-    type Problem,
-    type RemoteFiles,
-} from "@bconf/language-service";
+import { isRemoteUrl, type Analysis, type Import, type Problem } from "@bconf/language-service";
 import { toRange } from "./navigation.ts";
 
 /** Run by the editor with the entry to allow, because only it can keep what the user allows. */
@@ -62,7 +57,7 @@ async function findBlocked(
             }
         } else if (status === "not-allowed") {
             const url = remote.explain(file).blocked ?? file;
-            if (urlEntry(url) !== undefined && !remote.isAllowed(url)) {
+            if (normalizeRemoteUrl(url) !== undefined && !remote.isAllowed(url)) {
                 urls.add(url);
             }
         }
@@ -80,7 +75,7 @@ function allowCommands(imported: Import, urls: readonly string[]): Command[] {
             // Editors read `$(name)` in a title as an icon.
             title: title.replaceAll("$(", "$\u200b("),
             command: ALLOW_COMMAND,
-            arguments: [urlEntry(url)],
+            arguments: [normalizeRemoteUrl(url)],
         };
     });
 }
@@ -172,7 +167,7 @@ export function explainProblem(
     if (file === undefined) {
         return reason;
     }
-    if (/^https?:/i.test(file) && urlEntry(file) === undefined) {
+    if (isRemoteUrl(file) && normalizeRemoteUrl(file) === undefined) {
         return `${reason} (a URL with a user name or password is never downloaded)`;
     }
     const download = remote.explain(file);

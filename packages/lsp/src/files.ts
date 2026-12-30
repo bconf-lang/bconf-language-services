@@ -1,6 +1,7 @@
+import { MAX_FILE_SIZE } from "@bconf/language-service/remote";
 import { createReadStream } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
-import { MAX_SIZE, resolveImport, type FileHost } from "@bconf/language-service";
+import { resolveImport, type FileHost } from "@bconf/language-service";
 
 /**
  * @param uri What an editor calls a document
@@ -27,11 +28,11 @@ export const DISK: FileHost = {
         const chunks: Buffer[] = [];
         let size = 0;
         // Some files that the system provides have no end, and say that they are empty.
-        for await (const chunk of createReadStream(url, { end: MAX_SIZE })) {
+        for await (const chunk of createReadStream(url, { end: MAX_FILE_SIZE })) {
             chunks.push(chunk as Buffer);
             size += chunks.at(-1)?.length ?? 0;
         }
-        return size > MAX_SIZE
+        return size > MAX_FILE_SIZE
             ? { status: "not-allowed" }
             : { status: "loaded", source: Buffer.concat(chunks) };
     },

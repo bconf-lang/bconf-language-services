@@ -1,7 +1,12 @@
+import {
+    MAX_FILE_SIZE,
+    RemoteFiles,
+    normalizeRemoteUrl,
+    type RemoteOptions,
+} from "@bconf/language-service/remote";
 import type { ServerResponse } from "node:http";
 import { gzipSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { MAX_SIZE, RemoteFiles, urlEntry, type RemoteOptions } from "@bconf/language-service";
 import { redirect, serve, text, type Site } from "./http.ts";
 
 /** @returns Downloads that have these URLs allowed */
@@ -58,9 +63,11 @@ describe("what an entry allows", () => {
     });
 
     test("can be made from a URL, unless it can never be downloaded", () => {
-        expect(urlEntry("HTTPS://Example.com/a.bconf#b")).toBe("https://example.com/a.bconf");
+        expect(normalizeRemoteUrl("HTTPS://Example.com/a.bconf#b")).toBe(
+            "https://example.com/a.bconf",
+        );
         for (const url of ["https://user@example.com/a", "file://host/a", "./a.bconf"]) {
-            expect(urlEntry(url), url).toBeUndefined();
+            expect(normalizeRemoteUrl(url), url).toBeUndefined();
         }
     });
 });
@@ -255,11 +262,15 @@ describe("downloading", () => {
 
     test("has a timeout and a size limit without being asked", async () => {
         const timeout = vi.spyOn(AbortSignal, "timeout");
-        const request = vi.fn<typeof fetch>(async () => new Response("a".repeat(MAX_SIZE + 1)));
+        const request = vi.fn<typeof fetch>(
+            async () => new Response("a".repeat(MAX_FILE_SIZE + 1)),
+        );
         const url = "https://example.com/a.bconf";
         const remote = files([url], { fetch: request });
         expect(await remote.read(url)).toEqual({ status: "not-allowed" });
-        expect(remote.explain(url).reason).toBe(`it is larger than ${MAX_SIZE / 1_000_000} MB`);
+        expect(remote.explain(url).reason).toBe(
+            `it is larger than ${MAX_FILE_SIZE / 1_000_000} MB`,
+        );
         expect(timeout).toHaveBeenCalledWith(10_000);
         timeout.mockRestore();
     });

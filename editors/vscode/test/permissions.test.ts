@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import { urlEntry } from "../../../packages/language-service/src/remote.ts";
+import { normalizeRemoteUrl } from "../../../packages/language-service/src/remote.ts";
 import {
     allowImport,
     allowedImports,
@@ -43,7 +43,7 @@ test("every entry that the server offers can be allowed", () => {
         "http://bücher.example/a.bconf",
         "http://127.1/a.bconf",
     ]) {
-        expect(isEntry(urlEntry(url)), url).toBe(true);
+        expect(isEntry(normalizeRemoteUrl(url)), url).toBe(true);
     }
 });
 

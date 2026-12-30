@@ -1,6 +1,5 @@
 export { findPairs } from "./brackets.ts";
-export { resolveImport } from "./imports.ts";
-export { MAX_SIZE, RemoteFiles, urlEntry, type RemoteOptions } from "./remote.ts";
+export { isRemoteUrl, resolveImport } from "./imports.ts";
 export { applyEdits, renameableAt } from "./rename.ts";
 export { findSyntaxProblems, parseKeyPath } from "./syntax.ts";
 export { countChanges, listPlaces, listStatements } from "./trace.ts";

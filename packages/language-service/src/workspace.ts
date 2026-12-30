@@ -1,6 +1,6 @@
 import { FileAnalysis } from "./analysis.ts";
 import { evaluateFile } from "./evaluate.ts";
-import { isRemote } from "./imports.ts";
+import { isRemoteUrl } from "./imports.ts";
 import { findUses, toReferences } from "./references.ts";
 import { renameIn } from "./rename.ts";
 import type { Module } from "./state.ts";
@@ -447,7 +447,7 @@ export class Snapshot {
     /** Whether a rename can change it. */
     isEditable(file: string): boolean {
         return (
-            !isRemote(file) &&
+            !isRemoteUrl(file) &&
             (this.#host.isInProject?.(file) ?? (this.#listed.has(file) || this.#open.has(file)))
         );
     }

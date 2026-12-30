@@ -8,7 +8,12 @@ import {
     type Location,
     type Range,
 } from "vscode-languageserver/node";
-import type { Analysis, Import, Range as ServiceRange } from "@bconf/language-service";
+import {
+    isRemoteUrl,
+    type Analysis,
+    type Import,
+    type Range as ServiceRange,
+} from "@bconf/language-service";
 import type { Load } from "./hover.ts";
 
 export async function definition(
@@ -33,7 +38,7 @@ export async function definition(
 
 /** @returns The text of a file that the editor can open, which a remote one is not */
 async function loadLocal(file: string, load: Load): Promise<TextDocument | undefined> {
-    return /^https?:/i.test(file) ? undefined : load(file);
+    return isRemoteUrl(file) ? undefined : load(file);
 }
 
 /** @returns The import whose path is at an offset */
@@ -61,7 +66,7 @@ export function documentLinks(
     target: (file: string) => string | undefined,
 ): DocumentLink[] {
     return analysis.imports.flatMap(({ path, file, status }) => {
-        const isRemote = /^https?:/i.test(file ?? "");
+        const isRemote = file !== undefined && isRemoteUrl(file);
         // Following a link to a URL with values in it would send them to its host.
         const isString = analysis
             .nodesAt(path.from)

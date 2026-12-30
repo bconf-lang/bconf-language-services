@@ -9,6 +9,7 @@ import {
     type Occurrence,
     type TracedLocation,
     type TypeInfo,
+    isRemoteUrl,
 } from "@bconf/language-service";
 import {
     codeBlock,
@@ -165,7 +166,7 @@ async function describePlaces(
 
 /** @returns `undefined` if the editor cannot open the file, such as a remote one */
 async function locate({ file, target }: TracedLocation, load: Load): Promise<Location | undefined> {
-    const document = isRemote(file) ? undefined : await load(file);
+    const document = isRemoteUrl(file) ? undefined : await load(file);
     return document && { uri: document.uri, range: toRange(target, document) };
 }
 
@@ -182,12 +183,10 @@ async function describePlace(
     const [before, label] =
         file === from ? ["Set on", `line ${line}`] : ["Set in", `${fileName(file)}:${line}`];
     // Editors cannot open a remote file, and a browser would download it once more.
-    const place = isRemote(file) ? escapeMarkdown(label) : link(label, `${document.uri}#L${line}`);
+    const place = isRemoteUrl(file)
+        ? escapeMarkdown(label)
+        : link(label, `${document.uri}#L${line}`);
     return `${before} ${place}`;
-}
-
-function isRemote(file: string): boolean {
-    return /^https?:/i.test(file);
 }
 
 function fileName(file: string): string {

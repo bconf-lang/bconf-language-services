@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { Workspace, type Analysis, type FileResult } from "@bconf/language-service";
-import { isRemote, resolveImport } from "./imports.ts";
+import { isRemoteUrl, resolveImport } from "./imports.ts";
 
 const LOCAL = "file:///app/config/main.bconf";
 const REMOTE = "https://example.com/config/main.bconf";
@@ -101,7 +101,7 @@ describe("isRemote", () => {
         ["httpd.bconf", false],
         ["untitled:Untitled-1", false],
     ])("of %j is %s", (file, expected) => {
-        expect(isRemote(file)).toBe(expected);
+        expect(isRemoteUrl(file)).toBe(expected);
     });
 });
 

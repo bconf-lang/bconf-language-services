@@ -1,3 +1,4 @@
+import { RemoteFiles } from "@bconf/language-service/remote";
 import { TextDocument } from "vscode-languageserver-textdocument";
 import {
     CodeActionKind,
@@ -13,11 +14,11 @@ import {
     type InitializeResult,
 } from "vscode-languageserver/node";
 import {
-    RemoteFiles,
     Workspace,
     type Analysis,
     type FileResult,
     type Problem,
+    isRemoteUrl,
 } from "@bconf/language-service";
 import { lint, readLintOptions, type LintProblem } from "@bconf/linter";
 import { RELOAD_COMMAND, codeActions, codeLenses, explainProblem } from "./allow.ts";
@@ -47,7 +48,7 @@ export function startServer(connection: Connection, { version }: { version: stri
     const folders = new Folders();
     const workspace = new Workspace({
         read: (file): FileResult | Promise<FileResult> =>
-            /^https?:/i.test(file) ? remote.read(file) : DISK.read(file),
+            isRemoteUrl(file) ? remote.read(file) : DISK.read(file),
         list: (): Promise<string[]> => folders.list(),
         // Without a folder, the project is what is open.
         isInProject: (file): boolean =>

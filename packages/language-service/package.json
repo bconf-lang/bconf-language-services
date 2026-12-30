@@ -26,6 +26,7 @@
     "sideEffects": false,
     "exports": {
         ".": "./src/index.ts",
+        "./remote": "./src/remote.ts",
         "./utils": "./src/utils.ts"
     },
     "publishConfig": {
@@ -33,6 +34,10 @@
             ".": {
                 "types": "./dist/index.d.ts",
                 "default": "./dist/index.js"
+            },
+            "./remote": {
+                "types": "./dist/remote.d.ts",
+                "default": "./dist/remote.js"
             },
             "./utils": {
                 "types": "./dist/utils.d.ts",

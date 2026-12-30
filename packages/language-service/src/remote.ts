@@ -9,7 +9,7 @@
 import type { FileResult } from "./types.ts";
 
 /** Larger files are not configuration, and would stall what reads them. */
-export const MAX_SIZE = 5_000_000;
+export const MAX_FILE_SIZE = 5_000_000;
 
 const TIMEOUT = 10_000;
 const MAX_REDIRECTS = 5;
@@ -61,8 +61,8 @@ function parse(url: string, base?: string): URL | undefined {
     return parsed;
 }
 
-/** @returns The entry that allows a URL, or `undefined` if it can never be downloaded */
-export function urlEntry(url: string): string | undefined {
+/** @returns The URL as `allow()` needs it, or `undefined` if it can never be downloaded */
+export function normalizeRemoteUrl(url: string): string | undefined {
     return parse(url)?.href;
 }
 
@@ -82,7 +82,7 @@ export class RemoteFiles {
 
     constructor({
         timeout = TIMEOUT,
-        maxSize = MAX_SIZE,
+        maxSize = MAX_FILE_SIZE,
         userAgent,
         fetch: request = fetch,
     }: RemoteOptions = {}) {
@@ -97,7 +97,9 @@ export class RemoteFiles {
      * downloads that are not allowed anymore are stopped.
      */
     allow(entries: readonly string[]): void {
-        this.#allowed = new Set(entries.map(urlEntry).filter((entry) => entry !== undefined));
+        this.#allowed = new Set(
+            entries.map(normalizeRemoteUrl).filter((entry) => entry !== undefined),
+        );
         for (const [url, { requested }] of this.#downloads) {
             if (!this.#areAllowed(requested)) {
                 this.#downloads.delete(url);
@@ -121,7 +123,7 @@ export class RemoteFiles {
     }
 
     isAllowed(url: string): boolean {
-        const entry = urlEntry(url);
+        const entry = normalizeRemoteUrl(url);
         return entry !== undefined && this.#allowed.has(entry);
     }
 

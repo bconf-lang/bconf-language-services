@@ -7,7 +7,7 @@
 import type { DirectiveNode, Statement } from "bconfjs/tooling";
 import { addDeclarations, readDeclaration } from "./declarations.ts";
 import type { Evaluation } from "./evaluate.ts";
-import { checkImport, isRemote, resolveImport } from "./imports.ts";
+import { checkImport, isRemoteUrl, resolveImport } from "./imports.ts";
 import { locateValue, rangeOfSpot } from "./locate.ts";
 import type { Frame, ImportRecord } from "./state.ts";
 import { findIntendedName, suggest } from "./suggest.ts";
@@ -212,7 +212,7 @@ const importFile: DirectiveFn = (evaluation, node, frame) => {
         const reason = `File ${quoteForMessage(specifier)} is not valid UTF-8`;
         reporter.report(frame, "syntax.unexpected", reason, path);
     } else if (status === "not-allowed") {
-        const kind = isRemote(loaded?.file ?? file ?? "") ? "Remote file" : "File";
+        const kind = isRemoteUrl(loaded?.file ?? file ?? "") ? "Remote file" : "File";
         const reason = `${kind} ${quoteForMessage(specifier)} is not loaded`;
         reporter.report({ ...frame, isReached: "yes" }, "import.not-loaded", reason, path, "info");
     } else if (specifier !== undefined && file === undefined && !isSkipped) {
