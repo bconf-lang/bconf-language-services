@@ -1,6 +1,6 @@
 {
     "name": "@bconf/lsp",
-    "version": "0.0.0",
+    "version": "0.1.0",
     "description": "Language server for the bconf configuration language",
     "keywords": [
         "bconf",
