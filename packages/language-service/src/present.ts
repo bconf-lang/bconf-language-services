@@ -2,7 +2,7 @@
 // is asked for.
 
 import { FloatValue } from "bconfjs";
-import { Facts, all, not, type Condition } from "./conditions.ts";
+import { Facts, not, type Condition } from "./conditions.ts";
 import type { Module, UncertainReadRecord, VariableRecord } from "./state.ts";
 import { rangeOf, shorten } from "./syntax.ts";
 import { TypeData } from "./type-info.ts";
@@ -102,7 +102,7 @@ export class ViewInfo implements BlockInfo {
     readonly kind = "block";
     #view: View;
     #facts: Facts | undefined;
-    #shapes: readonly Shape[] | undefined;
+    #shapes: Shapes | undefined;
 
     /** @param facts What is the case where it is looked at */
     constructor(view: View, facts?: Facts) {
@@ -131,6 +131,14 @@ export class ViewInfo implements BlockInfo {
     }
 
     get shapes(): readonly Shape[] {
+        return this.#listed.list;
+    }
+
+    get hasMoreShapes(): boolean {
+        return this.#listed.hasMore;
+    }
+
+    get #listed(): Shapes {
         this.#shapes ??= listShapes(this.#view, this.#facts);
         return this.#shapes;
     }
@@ -152,7 +160,7 @@ class ArrayViewInfo implements ArrayInfo {
     readonly kind = "array";
     #view: View;
     #facts: Facts | undefined;
-    #shapes: readonly Shape[] | undefined;
+    #shapes: Shapes | undefined;
 
     constructor(view: View, facts?: Facts) {
         this.#view = given(view, facts) as View;
@@ -164,6 +172,14 @@ class ArrayViewInfo implements ArrayInfo {
     }
 
     get shapes(): readonly Shape[] {
+        return this.#listed.list;
+    }
+
+    get hasMoreShapes(): boolean {
+        return this.#listed.hasMore;
+    }
+
+    get #listed(): Shapes {
         this.#shapes ??= listShapes(this.#view, this.#facts);
         return this.#shapes;
     }
@@ -196,7 +212,7 @@ class UnknownInfo implements UnknownValue {
     readonly isComplete: boolean;
     #value: Unknown;
     #facts: Facts | undefined;
-    #shapes: readonly Shape[] | undefined;
+    #shapes: Shapes | undefined;
 
     constructor(value: Unknown, facts: Facts | undefined) {
         const { kinds, types, choice } = value;
@@ -216,6 +232,14 @@ class UnknownInfo implements UnknownValue {
     }
 
     get shapes(): readonly Shape[] {
+        return this.#listed.list;
+    }
+
+    get hasMoreShapes(): boolean {
+        return this.#listed.hasMore;
+    }
+
+    get #listed(): Shapes {
         this.#shapes ??= listShapes(this.#value, this.#facts);
         return this.#shapes;
     }
@@ -249,86 +273,119 @@ export function find(place: Place): Entry {
 
 // --- Shapes
 
-/** How many blocks and arrays one value is split into. More of them are not easier to read. */
-const MAX_SHAPES = 4;
-/** How many conditions can lead to one of them. */
-const MAX_DEPTH = 6;
+/**
+ * How many shapes are listed. Each condition that has nothing to do with the others doubles them,
+ * so a block with 20 of those would have a million.
+ */
+const MAX_SHAPES = 50;
+
+type Shapes = { list: readonly Shape[]; hasMore: boolean };
 
 type Split = { value: ReadValue; facts: Facts | undefined; branches: readonly Branch[] };
 
 /** One of the values that something can be, whatever makes it that one. */
 type Case = Pick<Option, "when" | "branches"> & { value?: ReadValue };
 
-function listShapes(value: View | Unknown, facts: Facts | undefined): readonly Shape[] {
+/** What decides between different values. */
+type Choices = { source: object; cases: readonly Case[] };
+
+function listShapes(value: View | Unknown, facts: Facts | undefined): Shapes {
     const found: Split[] = [];
-    if (!split({ value, facts, branches: [] }, 0, found) || found.length < 2) {
-        return [];
-    }
-    return found.map((shape) => ({
-        value: present(shape.value, Infinity, shape.facts),
-        branches: shape.branches.map(presentBranch),
-    }));
+    const isWhole = split({ value, facts, branches: [] }, new Set(), found);
+    const list = found.slice(0, MAX_SHAPES);
+    const hasAll = isWhole && !(value instanceof Unknown && value.choice?.hasAllParts === false);
+    return {
+        list:
+            list.length < 2
+                ? []
+                : list.map((shape) => ({
+                      value: present(shape.value, Infinity, shape.facts),
+                      branches: shape.branches.map(presentBranch),
+                  })),
+        hasMore: list.length > 1 && !hasAll,
+    };
 }
 
-/** @returns Whether all of them were found, because there can be too many */
-function split(from: Split, depth: number, found: Split[]): boolean {
+/**
+ * @param used What was already decided on the way
+ * @returns Whether all of them were found, because there can be too many
+ */
+function split(from: Split, used: ReadonlySet<object>, found: Split[]): boolean {
     const { facts, branches } = from;
     const value = given(from.value, facts);
-    const cases = casesOf(value, facts);
-    if (cases === undefined) {
+    const choices = choicesIn(value, facts, used);
+    if (choices === undefined) {
         found.push({ ...from, value });
-        return found.filter((shape) => shape.value instanceof View).length <= MAX_SHAPES;
+        return found.length <= MAX_SHAPES;
     }
-    if (depth === MAX_DEPTH) {
-        return false;
-    }
+    const { source, cases } = choices;
     return cases.every((one) => {
-        const others = cases.filter((other) => other !== one).map(({ when }) => not(when));
-        const inner = Facts.with(facts, all(one.when, ...others));
+        const inner = onlyMet(one, cases, facts);
         const next = {
             value: one.value ?? value,
             facts: inner,
             branches: [...branches, ...one.branches.filter((branch) => !branches.includes(branch))],
         };
         // It is not one of them if both cannot be the case.
-        return inner === undefined || split(next, depth + 1, found);
+        return inner === undefined || split(next, new Set([...used, source]), found);
     });
 }
 
+/** @returns The facts if it is this case and none of the others, or `undefined` if it cannot be */
+function onlyMet(one: Case, cases: readonly Case[], facts: Facts | undefined): Facts | undefined {
+    let known = Facts.with(facts, one.when);
+    for (const other of cases) {
+        // Most of them follow from the first one. All of them in one condition could be too long.
+        if (other !== one && known !== undefined && known.decide(other.when) !== "no") {
+            known = Facts.with(known, not(other.when));
+        }
+    }
+    return known;
+}
+
 /** @returns What decides between different values next, or `undefined` if nothing does */
-function casesOf(value: ReadValue, facts: Facts | undefined): readonly Case[] | undefined {
+function choicesIn(
+    value: ReadValue,
+    facts: Facts | undefined,
+    used: ReadonlySet<object>,
+): Choices | undefined {
     if (value instanceof Unknown) {
-        return value.choice?.hasAllParts === true ? value.choice.parts : undefined;
+        return value.choice && { source: value, cases: value.choice.parts };
     }
     if (!(value instanceof View)) {
         return undefined;
     }
     for (let view: View | undefined = value; view !== undefined; view = view.container.base) {
-        const { container } = view;
         const sources = [
             view,
             ...lastWrites(view).flatMap(({ key }) => (key instanceof View ? key : [])),
         ];
-        for (const source of sources) {
-            const options = optionsOf(source).filter(({ when }) => canBeMet(when, facts));
-            if (options.length > 1) {
+        for (const { container } of sources.flatMap((source) => choiceUnder(source) ?? [])) {
+            const options = container.options.filter(({ when }) => canBeMet(when, facts));
+            if (options.length > 1 && !used.has(container)) {
                 // Which one it is decides what the whole value is, but is not that value itself.
-                return options.map(({ when, branches }) => ({ when, branches }));
+                const cases = options.map(({ when, branches }) => ({ when, branches }));
+                return { source: container, cases };
             }
         }
-        if (container instanceof ChoiceContainer) {
+        if (view.container instanceof ChoiceContainer) {
             break;
         }
     }
     return undefined;
 }
 
-function optionsOf(view: View): readonly Option[] {
+/** @returns The choice that a block or array is a copy of, if it is one */
+function choiceUnder(view: View): { container: ChoiceContainer } | undefined {
     let current: View | undefined = view;
-    while (current !== undefined && !(current.container instanceof ChoiceContainer)) {
-        current = current.container.base;
+    while (current !== undefined) {
+        const { container }: View = current;
+        if (container instanceof ChoiceContainer) {
+            return { container };
+        }
+        current = container.base;
     }
-    return current?.container instanceof ChoiceContainer ? current.container.options : [];
+    return undefined;
 }
 
 function canBeMet(when: Condition, facts: Facts | undefined): boolean {

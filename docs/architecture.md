@@ -111,8 +111,9 @@ them. This is why `$config.tls` is certain in `($is_prod => $config.tls | false)
 `$is_prod` has it. A condition that is too long is one about which nothing is known, which is never
 wrong. `random.test.ts` compares what is said about many documents with every evaluation of them.
 
-The `shapes` of a value in the public API are what it is with the facts of each case. A hover shows them, and
-the one block that has every key where there are too many.
+The `shapes` of a value in the public API are what it is with the facts of each case. A hover shows all of
+them and never mixes them, however long that is. There is only a limit because every condition doubles
+them.
 
 Files that import each other cannot all be evaluated before each other. What is found out about the
 others while one of them is analyzed is only used for that one, so that the result does not depend on

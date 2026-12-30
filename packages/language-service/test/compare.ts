@@ -117,7 +117,15 @@ export type Comparison = {
 const NO_VARIABLES: ReadonlyMap<string, ActualValue> = new Map();
 const MISSING: Entry = {
     exists: "no",
-    value: { kind: "unknown", kinds: [], types: [], options: [], isComplete: false, shapes: [] },
+    value: {
+        kind: "unknown",
+        kinds: [],
+        types: [],
+        options: [],
+        isComplete: false,
+        shapes: [],
+        hasMoreShapes: false,
+    },
 };
 
 /** Checks everything that is claimed about what a document evaluates to, and what it exports. */
@@ -134,7 +142,7 @@ export function compare({ root, exports }: Analysis, actual: Actual): Comparison
 function compareValue(claimed: Value, actual: ActualValue, path: string, result: Comparison): void {
     const kind = typeOf(actual);
     if ("shapes" in claimed) {
-        compareShapes(claimed.shapes, actual, path, result);
+        compareShapes(claimed, actual, path, result);
     }
     if (claimed.kind === "unknown") {
         result.unknown += 1;
@@ -200,7 +208,7 @@ function compareOptions(
 
 /** Checks that the value is one of the shapes, if there are any. */
 function compareShapes(
-    shapes: readonly Shape[],
+    { shapes, hasMoreShapes }: { shapes: readonly Shape[]; hasMoreShapes: boolean },
     actual: ActualValue,
     path: string,
     result: Comparison,
@@ -210,7 +218,7 @@ function compareShapes(
         compareValue(value, actual, path, inner);
         return inner.wrong.length === 0;
     });
-    if (shapes.length > 0 && !isOne) {
+    if (shapes.length > 0 && !hasMoreShapes && !isOne) {
         result.wrong.push(`${path}: found none of the ${shapes.length} shapes that it can have`);
     }
 }

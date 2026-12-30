@@ -216,6 +216,8 @@ export type UnknownValue = {
     isComplete: boolean;
     /** Each value that it can be, with one for each block. Empty if they are not known. */
     readonly shapes: readonly Shape[];
+    /** Whether there are more than the ones in `shapes`, because there can be millions. */
+    readonly hasMoreShapes: boolean;
 };
 
 /** What a value is in some of the evaluations. */
@@ -257,9 +259,11 @@ export interface BlockInfo {
     variables(): string[];
     /**
      * Each block that it can be, if it is one of a few. A key that this block may have then exists
-     * or does not exist. Empty if it is always the same one, or could be too many.
+     * or does not exist. Empty if it is always the same one.
      */
     readonly shapes: readonly Shape[];
+    /** Whether there are more than the ones in `shapes`, because there can be millions. */
+    readonly hasMoreShapes: boolean;
     /** Reads a key, or a variable if the name is one of `variables()`. */
     get(segment: Segment): Entry;
 }
@@ -270,6 +274,8 @@ export interface ArrayInfo {
     readonly length: number | undefined;
     /** Each array that it can be, like the ones of a block. */
     readonly shapes: readonly Shape[];
+    /** Whether there are more than the ones in `shapes`, because there can be millions. */
+    readonly hasMoreShapes: boolean;
     /** A negative index counts from the end. */
     get(index: number): Entry;
 }

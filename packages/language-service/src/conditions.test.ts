@@ -477,16 +477,43 @@ $config = ($prod => { host = "a"; tls = 1 } | { host = "b" })
         expect(await countValid(source, analysis)).toBe(4);
     });
 
-    test("shows all of them as one if there are too many", async () => {
+    test("shows each of them, however many there are", async () => {
         const branches = Array.from(
-            { length: 5 },
-            (_, i) => `eq(env("A"), "${i}") => { k${i} = 1 }`,
+            { length: 30 },
+            (_, index) => `eq(env("A"), "${index}") => { k${index} = 1 }`,
         );
-        const { value, exists } = (await analyze(`a = (${branches.join(" | ")})`)).get(
-            readPath("a"),
+        const entry = (await analyze(`a = (${branches.join(" | ")})`)).get(readPath("a"));
+        const text = writeEntry("a", entry);
+        expect(text).toContain('| { // if eq(env("A"), "29")\n        k29 = 1\n    }');
+        expect(text).not.toContain("?");
+        expect(text).not.toContain("more");
+    });
+
+    test("shows many values below each other", async () => {
+        const branches = Array.from({ length: 8 }, (_, i) => `eq(env("A"), "${i}") => "v${i}"`);
+        const entry = (await analyze(`a = (${branches.join(" | ")})`)).get(readPath("a"));
+        expect(writeEntry("a", entry)).toContain('| "v7" // if eq(env("A"), "7")');
+    });
+
+    test.each([
+        ["another block", "{ b = $config }", "b:"],
+        ["an array", "[1, $config]", "("],
+    ])("shows the ones in %s", async (_, value, start) => {
+        const entry = (await analyze(`${TLS}a = ${value}`)).get(readPath("a"));
+        const text = writeEntry("a", entry).replaceAll(/\s+/g, " ");
+        const shapes = '| { // if $prod host = "a" tls = 1 } | { // otherwise host = "b" }';
+        expect(text).toContain(`${start} ${shapes}`);
+    });
+
+    test("says that there are more if conditions multiply them", async () => {
+        const spreads = Array.from(
+            { length: 20 },
+            (_, i) => `...(eq(env("V${i}"), "1") => { k${i} = 1 } | {})`,
         );
-        expect(value.kind === "block" && value.shapes).toEqual([]);
-        expect(writeEntry("a", { value, exists })).toContain("k0? = 1");
+        const start = performance.now();
+        const entry = (await analyze(`a = { ${spreads.join("; ")} }`)).get(readPath("a"));
+        expect(writeEntry("a", entry)).toContain("// and more");
+        expect(performance.now() - start).toBeLessThan(2000);
     });
 });
 

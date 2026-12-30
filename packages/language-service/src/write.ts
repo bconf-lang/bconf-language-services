@@ -3,6 +3,8 @@
 import { formatPath } from "./syntax.ts";
 import { KINDS, writeData, writeShortType } from "./type-info.ts";
 import type {
+    ArrayInfo,
+    BlockInfo,
     Entry,
     Kind,
     Parameter,
@@ -22,6 +24,8 @@ const MAX_TYPE = 80;
 const MAX_OPTIONS = 5;
 /** How many keys or items of one block or array are written. */
 const MAX_ENTRIES = 20;
+/** How many keys, items and shapes are written in all. */
+const MAX_WRITTEN = 1000;
 /** How deeply blocks and arrays are written out. */
 const MAX_NESTING = 2;
 
@@ -41,18 +45,32 @@ export function summarizeValue(value: Value): string {
 
 /** @returns What a value can be, such as `80 | 443` or `int | float` */
 function writeUnknown(value: UnknownValue): string {
-    const { kinds, types, options, isComplete, shapes } = value;
-    const known = shapes.length > 0 ? shapes.map((shape) => shape.value) : options;
-    if (isComplete || shapes.length > 0) {
-        const names = new Set(known.map(nameOf));
-        const text = [...names].join(" | ");
-        if (names.size <= MAX_OPTIONS && text.length <= MAX_TYPE) {
-            return names.has(UNKNOWN) ? UNKNOWN : text;
-        }
+    const { kinds, types } = value;
+    return (
+        writeNames(value) ??
+        (types.length === 0 && kinds.length === KINDS.length
+            ? UNKNOWN
+            : writeTypeOrKinds(types[0], kinds))
+    );
+}
+
+/** @returns Each of the values, or `undefined` if they are not known or too long for one line */
+function writeNames({
+    options,
+    isComplete,
+    shapes,
+    hasMoreShapes,
+}: UnknownValue): string | undefined {
+    if (hasMoreShapes || (!isComplete && shapes.length === 0)) {
+        return undefined;
     }
-    return types.length === 0 && kinds.length === KINDS.length
-        ? UNKNOWN
-        : writeTypeOrKinds(types[0], kinds);
+    const known = shapes.length > 0 ? shapes.map((shape) => shape.value) : options;
+    const names = new Set(known.map(nameOf));
+    const text = [...names].join(" | ");
+    if (names.size > MAX_OPTIONS || text.length > MAX_TYPE) {
+        return undefined;
+    }
+    return names.has(UNKNOWN) ? UNKNOWN : text;
 }
 
 /** What is written for a value of which nothing is known. A type is `any` instead. */
@@ -75,27 +93,136 @@ export function summarizeType(type: TypeInfo): string {
 
 /**
  * Writes a name with its value, such as `port = 80`. If the value is not known, it has what it can
- * be instead, as in `host: string`. A `?` is after a name that may not exist. If it can be one of a
- * few blocks or arrays, it has each of them, with the condition that decides it.
+ * be instead, as in `host: string`. A `?` is after a name that may not exist. If a condition
+ * decides which block or array it is, it has each of them, with the condition.
  */
 export function writeEntry(name: string, entry: Entry): string {
-    const { exists, value } = entry;
-    const shapes = "shapes" in value ? value.shapes : [];
-    if (shapes.some((shape) => shape.value.kind === "block" || shape.value.kind === "array")) {
-        const lines = shapes.map((shape) => `| ${writeShape(shape)}`);
-        return `${name}${exists === "yes" ? "" : "?"}:\n${indent(lines.join("\n"))}`;
-    }
-    return writeEntryAt(name, entry, 0);
+    return new Writer().entry(name, entry, 0);
 }
 
-function writeShape({ value, branches }: Shape): string {
-    const text = value.kind === "unknown" ? writeUnknown(value) : writeValueAt(value, 0);
-    if (branches.length === 0) {
-        return text;
+/**
+ * Writes a value like bconf does. Where it is not known, it has what it can be in angle brackets,
+ * and `...` stands for other keys or items that there may be.
+ */
+export function writeValue(value: Value): string {
+    return new Writer().value(value, 0);
+}
+
+class Writer {
+    /** Blocks that depend on conditions can be in each other, which makes them very long. */
+    #left = MAX_WRITTEN;
+
+    entry(name: string, { exists, value }: Entry, depth: number): string {
+        const start = `${name}${exists === "yes" ? "" : "?"}`;
+        const shapes = this.#shapes(value, depth);
+        if (shapes !== undefined) {
+            return `${start}:\n${indent(shapes)}`;
+        }
+        return value.kind === "unknown"
+            ? `${start}: ${writeUnknown(value)}`
+            : `${start} = ${this.#plain(value, depth)}`;
     }
-    // After the first line, because the last one can be far away.
-    const [first, ...others] = text.split("\n");
-    return [`${first} // ${writeBranches(branches)}`, ...others].join("\n");
+
+    value(value: Value, depth: number): string {
+        const shapes = this.#shapes(value, depth);
+        return shapes === undefined ? this.#plain(value, depth) : `(\n${indent(shapes)}\n)`;
+    }
+
+    /** @returns Each value that it can be, or `undefined` if one line can say all of it */
+    #shapes(value: Value, depth: number): string | undefined {
+        if (!("shapes" in value) || value.shapes.length === 0 || depth >= MAX_NESTING) {
+            return undefined;
+        }
+        const { shapes, hasMoreShapes } = value;
+        const hasContainers = shapes.some(
+            ({ value: { kind } }) => kind === "block" || kind === "array",
+        );
+        if (!hasContainers && value.kind === "unknown" && writeNames(value) !== undefined) {
+            return undefined;
+        }
+        const written = this.#take(shapes).map((shape) => `| ${this.#shape(shape, depth)}`);
+        if (hasMoreShapes || written.length < shapes.length) {
+            written.push("// and more");
+        }
+        return written.join("\n");
+    }
+
+    #shape({ value, branches }: Shape, depth: number): string {
+        const text = value.kind === "unknown" ? writeUnknown(value) : this.#plain(value, depth);
+        if (branches.length === 0) {
+            return text;
+        }
+        // After the first line, because the last one can be far away.
+        const [first, ...others] = text.split("\n");
+        return [`${first} // ${writeBranches(branches)}`, ...others].join("\n");
+    }
+
+    #plain(value: Value, depth: number): string {
+        switch (value.kind) {
+            case "unknown":
+                return `<${writeUnknown(value)}>`;
+            case "block":
+                return this.#block(value, depth);
+            case "array":
+                return this.#array(value, depth);
+            default:
+                return writeData(value.value);
+        }
+    }
+
+    #block(value: BlockInfo, depth: number): string {
+        if (value.type !== undefined) {
+            const { type } = value;
+            return `@type ${depth === 0 ? type.toString() : summarizeType(type)}`;
+        }
+        const segments: Segment[] = [
+            ...value.keys().map((name): Segment => ({ type: "key", name })),
+            ...value.variables().map((name): Segment => ({ type: "variable", name })),
+        ];
+        if (segments.length === 0) {
+            return value.isComplete ? "{}" : "{ ... }";
+        }
+        if (depth >= MAX_NESTING) {
+            return "{ ... }";
+        }
+        const shown = this.#take(segments.slice(0, MAX_ENTRIES));
+        const lines = shown.map((segment) =>
+            this.entry(formatPath([segment]), value.get(segment), depth + 1),
+        );
+        if (segments.length > shown.length) {
+            lines.push(`// and ${segments.length - shown.length} more`);
+        }
+        if (!value.isComplete) {
+            lines.push("...");
+        }
+        return `{\n${indent(lines.join("\n"))}\n}`;
+    }
+
+    #array(value: ArrayInfo, depth: number): string {
+        const { length } = value;
+        if (length === undefined || (length > 0 && depth >= MAX_NESTING)) {
+            return "[ ... ]";
+        }
+        const indexes = Array.from({ length: Math.min(length, MAX_ENTRIES) }, (_, index) => index);
+        const items = this.#take(indexes).map((index) =>
+            this.value(value.get(index).value, depth + 1),
+        );
+        const hasAll = items.length === length;
+        if (!hasAll) {
+            items.push(`// and ${length - items.length} more`);
+        }
+        const line = `[${items.join(", ")}]`;
+        return hasAll && line.length <= 60 && !line.includes("\n")
+            ? line
+            : `[\n${indent(items.join("\n"))}\n]`;
+    }
+
+    /** @returns The ones that there is still room for */
+    #take<T>(items: readonly T[]): readonly T[] {
+        const taken = items.slice(0, Math.max(this.#left, 0));
+        this.#left -= taken.length;
+        return taken;
+    }
 }
 
 /** @returns When a value is used, such as `if $is_prod` */
@@ -108,75 +235,6 @@ function writeBranches(branches: readonly ShapeBranch[]): string {
         return "otherwise";
     }
     return `if ${conditions.join(" and ")}${isOther ? ", otherwise" : ""}`;
-}
-
-function writeEntryAt(name: string, { exists, value }: Entry, depth: number): string {
-    const optional = exists === "yes" ? "" : "?";
-    return value.kind === "unknown"
-        ? `${name}${optional}: ${writeUnknown(value)}`
-        : `${name}${optional} = ${writeValueAt(value, depth)}`;
-}
-
-/**
- * Writes a value like bconf does. Where it is not known, it has what it can be in angle brackets,
- * and `...` stands for other keys or items that there may be.
- */
-export function writeValue(value: Value): string {
-    return writeValueAt(value, 0);
-}
-
-function writeValueAt(value: Value, depth: number): string {
-    switch (value.kind) {
-        case "unknown":
-            return `<${writeUnknown(value)}>`;
-        case "block": {
-            if (value.type !== undefined) {
-                const { type } = value;
-                return `@type ${depth === 0 ? type.toString() : summarizeType(type)}`;
-            }
-            const segments: Segment[] = [
-                ...value.keys().map((name): Segment => ({ type: "key", name })),
-                ...value.variables().map((name): Segment => ({ type: "variable", name })),
-            ];
-            if (segments.length === 0) {
-                return value.isComplete ? "{}" : "{ ... }";
-            }
-            if (depth >= MAX_NESTING) {
-                return "{ ... }";
-            }
-            const lines = segments
-                .slice(0, MAX_ENTRIES)
-                .map((segment) =>
-                    writeEntryAt(formatPath([segment]), value.get(segment), depth + 1),
-                );
-            if (segments.length > MAX_ENTRIES) {
-                lines.push(`// and ${segments.length - MAX_ENTRIES} more`);
-            }
-            if (!value.isComplete) {
-                lines.push("...");
-            }
-            return `{\n${indent(lines.join("\n"))}\n}`;
-        }
-        case "array": {
-            const { length } = value;
-            if (length === undefined || (length > 0 && depth >= MAX_NESTING)) {
-                return "[ ... ]";
-            }
-            const count = Math.min(length, MAX_ENTRIES);
-            const items = Array.from({ length: count }, (_, index) =>
-                writeValueAt(value.get(index).value, depth + 1),
-            );
-            if (length > MAX_ENTRIES) {
-                items.push(`// and ${length - MAX_ENTRIES} more`);
-            }
-            const line = `[${items.join(", ")}]`;
-            return length <= MAX_ENTRIES && line.length <= 60 && !line.includes("\n")
-                ? line
-                : `[\n${indent(items.join("\n"))}\n]`;
-        }
-        default:
-            return writeData(value.value);
-    }
 }
 
 /**
