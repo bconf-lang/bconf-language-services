@@ -1,6 +1,7 @@
 import { BconfError } from "bconfjs/core";
 import { describe, expect, test } from "vitest";
-import { applyEdits, type Problem } from "@bconf/language-service";
+import type { Problem } from "@bconf/language-service";
+import { applyEdits } from "@bconf/language-service/editor";
 import { applyFix, evaluate } from "../test/compare.ts";
 import { analyze } from "../test/helpers.ts";
 

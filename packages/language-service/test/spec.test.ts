@@ -4,7 +4,8 @@ import { BconfError, type DirectiveDefinition, type ModifierFn } from "bconfjs/c
 import { Parser } from "bconfjs/tooling";
 import { describe, expect, test } from "vitest";
 import { compare, evaluate, type Actual } from "./compare.ts";
-import { Workspace, applyEdits, type Analysis } from "@bconf/language-service";
+import { Workspace, type Analysis } from "@bconf/language-service";
+import { applyEdits, findRenameEdits } from "@bconf/language-service/editor";
 import { APP, analyze, createHost, listProblems, show } from "./helpers.ts";
 
 type Example = { name: string; source: string; files: Record<string, string> };
@@ -134,7 +135,7 @@ test("renaming a variable of an example does not change what it means", async ()
             if (segment.type !== "variable" || definitions.length === 0) {
                 continue;
             }
-            const result = await workspace.rename(APP, range.from, "$renamed");
+            const result = await findRenameEdits(workspace, APP, range.from, "$renamed");
             if (result.status === "refused") {
                 throw new Error(`${result.reason}\n${source}`);
             }

@@ -3,12 +3,13 @@ import {
     type ParameterInformation,
     type SignatureHelp,
 } from "vscode-languageserver/node";
-import { writeSignature, type Analysis } from "@bconf/language-service";
+import type { Analysis } from "@bconf/language-service";
+import { findCallAt, writeSignature } from "@bconf/language-service/editor";
 import { describeFunction } from "./format.ts";
 
 /** Helps with the arguments of the function that the position is in. */
 export function signatureHelp(analysis: Analysis, offset: number): SignatureHelp | null {
-    const call = analysis.callAt(offset);
+    const call = findCallAt(analysis, offset);
     if (call?.signature === undefined) {
         return null;
     }

@@ -6,13 +6,14 @@ import {
     MarkupKind,
     type CompletionItem,
 } from "vscode-languageserver/node";
+import type { Analysis } from "@bconf/language-service";
 import {
+    findCompletionsAt,
     summarizeType,
     summarizeValue,
     writeSignature,
-    type Analysis,
     type Completion,
-} from "@bconf/language-service";
+} from "@bconf/language-service/editor";
 import { describeFunction } from "./format.ts";
 import { toRange } from "./navigation.ts";
 
@@ -35,7 +36,7 @@ const KINDS: Record<Completion["kind"], CompletionItemKind> = {
 };
 
 export function complete({ analysis, document, offset, hasSnippets }: Request): CompletionItem[] {
-    return analysis.completionsAt(offset).flatMap((completion) => {
+    return findCompletionsAt(analysis, offset).flatMap((completion) => {
         const { kind, name, insert, isExpected, isRequired, isBuiltin, isDeprecated } = completion;
         const range = toRange(completion.range, document);
         // An edit cannot be in more than one line.

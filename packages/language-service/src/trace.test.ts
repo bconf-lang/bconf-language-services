@@ -1,11 +1,10 @@
 import { describe, expect, test } from "vitest";
+import type { Analysis, Trace } from "@bconf/language-service";
 import {
-    countChanges,
-    listPlaces,
-    listStatements,
-    type Analysis,
-    type Trace,
-} from "@bconf/language-service";
+    countValueChanges,
+    listTraceStatements,
+    listValueSources,
+} from "@bconf/language-service/editor";
 import { writeKeyPath } from "@bconf/language-service/utils";
 import { analyze, readPath } from "../test/helpers.ts";
 
@@ -28,13 +27,13 @@ function listVariables({ variables }: Analysis): [string | undefined, boolean][]
 
 /** The statements of a trace as `status source`. */
 async function list(source: string, path: string): Promise<string[]> {
-    return listStatements((await traceValue(source, path)).steps).map(
+    return listTraceStatements((await traceValue(source, path)).steps).map(
         ({ location, status }) => `${status} ${location.source}`,
     );
 }
 
 async function count(source: string): Promise<number> {
-    return countChanges((await traceValue(source, "$x")).steps);
+    return countValueChanges((await traceValue(source, "$x")).steps);
 }
 
 describe("trace", () => {
@@ -242,7 +241,7 @@ describe("calls", () => {
     });
 });
 
-describe("listStatements", () => {
+describe("listTraceStatements", () => {
     test("has a statement that several steps went through once, after them", async () => {
         expect(await list("$a = { x = 1 }\n$a.x = 2\n$b = $a\nc = $b", "c")).toEqual([
             "used $a = { x = 1 }",
@@ -274,12 +273,12 @@ describe("listStatements", () => {
     });
 });
 
-test("listPlaces has what set the value, and not what passed it on", async () => {
+test("listValueSources has what set the value, and not what passed it on", async () => {
     const { steps } = await traceValue("$a = 1\nb = $a\nb = 2\nb ?= 3", "b");
-    expect(listPlaces(steps).map(({ source }) => source)).toEqual(["$a = 1", "b = 2"]);
+    expect(listValueSources(steps).map(({ source }) => source)).toEqual(["$a = 1", "b = 2"]);
 });
 
-describe("countChanges", () => {
+describe("countValueChanges", () => {
     test("counts the statements after the first one that had an effect", async () => {
         expect(await count("$x = 1")).toBe(0);
         expect(await count("$x = 1\n$x = 2\n$x ?= 3")).toBe(1);

@@ -26,6 +26,7 @@
     "sideEffects": false,
     "exports": {
         ".": "./src/index.ts",
+        "./editor": "./src/editor.ts",
         "./remote": "./src/remote.ts",
         "./utils": "./src/utils.ts"
     },
@@ -34,6 +35,10 @@
             ".": {
                 "types": "./dist/index.d.ts",
                 "default": "./dist/index.js"
+            },
+            "./editor": {
+                "types": "./dist/editor.d.ts",
+                "default": "./dist/editor.js"
             },
             "./remote": {
                 "types": "./dist/remote.d.ts",

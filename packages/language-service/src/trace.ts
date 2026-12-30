@@ -1,7 +1,7 @@
 // Finds the statements that a value comes from, in the writes that the evaluation kept.
 
 import { writeKeyPath, rangeOf } from "./syntax.ts";
-import type { Segment, Trace, TracedLocation, TracedStatement, TraceStep } from "./types.ts";
+import type { Segment, Trace, TracedLocation, TraceStep } from "./types.ts";
 import {
     Container,
     Unknown,
@@ -284,11 +284,14 @@ export function locate({ module: { file, syntax }, node }: StatementRef): Traced
     };
 }
 
+/** A statement to show for a trace. `through` passes on the value of the statements before it. */
+export type TracedStatement = { location: TracedLocation; status: TraceStep["status"] | "through" };
+
 /**
  * Lists the statements of a trace from where the value was written to where it ended up. Steps next
  * to each other that went through the same statement only have it once, after them.
  */
-export function listStatements(steps: readonly TraceStep[]): TracedStatement[] {
+export function listTraceStatements(steps: readonly TraceStep[]): TracedStatement[] {
     return listFrom(steps, 1);
 }
 
@@ -308,7 +311,7 @@ function listFrom(steps: readonly TraceStep[], depth: number): TracedStatement[]
  * Lists the statements that set the value or a part of it, also if a later one replaced it. This
  * leaves out what only passed it on, and a `?=` that did nothing.
  */
-export function listPlaces(steps: readonly TraceStep[]): TracedLocation[] {
+export function listValueSources(steps: readonly TraceStep[]): TracedLocation[] {
     const places = new Map<string, TracedLocation>();
     for (const { status, location } of steps) {
         if (status !== "skipped") {
@@ -319,7 +322,7 @@ export function listPlaces(steps: readonly TraceStep[]): TracedLocation[] {
 }
 
 /** How many times a value was changed after it was first set. */
-export function countChanges(steps: readonly TraceStep[]): number {
+export function countValueChanges(steps: readonly TraceStep[]): number {
     const applied = groupByLink(
         steps.filter(({ status }) => status !== "skipped"),
         1,

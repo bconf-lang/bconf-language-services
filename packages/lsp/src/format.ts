@@ -1,7 +1,8 @@
 // Writes what the service finds as Markdown. Text from a document only ever ends up in code
 // or escaped, because a viewer of Markdown would load the images that it names.
 
-import { summarizeType, type Signature, type TypeInfo } from "@bconf/language-service";
+import type { Signature, TypeInfo } from "@bconf/language-service";
+import { summarizeType } from "@bconf/language-service/editor";
 
 /** @returns A type in Markdown, with what it says for people */
 export function describeType(type: TypeInfo): string {

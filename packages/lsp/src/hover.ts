@@ -1,16 +1,20 @@
 import type { TextDocument } from "vscode-languageserver-textdocument";
 import { MarkupKind, type Hover, type Location } from "vscode-languageserver/node";
 import {
-    listPlaces,
-    summarizeType,
-    writeEntry,
-    writeSignature,
+    isRemoteUrl,
     type Analysis,
     type Occurrence,
     type TracedLocation,
     type TypeInfo,
-    isRemoteUrl,
 } from "@bconf/language-service";
+import {
+    findBuiltinTypeAt,
+    findFunctionAt,
+    listValueSources,
+    summarizeType,
+    writeEntry,
+    writeSignature,
+} from "@bconf/language-service/editor";
 import {
     codeBlock,
     describeExpected,
@@ -53,7 +57,7 @@ export async function hover(request: Request): Promise<Hover | null> {
 
 /** Shows the signature of a function on its name. */
 function hoverFunction(analysis: Analysis, document: TextDocument, offset: number): Hover | null {
-    const found = analysis.functionAt(offset);
+    const found = findFunctionAt(analysis, offset);
     if (found?.signature === undefined || offset >= found.range.to) {
         return null;
     }
@@ -68,7 +72,7 @@ function hoverFunction(analysis: Analysis, document: TextDocument, offset: numbe
 
 /** Explains a type on its name, such as `int` in `@type int`. */
 function hoverType(analysis: Analysis, document: TextDocument, offset: number): Hover | null {
-    const type = analysis.builtinTypeAt(offset);
+    const type = findBuiltinTypeAt(analysis, offset);
     return type === undefined
         ? null
         : {
@@ -137,7 +141,7 @@ async function describePlaces(
     occurrence: Occurrence,
 ): Promise<string | undefined> {
     const { steps, isComplete } = analysis.trace(occurrence);
-    const places = listPlaces(steps);
+    const places = listValueSources(steps);
     const { from } = occurrence.range;
     const [first] = places;
     if (first === undefined) {

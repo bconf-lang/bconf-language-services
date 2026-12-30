@@ -1,18 +1,9 @@
 import { FileAnalysis } from "./analysis.ts";
 import { evaluateFile } from "./evaluate.ts";
 import { isRemoteUrl } from "./imports.ts";
-import { findUses, toReferences } from "./references.ts";
-import { renameIn } from "./rename.ts";
 import type { Module } from "./state.ts";
 import { Syntax } from "./syntax.ts";
-import type {
-    Analysis,
-    Existence,
-    FileHost,
-    FileResult,
-    Reference,
-    RenameResult,
-} from "./types.ts";
+import type { Analysis, Existence, FileHost, FileResult } from "./types.ts";
 
 /** Loads and analyzes the files that a file imports. */
 export type ImportLoader = {
@@ -175,26 +166,9 @@ export class Workspace {
         return [...files];
     }
 
-    /**
-     * Finds every use of the key or variable at an offset, in the files that are open, what they
-     * import, and the files that the host lists. This reads the whole project again, unless it is a
-     * variable that other files cannot use.
-     *
-     * @returns `undefined` if there is no name, or nothing is known about it
-     */
-    async references(file: string, offset: number): Promise<Reference[] | undefined> {
-        const uses = await findUses(new Snapshot(this.#host, this.#open), file, offset);
-        return uses && toReferences(uses);
-    }
-
-    /**
-     * Finds what to change to rename the key or variable at an offset. It changes nothing itself.
-     *
-     * Files outside of the project are left alone, as well as uses that only an evaluation could
-     * tell. It is refused if the new name is not valid, or already means something else.
-     */
-    rename(file: string, offset: number, name: string): Promise<RenameResult> {
-        return renameIn(new Snapshot(this.#host, this.#open), file, offset, name);
+    /** The files as they are now, for something that has to look at all of them. */
+    snapshot(): Snapshot {
+        return new Snapshot(this.#host, this.#open);
     }
 
     /** Resolves to `undefined` if the file cannot be loaded. */

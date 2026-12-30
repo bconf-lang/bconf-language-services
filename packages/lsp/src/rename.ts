@@ -8,13 +8,12 @@ import {
     type PrepareRenameResult,
     type WorkspaceEdit,
 } from "vscode-languageserver/node";
+import { isRemoteUrl, type Analysis } from "@bconf/language-service";
 import {
-    renameableAt,
-    type Analysis,
+    findRenameableNameAt,
     type Reference,
     type RenameResult,
-    isRemoteUrl,
-} from "@bconf/language-service";
+} from "@bconf/language-service/editor";
 import type { Load } from "./hover.ts";
 import { toRange } from "./navigation.ts";
 
@@ -46,7 +45,7 @@ export function prepareRename(
     document: TextDocument,
     offset: number,
 ): PrepareRenameResult | null {
-    const target = renameableAt(analysis, offset);
+    const target = findRenameableNameAt(analysis, offset);
     return target === undefined
         ? null
         : { range: toRange(target.range, document), placeholder: target.name };

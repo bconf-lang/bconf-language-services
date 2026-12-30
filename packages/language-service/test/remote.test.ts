@@ -1,12 +1,12 @@
+import type { ServerResponse } from "node:http";
+import { gzipSync } from "node:zlib";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
     MAX_FILE_SIZE,
     RemoteFiles,
     normalizeRemoteUrl,
     type RemoteOptions,
 } from "@bconf/language-service/remote";
-import type { ServerResponse } from "node:http";
-import { gzipSync } from "node:zlib";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { redirect, serve, text, type Site } from "./http.ts";
 
 /** @returns Downloads that have these URLs allowed */

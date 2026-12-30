@@ -2,12 +2,8 @@
 // evaluated for every condition, which has to agree with it.
 
 import { describe, expect, test } from "vitest";
-import {
-    summarizeValue,
-    writeEntry,
-    type Analysis,
-    type UncertainRead,
-} from "@bconf/language-service";
+import type { Analysis, UncertainRead } from "@bconf/language-service";
+import { findCompletionsAt, summarizeValue, writeEntry } from "@bconf/language-service/editor";
 import { compare, evaluate } from "../test/compare.ts";
 import { analyze, listProblems, readPath } from "../test/helpers.ts";
 
@@ -145,12 +141,10 @@ describe("reading a value that depends on a condition", () => {
 async function complete(marked: string): Promise<[string, string][]> {
     const offset = marked.indexOf("‸");
     const analysis = await analyze(marked.replace("‸", ""), FILES);
-    return analysis
-        .completionsAt(offset)
-        .map(({ name, entry }) => [
-            name,
-            `${entry && summarizeValue(entry.value)}${entry?.exists === "maybe" ? "?" : ""}`,
-        ]);
+    return findCompletionsAt(analysis, offset).map(({ name, entry }) => [
+        name,
+        `${entry && summarizeValue(entry.value)}${entry?.exists === "maybe" ? "?" : ""}`,
+    ]);
 }
 
 describe("names of a block that depends on a condition", () => {

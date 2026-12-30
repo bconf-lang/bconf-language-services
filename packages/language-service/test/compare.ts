@@ -16,8 +16,8 @@ import {
 } from "bconfjs/core";
 import { Evaluator, Parser } from "bconfjs/tooling";
 import { expect } from "vitest";
-import { applyEdits } from "@bconf/language-service";
 import type { Analysis, Entry, Problem, Shape, UnknownValue, Value } from "@bconf/language-service";
+import { applyEdits } from "@bconf/language-service/editor";
 import { BUILTIN_MODIFIERS } from "@bconf/language-service/utils";
 
 type Options = Pick<EvaluatorOpts, "env" | "modifiers" | "directives">;

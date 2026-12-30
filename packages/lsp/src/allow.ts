@@ -1,7 +1,6 @@
 /* oxlint-disable no-await-in-loop -- imports are followed one at a time */
 // Offers to allow the remote files that a document needs, and says why one has no values.
 
-import { normalizeRemoteUrl, type RemoteFiles } from "@bconf/language-service/remote";
 import type { TextDocument } from "vscode-languageserver-textdocument";
 import {
     CodeActionKind,
@@ -11,6 +10,7 @@ import {
     type Diagnostic,
 } from "vscode-languageserver/node";
 import { isRemoteUrl, type Analysis, type Import, type Problem } from "@bconf/language-service";
+import { normalizeRemoteUrl, type RemoteFiles } from "@bconf/language-service/remote";
 import { toRange } from "./navigation.ts";
 
 /** Run by the editor with the entry to allow, because only it can keep what the user allows. */

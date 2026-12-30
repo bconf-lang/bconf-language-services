@@ -5,14 +5,12 @@ import type { Token, TokenType } from "bconfjs/tooling";
 import { isString, scan, type Open } from "./brackets.ts";
 import { BUILTIN_MODIFIERS } from "./builtins.ts";
 import { BUILTIN_DIRECTIVES } from "./directives.ts";
-import { isBuiltin } from "./functions.ts";
-import { writeKeyPath, parseKeyPath } from "./syntax.ts";
+import { writeKeyPath, parseKeyPath, rangeOf } from "./syntax.ts";
 import { BUILTIN_TYPES, alternatives } from "./type-info.ts";
 import type {
     Analysis,
     ArrayInfo,
     BlockInfo,
-    Completion,
     FunctionDeclaration,
     OpenDirective,
     Range,
@@ -20,7 +18,41 @@ import type {
     Signature,
     TypeInfo,
     Value,
+    BuiltinType,
+    Entry,
 } from "./types.ts";
+
+/** Something that can be written at a position. */
+export type Completion = {
+    /**
+     * - `value`: one that a type lists, such as `"dev"` for `("dev" | "prod")`
+     * - `type`: the name of a built-in type
+     * - `word`: another word that a directive takes
+     */
+    kind: "key" | "variable" | "value" | "modifier" | "directive" | "type" | "word";
+    /** What to show for it. The name of a key has no quotes, and a directive has its `@`. */
+    name: string;
+    /** What to write in place of `range`, with the quotes and escapes that the position needs. */
+    insert: string;
+    range: Range;
+    /**
+     * Whether a type says that it belongs here, or it is one of a few words that can be used. The
+     * others can be used as well, but are only names that exist.
+     */
+    isExpected: boolean;
+    /** Whether bconf has it. Its description is then Markdown, and otherwise plain text. */
+    isBuiltin: boolean;
+    isDeprecated: boolean;
+    description?: string;
+    /** For a variable or key that has a value, or that may have one. */
+    entry?: Entry;
+    /** What a key has to match, or the type that lists a value. */
+    type?: TypeInfo;
+    /** For a key that a type describes, whether the type needs it. */
+    isRequired?: boolean;
+    /** For a function. The built-in directives have none. */
+    signature?: Signature;
+};
 
 /** The name that is being written, with its `$` or `@`. */
 const WORD = /[$@]?[\p{L}\p{N}_-]*$/u;
@@ -55,7 +87,7 @@ const BEFORE_DOT: ReadonlySet<TokenType> = new Set([
 ]);
 
 /** @returns What can be written at an offset, with what fits best first */
-export function findCompletions(analysis: Analysis, offset: number): Completion[] {
+export function findCompletionsAt(analysis: Analysis, offset: number): Completion[] {
     return new Completer(analysis, offset).find().toSorted((a, b) => rankOf(a) - rankOf(b));
 }
 
@@ -481,4 +513,94 @@ function isRawString({ token: { type } }: Open): boolean {
 /** @returns A string the way it is written in a document */
 function quoteForMessage(text: string): string {
     return JSON.stringify(text).replaceAll("${", "\\${");
+}
+
+// --- Functions
+
+/** The name of a modifier or directive in the document. */
+export type FunctionName = {
+    type: "modifier" | "directive";
+    /** With the `@` of a directive. */
+    name: string;
+    range: Range;
+    /** Missing for the built-in directives, and for functions that are not declared. */
+    signature: Signature | undefined;
+    isBuiltin: boolean;
+};
+
+/** A call whose arguments are being written. */
+export type OpenCall = FunctionName & {
+    /** The index of the argument at the position, which may not be written yet. */
+    argument: number;
+    /** The index of the parameter that the argument is for. Missing if there is none. */
+    parameter: number | undefined;
+};
+
+type FunctionType = FunctionDeclaration["type"];
+
+function isBuiltin(type: FunctionType, name: string): boolean {
+    return type === "modifier" ? BUILTIN_MODIFIERS.has(name) : BUILTIN_DIRECTIVES.includes(name);
+}
+
+/** Finds the function whose name is at an offset. */
+export function findFunctionAt(analysis: Analysis, offset: number): FunctionName | undefined {
+    const node = analysis
+        .nodesAt(offset)
+        .findLast(({ type }) => type === "modifier" || type === "directive");
+    if (node?.type !== "modifier" && node?.type !== "directive") {
+        return undefined;
+    }
+    const found = toFunctionName(analysis, node.type, node.name, node.start);
+    return offset <= found.range.to ? found : undefined;
+}
+
+/** Finds the innermost call that an argument at an offset is for. */
+export function findCallAt(analysis: Analysis, offset: number): OpenCall | undefined {
+    const directive = analysis.directiveAt(offset);
+    if (directive !== undefined) {
+        const { name, start, args } = directive;
+        return toCall(toFunctionName(analysis, "directive", name, start), args.length);
+    }
+    const { tokens } = analysis;
+    const paren = scan(tokens, offset).findLast(({ token }) => token.type === "LeftParen");
+    const name = paren && tokens[paren.index - 1];
+    return paren !== undefined && name?.type === "Identifier"
+        ? toCall(toFunctionName(analysis, "modifier", name.literal, name.offset), paren.commas)
+        : undefined;
+}
+
+function toCall(name: FunctionName, argument: number): OpenCall {
+    const parameters = name.signature?.parameters ?? [];
+    const last = parameters.length - 1;
+    const index = parameters[last]?.isVariadic === true ? Math.min(argument, last) : argument;
+    return { ...name, argument, parameter: index <= last ? index : undefined };
+}
+
+function toFunctionName(
+    analysis: Analysis,
+    type: FunctionType,
+    name: string,
+    start: number,
+): FunctionName {
+    const bare = name.replace(/^@/, "");
+    return {
+        type,
+        name,
+        range: { from: start, to: start + name.length },
+        signature: analysis.signatureOf(type, bare),
+        isBuiltin: isBuiltin(type, bare),
+    };
+}
+
+/** Finds the built-in type whose name is at an offset, such as `int` in `@type int`. */
+export function findBuiltinTypeAt(
+    analysis: Analysis,
+    offset: number,
+): (BuiltinType & { name: string; range: Range }) | undefined {
+    const word = analysis.nodesAt(offset).at(-1);
+    if (word?.type !== "word" || analysis.directiveAt(word.start)?.role !== "type") {
+        return undefined;
+    }
+    const type = BUILTIN_TYPES.get(word.text);
+    return type && { ...type, name: word.text, range: rangeOf(word) };
 }

@@ -3,33 +3,26 @@
 import { FloatValue } from "bconfjs";
 import type { DocumentNode, Node, Token } from "bconfjs/tooling";
 import { BUILTIN_MODIFIERS } from "./builtins.ts";
-import { findCompletions } from "./completions.ts";
 import { findBlockTypes, findDirective, findTypes, typesOfArgument } from "./expected.ts";
-import { findCall, findFunction } from "./functions.ts";
 import { collectImports, findHidden } from "./problems.ts";
 import { explainNames } from "./suggest.ts";
 import { OccurrenceRecord, ViewInfo, find, present, presentUncertainRead } from "./present.ts";
-import { findOccurrences } from "./references.ts";
+import { findOccurrences } from "./names.ts";
 import type { Module, Scope } from "./state.ts";
 import { rangeOf } from "./syntax.ts";
 import { Tracer } from "./trace.ts";
-import { BUILTIN_TYPES } from "./type-info.ts";
 import type {
     Analysis,
     Assignment,
     Block,
     BlockInfo,
-    BuiltinType,
     Call,
-    Completion,
     Deprecation,
     Entry,
     FunctionDeclaration,
-    FunctionName,
     Import,
     Location,
     Occurrence,
-    OpenCall,
     OpenDirective,
     Problem,
     Range,
@@ -296,27 +289,6 @@ export class FileAnalysis implements Analysis {
 
     directiveAt(offset: number): OpenDirective | undefined {
         return findDirective(this.module.syntax, offset);
-    }
-
-    completionsAt(offset: number): Completion[] {
-        return findCompletions(this, offset);
-    }
-
-    functionAt(offset: number): FunctionName | undefined {
-        return findFunction(this, offset);
-    }
-
-    callAt(offset: number): OpenCall | undefined {
-        return findCall(this, offset);
-    }
-
-    builtinTypeAt(offset: number): (BuiltinType & { name: string; range: Range }) | undefined {
-        const word = this.nodesAt(offset).at(-1);
-        if (word?.type !== "word" || this.directiveAt(word.start)?.role !== "type") {
-            return undefined;
-        }
-        const type = BUILTIN_TYPES.get(word.text);
-        return type && { ...type, name: word.text, range: rangeOf(word) };
     }
 
     importAt(offset: number): Import | undefined {

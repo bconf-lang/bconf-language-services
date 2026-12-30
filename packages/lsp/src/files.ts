@@ -1,7 +1,7 @@
-import { MAX_FILE_SIZE } from "@bconf/language-service/remote";
 import { createReadStream } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import { resolveImport, type FileHost } from "@bconf/language-service";
+import { MAX_FILE_SIZE } from "@bconf/language-service/remote";
 
 /**
  * @param uri What an editor calls a document

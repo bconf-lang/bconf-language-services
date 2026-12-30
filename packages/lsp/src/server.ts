@@ -1,4 +1,3 @@
-import { RemoteFiles } from "@bconf/language-service/remote";
 import { TextDocument } from "vscode-languageserver-textdocument";
 import {
     CodeActionKind,
@@ -15,11 +14,13 @@ import {
 } from "vscode-languageserver/node";
 import {
     Workspace,
+    isRemoteUrl,
     type Analysis,
     type FileResult,
     type Problem,
-    isRemoteUrl,
 } from "@bconf/language-service";
+import { findReferences, findRenameEdits } from "@bconf/language-service/editor";
+import { RemoteFiles } from "@bconf/language-service/remote";
 import { lint, readLintOptions, type LintProblem } from "@bconf/linter";
 import { RELOAD_COMMAND, codeActions, codeLenses, explainProblem } from "./allow.ts";
 import { complete } from "./completion.ts";
@@ -262,7 +263,7 @@ export function startServer(connection: Connection, { version }: { version: stri
     connection.onReferences(({ textDocument, position, context }) =>
         answer(textDocument.uri, async (analysis, document) => {
             const offset = document.offsetAt(position);
-            const references = await workspace.references(analysis.file, offset);
+            const references = await findReferences(workspace, analysis.file, offset);
             return references && toLocations(references, context.includeDeclaration, load);
         }),
     );
@@ -276,7 +277,7 @@ export function startServer(connection: Connection, { version }: { version: stri
     connection.onRenameRequest(({ textDocument, position, newName }) =>
         answer(textDocument.uri, async (analysis, document) => {
             const offset = document.offsetAt(position);
-            const result = await workspace.rename(analysis.file, offset, newName);
+            const result = await findRenameEdits(workspace, analysis.file, offset, newName);
             return toWorkspaceEdit(result, {
                 load,
                 open: findOpen,

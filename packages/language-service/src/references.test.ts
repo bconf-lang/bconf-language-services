@@ -1,12 +1,11 @@
 import { describe, expect, test } from "vitest";
+import { Workspace, type FileHost, type FileResult, type Location } from "@bconf/language-service";
 import {
-    Workspace,
     applyEdits,
-    type FileHost,
-    type FileResult,
-    type Location,
+    findReferences,
+    findRenameEdits,
     type RenameResult,
-} from "@bconf/language-service";
+} from "@bconf/language-service/editor";
 import { createHost } from "../test/helpers.ts";
 
 type Files = Record<string, string>;
@@ -32,7 +31,7 @@ function createProject(files: Files, host: Partial<FileHost> = {}): Workspace {
 async function findAll(marked: Files | string, host?: Partial<FileHost>): Promise<unknown> {
     const isOne = typeof marked === "string";
     const { files, file, offset } = readMark(isOne ? { "a.bconf": marked } : marked);
-    const references = await createProject(files, host).references(file, offset);
+    const references = await findReferences(createProject(files, host), file, offset);
     if (references === undefined) {
         return undefined;
     }
@@ -62,7 +61,7 @@ async function rename(
 ): Promise<unknown> {
     const isOne = typeof marked === "string";
     const { files, file, offset } = readMark(isOne ? { "a.bconf": marked } : marked);
-    const result = await createProject(files, host).rename(file, offset, to);
+    const result = await findRenameEdits(createProject(files, host), file, offset, to);
     if (result.status === "refused") {
         return describeRefusal(result, files);
     }
@@ -257,7 +256,7 @@ describe("references in other files", () => {
             },
         );
         workspace.open(`${ROOT}app.bconf`, '$l = @import "./lib.bconf"\nx = $l.$host');
-        const references = await workspace.references(`${ROOT}lib.bconf`, 1);
+        const references = await findReferences(workspace, `${ROOT}lib.bconf`, 1);
         expect(references?.map(({ file }) => file)).toEqual([
             `${ROOT}lib.bconf`,
             `${ROOT}lib.bconf`,
@@ -361,7 +360,7 @@ describe("rename", () => {
             isInProject: (): boolean => true,
         });
         workspace.open(`${ROOT}a.bconf`, source);
-        const result = await workspace.rename(`${ROOT}a.bconf`, source.length, "name");
+        const result = await findRenameEdits(workspace, `${ROOT}a.bconf`, source.length, "name");
         expect(result.status === "renamed" && result.files.map(({ file }) => file)).toEqual([
             `${ROOT}a.bconf`,
         ]);

@@ -1,119 +1,50 @@
-// Finds every use of a name, in one file or in all of them.
-//
-// A name that is read can stand for more than one key, because a resolver can result in one of a few
-// blocks. All of them are the same name here, because the one that reads them can only have one name.
+// Finds and renames a key or variable in every file of the project. What only an evaluation could tell
+// is left alone, such as a name that is read from an import with an unknown path.
 
-import type { Analysis, Location, Occurrence, Reference, Segment, Variable } from "./types.ts";
-import { writeKeyPath } from "./syntax.ts";
-import { OccurrenceRecord } from "./present.ts";
-import { findDefinitions } from "./values.ts";
-import type { Snapshot } from "./workspace.ts";
+import { NameGroups, idOf, isNamed, type Name } from "./names.ts";
+import { parseKeyPath, quoteForMessage } from "./syntax.ts";
+import type { Analysis, Location, Occurrence, Range, TextEdit } from "./types.ts";
+import type { Snapshot, Workspace } from "./workspace.ts";
 
-/** A key or variable, but not an item. */
-export type Name = Exclude<Segment, { type: "index" }>;
+/** A use of a name in one of the files. */
+export type Reference = Location & {
+    role: Occurrence["role"];
+    /** Whether it is one of the places that define it. */
+    isDefinition: boolean;
+};
 
-/** Puts the definitions that belong to the same name together. */
-export class NameGroups {
-    #parents = new Map<string, string>();
+/** What a rename changes in one file. */
+export type FileEdit = {
+    file: string;
+    /** The text that the edits are for. */
+    source: string;
+    /** In source order. */
+    edits: TextEdit[];
+};
 
-    /** Adds the names of a file that have a name. */
-    add({ name, type }: Name, { occurrences }: Analysis): void {
-        for (const occurrence of occurrences) {
-            const { segment } = occurrence;
-            if (segment.type === type && segment.name === name) {
-                const [first, ...others] = identify(occurrence);
-                others.forEach((other) => this.#join(first as string, other));
-            }
-        }
-    }
-
-    /** @returns The same text for everything that is the same name */
-    find(id: string): string {
-        let current = id;
-        let parent = this.#parents.get(current);
-        while (parent !== undefined) {
-            current = parent;
-            parent = this.#parents.get(current);
-        }
-        return current;
-    }
-
-    /** @returns `undefined` if nothing is known about what it refers to */
-    of(occurrence: Occurrence): string | undefined {
-        const [id] = identify(occurrence);
-        return id === undefined ? undefined : this.find(id);
-    }
-
-    #join(left: string, right: string): void {
-        const from = this.find(left);
-        const to = this.find(right);
-        if (from !== to) {
-            this.#parents.set(from, to);
-        }
-    }
-}
+export type RenameResult =
+    | { status: "renamed"; files: FileEdit[] }
+    /** `place` is the name that is in the way, if that is the reason. */
+    | { status: "refused"; reason: string; place?: Location };
 
 /**
- * What a name refers to. One that is read from something unknown, such as `$config.$host` with an
- * import that could not be loaded, is at least the same as others that are read from there.
+ * Finds every use of the key or variable at an offset, in the files that are open, what they
+ * import, and the files that the host lists. This reads the whole project again, unless it is a
+ * variable that other files cannot use.
+ *
+ * @returns `undefined` if there is no name, or nothing is known about it
  */
-function identify(occurrence: Occurrence): string[] {
-    const { definitions } = occurrence;
-    if (definitions.length > 0) {
-        return definitions.map(idOf);
-    }
-    if (occurrence instanceof OccurrenceRecord) {
-        const { view, path } = occurrence.place;
-        for (let length = path.length - 1; length > 0; length -= 1) {
-            const found = findDefinitions({ view, path: path.slice(0, length) });
-            if (found.length > 0) {
-                const rest = writeKeyPath(path.slice(length));
-                return found.map((location) => `${idOf(location)} ${rest}`);
-            }
-        }
-    }
-    return [];
-}
-
-function idOf({ file, range }: Location): string {
-    return `${file} ${range.from}`;
-}
-
-export function isNamed(
-    occurrence: Occurrence,
-    { type, name }: Name,
-): occurrence is Occurrence & { segment: Name } {
-    return occurrence.segment.type === type && occurrence.segment.name === name;
-}
-
-/** Finds the uses in one file, as far as the file itself shows that they are the same name. */
-export function findOccurrences(
-    analysis: Analysis,
-    target: Variable | Location | Occurrence,
-): Occurrence[] {
-    const isOccurrence = "segment" in target;
-    const id = isOccurrence ? undefined : idOf(target);
-    const known = isOccurrence
-        ? target
-        : analysis.occurrences.find(({ definitions }) =>
-              definitions.some((definition) => idOf(definition) === id),
-          );
-    if (known === undefined || known.segment.type === "index") {
-        return [];
-    }
-    const name = known.segment;
-    const groups = new NameGroups();
-    groups.add(name, analysis);
-    const group = groups.of(known);
-    return group === undefined
-        ? []
-        : analysis.occurrences.filter(
-              (other) => isNamed(other, name) && groups.of(other) === group,
-          );
+export async function findReferences(
+    workspace: Workspace,
+    file: string,
+    offset: number,
+): Promise<Reference[] | undefined> {
+    const uses = await findUses(workspace.snapshot(), file, offset);
+    return uses && toReferences(uses);
 }
 
 /** The uses of a name in every file. */
-export type Uses = {
+type Uses = {
     name: Name;
     /** By file, only for the ones that have any. */
     occurrences: Map<string, Occurrence[]>;
@@ -125,7 +56,7 @@ export type Uses = {
  * @param newName What it will be renamed to, to also look at the files that already use that
  * @returns `undefined` if there is no name at the offset, or nothing is known about it
  */
-export async function findUses(
+async function findUses(
     snapshot: Snapshot,
     file: string,
     offset: number,
@@ -223,7 +154,7 @@ function importedFiles(imports: Analysis["imports"]): string[] {
     );
 }
 
-export function toReferences({ occurrences }: Uses): Reference[] {
+function toReferences({ occurrences }: Uses): Reference[] {
     return [...occurrences].flatMap(([file, found]) => {
         // Something can be evaluated more than once.
         const references = new Map<number, Reference>();
@@ -237,4 +168,260 @@ export function toReferences({ occurrences }: Uses): Reference[] {
         }
         return Array.from(references.values());
     });
+}
+
+// --- Renaming
+
+/**
+ * What can be renamed at an offset.
+ *
+ * @returns The name as somebody would type it, or `undefined` if there is none, or if it is put
+ *   together from values
+ */
+export function findRenameableNameAt(
+    analysis: Analysis,
+    offset: number,
+): { range: Range; name: string } | undefined {
+    const occurrence = analysis.occurrenceAt(offset);
+    return occurrence === undefined ||
+        occurrence.segment.type === "index" ||
+        findStyle(analysis, occurrence) === undefined ||
+        analysis.occurrencesOf(occurrence).length === 0
+        ? undefined
+        : { range: occurrence.range, name: occurrence.segment.name };
+}
+
+/**
+ * Finds what to change to rename the key or variable at an offset. It changes nothing itself.
+ *
+ * Files outside of the project are left alone, as well as uses that only an evaluation could tell.
+ * It is refused if the new name is not valid, or already means something else.
+ */
+export async function findRenameEdits(
+    workspace: Workspace,
+    file: string,
+    offset: number,
+    text: string,
+): Promise<RenameResult> {
+    const snapshot = workspace.snapshot();
+    const uses = await findUses(snapshot, file, offset, text.trim());
+    const start = await snapshot.analyze(file);
+    if (uses === undefined || start === undefined || !findRenameableNameAt(start, offset)) {
+        return { status: "refused", reason: "There is no key or variable here to rename" };
+    }
+    const name = readName(text, uses.name.type);
+    if (name === undefined) {
+        const reason =
+            uses.name.type === "variable"
+                ? `${quoteForMessage(text)} is not a valid name for a variable`
+                : "A key cannot be empty";
+        return { status: "refused", reason };
+    }
+    if (name.name === uses.name.name) {
+        return { status: "renamed", files: [] };
+    }
+
+    const files: FileEdit[] = [];
+    for (const [id, occurrences] of uses.occurrences) {
+        const analysis = uses.analyses.get(id) as Analysis;
+        const edits =
+            id === start.file || snapshot.isEditable(id)
+                ? editsFor(analysis, occurrences, name)
+                : [];
+        if (edits.length > 0) {
+            files.push({ file: id, source: analysis.source, edits });
+        }
+    }
+    const place = await findConflict(snapshot, files, uses.analyses, name);
+    return place === undefined
+        ? { status: "renamed", files }
+        : {
+              status: "refused",
+              reason: `${quoteForMessage(name.name)} is already used here`,
+              place,
+          };
+}
+
+/** @returns `undefined` if it is not valid */
+function readName(text: string, type: Name["type"]): Name | undefined {
+    const typed = text.trim();
+    if (type === "variable") {
+        const name = typed.startsWith("$") ? typed : `$${typed}`;
+        const [segment, ...others] = parseKeyPath(name, 0) ?? [];
+        return segment?.type === "variableKey" && others.length === 0 ? { type, name } : undefined;
+    }
+    // Somebody may type the quotes that a key needs.
+    const [segment, ...others] = /^["']/.test(typed) ? (parseKeyPath(typed, 0) ?? []) : [];
+    if (segment?.type === "string" && others.length === 0) {
+        const parts = segment.chunks.map((chunk) =>
+            chunk.type === "textChunk"
+                ? chunk.text
+                : chunk.type === "escapeSequenceChunk"
+                  ? chunk.value
+                  : undefined,
+        );
+        return parts.includes(undefined) || parts.join("") === ""
+            ? undefined
+            : { type, name: parts.join("") };
+    }
+    return ["", '""', "''"].includes(typed) ? undefined : { type, name: typed };
+}
+
+// --- Writing a name
+
+type Style = {
+    /** The quote that the name has, if any. */
+    quote: '"' | "'" | undefined;
+    /** The quote of the string that the path is in, such as in `ref("server.port")`. */
+    outer: '"' | "'" | undefined;
+};
+
+/** @returns How a name is written, or `undefined` if it is put together from values */
+function findStyle(analysis: Analysis, { range }: Occurrence): Style | undefined {
+    const { source } = analysis;
+    const text = source.slice(range.from, range.to);
+    const own = text.startsWith('"') ? '"' : text.startsWith("'") ? "'" : undefined;
+    if (own === '"' && /(?<!\\)(?:\\\\)*\$\{/.test(text)) {
+        return undefined;
+    }
+    const nodes = analysis.nodesAt(range.from);
+    const index = nodes.findLastIndex(
+        ({ type, start }) =>
+            type === "embeddedValueChunk" || (type === "string" && start < range.from),
+    );
+    const around = nodes[index];
+    return {
+        quote: own,
+        outer: around?.type === "string" ? (source[around.start] as '"' | "'") : undefined,
+    };
+}
+
+function editsFor(
+    analysis: Analysis,
+    occurrences: readonly Occurrence[],
+    { type, name }: Name,
+): TextEdit[] {
+    const edits = new Map<number, TextEdit>();
+    for (const occurrence of occurrences) {
+        const style = findStyle(analysis, occurrence);
+        if (style !== undefined) {
+            const { range } = occurrence;
+            // Something can be evaluated more than once.
+            edits.set(range.from, {
+                range,
+                text: type === "variable" ? name : writeKey(name, style),
+            });
+        }
+    }
+    return [...edits.values()].toSorted((left, right) => left.range.from - right.range.from);
+}
+
+// oxlint-disable-next-line no-control-regex -- these have to be escaped
+const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+
+function writeKey(name: string, style: Style): string {
+    const [segment, ...others] = parseKeyPath(name, 0) ?? [];
+    const isBare = segment?.type === "identifier" && others.length === 0;
+    if (isBare && style.quote === undefined) {
+        return name;
+    }
+    const isRaw = !name.includes("'") && !CONTROL.test(name);
+    if (style.outer === undefined) {
+        return isRaw && style.quote === "'" ? `'${name}'` : escape(name);
+    }
+    if (style.outer === "'") {
+        // Nothing can be escaped in a raw string, but the path in it can have escapes.
+        return escape(name).replaceAll("'", "\\u0027");
+    }
+    const text = isRaw ? `'${name}'` : escape(name);
+    return text.replaceAll(/["\\]/g, "\\$&").replaceAll("${", "\\${");
+}
+
+/** Writes a string with double quotes. */
+function escape(text: string): string {
+    const escaped = text
+        .replaceAll(/["\\]/g, "\\$&")
+        .replaceAll("${", "\\${")
+        .replaceAll(
+            new RegExp(CONTROL, "g"),
+            (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
+        );
+    return `"${escaped}"`;
+}
+
+// --- Checking the result
+
+/**
+ * Evaluates the files again with the new name, to see whether it became the same as one that was
+ * already there, or hides it.
+ *
+ * @returns Where that one is
+ */
+async function findConflict(
+    snapshot: Snapshot,
+    files: readonly FileEdit[],
+    before: ReadonlyMap<string, Analysis>,
+    name: Name,
+): Promise<Location | undefined> {
+    const edited = new Map(files.map((file) => [file.file, file]));
+    const after = snapshot.with(
+        new Map(files.map(({ file, source, edits }) => [file, applyEdits(source, edits)])),
+    );
+    const groups = new NameGroups();
+    const pairs: { file: string; range: Range; isNew: boolean; occurrence: Occurrence }[] = [];
+    for (const [file, analysis] of before) {
+        const edits = edited.get(file)?.edits ?? [];
+        // Only the ones that are there now can be in the way, and only if they mean something.
+        const known = analysis.occurrences.filter(
+            (occurrence) => isNamed(occurrence, name) && occurrence.definitions.length > 0,
+        );
+        // oxlint-disable-next-line no-await-in-loop
+        const result = await after.analyze(file);
+        if (result === undefined) {
+            continue;
+        }
+        groups.add(name, result);
+        const found = new Map(
+            result.occurrences
+                .filter((occurrence) => isNamed(occurrence, name))
+                .map((occurrence) => [occurrence.range.from, occurrence]),
+        );
+        const keep = (range: Range, isNew: boolean): void => {
+            const occurrence = found.get(moveOffset(range.from, edits));
+            if (occurrence !== undefined) {
+                pairs.push({ file, range, isNew, occurrence });
+            }
+        };
+        known.forEach(({ range }) => keep(range, false));
+        edits.forEach(({ range }) => keep(range, true));
+    }
+    const renamed = new Set(
+        pairs.flatMap(({ isNew, occurrence }) => (isNew ? (groups.of(occurrence) ?? []) : [])),
+    );
+    const conflict = pairs.find(
+        ({ isNew, occurrence }) => !isNew && renamed.has(groups.of(occurrence) ?? ""),
+    );
+    return conflict && { file: conflict.file, range: conflict.range };
+}
+
+/** @param edits In source order */
+export function applyEdits(source: string, edits: readonly TextEdit[]): string {
+    const parts: string[] = [];
+    let end = 0;
+    for (const { range, text } of edits) {
+        parts.push(source.slice(end, range.from), text);
+        end = range.to;
+    }
+    return parts.join("") + source.slice(end);
+}
+
+/** @returns Where an offset that is not in the middle of an edit is afterwards */
+function moveOffset(offset: number, edits: readonly TextEdit[]): number {
+    let moved = offset;
+    for (const { range, text } of edits) {
+        if (range.to <= offset) {
+            moved += text.length - (range.to - range.from);
+        }
+    }
+    return moved;
 }

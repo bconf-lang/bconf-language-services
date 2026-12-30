@@ -1,14 +1,18 @@
 import { describe, expect, test } from "vitest";
+import type { Analysis } from "@bconf/language-service";
 import {
-    findPairs,
+    findBracketPairs,
+    findBuiltinTypeAt,
+    findCallAt,
+    findCompletionsAt,
+    findFunctionAt,
     summarizeType,
     summarizeValue,
     writeEntry,
     writeSignature,
     writeValue,
-    type Analysis,
     type Completion,
-} from "@bconf/language-service";
+} from "@bconf/language-service/editor";
 import { analyze, readPath } from "../test/helpers.ts";
 
 /** Analyzes a document in which `‸` marks a position. */
@@ -19,7 +23,7 @@ async function at(marked: string): Promise<{ analysis: Analysis; offset: number 
 
 async function complete(marked: string): Promise<Completion[]> {
     const { analysis, offset } = await at(marked);
-    return analysis.completionsAt(offset);
+    return findCompletionsAt(analysis, offset);
 }
 
 const SCHEMA = `@schema {
@@ -144,13 +148,13 @@ describe("functions", () => {
         ["x = max(min(1), ‸)", "max", 1, 0],
     ])("finds the call and the parameter in %j", async (source, name, argument, parameter) => {
         const { analysis, offset } = await at(source);
-        expect(analysis.callAt(offset)).toMatchObject({ name, argument });
-        expect(analysis.callAt(offset)?.parameter).toBe(parameter);
+        expect(findCallAt(analysis, offset)).toMatchObject({ name, argument });
+        expect(findCallAt(analysis, offset)?.parameter).toBe(parameter);
     });
 
     test("finds the call of a directive", async () => {
         const { analysis, offset } = await at("@declare directive log : { deprecated }\n@log ‸");
-        expect(analysis.callAt(offset)).toMatchObject({
+        expect(findCallAt(analysis, offset)).toMatchObject({
             type: "directive",
             name: "@log",
             argument: 0,
@@ -160,22 +164,25 @@ describe("functions", () => {
 
     test("finds what is at an offset", async () => {
         const { analysis, offset } = await at('$v = @import "./a.bconf"\nx = up‸per("a")');
-        expect(analysis.functionAt(offset)).toMatchObject({
+        expect(findFunctionAt(analysis, offset)).toMatchObject({
             name: "upper",
             range: { from: 29, to: 34 },
             isBuiltin: true,
         });
-        expect(analysis.functionAt(offset + 5)).toBeUndefined();
-        expect(analysis.functionAt(6)).toMatchObject({ name: "@import", signature: undefined });
+        expect(findFunctionAt(analysis, offset + 5)).toBeUndefined();
+        expect(findFunctionAt(analysis, 6)).toMatchObject({
+            name: "@import",
+            signature: undefined,
+        });
         expect(analysis.importAt(16)?.file).toBe("file:///a.bconf");
         expect(analysis.importAt(offset)).toBeUndefined();
 
         const typed = await at("x = @type in‸t");
-        expect(typed.analysis.builtinTypeAt(typed.offset)).toMatchObject({
+        expect(findBuiltinTypeAt(typed.analysis, typed.offset)).toMatchObject({
             name: "int",
             range: { from: 10, to: 13 },
         });
-        expect(typed.analysis.builtinTypeAt(6)).toBeUndefined();
+        expect(findBuiltinTypeAt(typed.analysis, 6)).toBeUndefined();
     });
 });
 
@@ -227,7 +234,7 @@ test("writes what is not known", async () => {
 
 test("finds the pairs of brackets", async () => {
     const { tokens } = await analyze('a = { b = ["x"] }\nc = (');
-    expect(findPairs(tokens).map(({ open, close }) => [open.offset, close.offset])).toEqual([
+    expect(findBracketPairs(tokens).map(({ open, close }) => [open.offset, close.offset])).toEqual([
         [11, 13],
         [10, 14],
         [4, 16],
