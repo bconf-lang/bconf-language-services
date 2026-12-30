@@ -27,6 +27,7 @@ import {
     Container,
     Unknown,
     View,
+    asCopy,
     canBe,
     findAssigned,
     findDefinitions,
@@ -105,9 +106,10 @@ export class ViewInfo implements BlockInfo {
     #shapes: Shapes | undefined;
 
     /** @param facts What is the case where it is looked at */
-    constructor(view: View, facts?: Facts) {
+    constructor(view: View, facts?: Facts, isShape = false) {
         this.#view = given(view, facts) as View;
         this.#facts = facts;
+        this.#shapes = isShape ? NO_SHAPES : undefined;
     }
 
     get isComplete(): boolean {
@@ -162,9 +164,10 @@ class ArrayViewInfo implements ArrayInfo {
     #facts: Facts | undefined;
     #shapes: Shapes | undefined;
 
-    constructor(view: View, facts?: Facts) {
+    constructor(view: View, facts?: Facts, isShape = false) {
         this.#view = given(view, facts) as View;
         this.#facts = facts;
+        this.#shapes = isShape ? NO_SHAPES : undefined;
     }
 
     get length(): number | undefined {
@@ -190,16 +193,24 @@ class ArrayViewInfo implements ArrayInfo {
     }
 }
 
-/** @param time When to read a block or array that is not a view yet */
-export function present(value: StoredValue, time: number = Infinity, facts?: Facts): Value {
+/**
+ * @param time When to read a block or array that is not a view yet
+ * @param isShape Whether it is one of the shapes of a value, which then has none itself
+ */
+export function present(
+    value: StoredValue,
+    time: number = Infinity,
+    facts?: Facts,
+    isShape = false,
+): Value {
     if (value instanceof Unknown) {
-        return new UnknownInfo(value, facts);
+        return new UnknownInfo(value, facts, isShape);
     }
     if (value instanceof Container) {
-        return present(new View(value, time), time, facts);
+        return present(new View(value, time), time, facts, isShape);
     }
     if (value instanceof View) {
-        return presentView(value, facts);
+        return presentView(value, facts, isShape);
     }
     return presentPrimitive(value);
 }
@@ -214,7 +225,7 @@ class UnknownInfo implements UnknownValue {
     #facts: Facts | undefined;
     #shapes: Shapes | undefined;
 
-    constructor(value: Unknown, facts: Facts | undefined) {
+    constructor(value: Unknown, facts: Facts | undefined, isShape: boolean) {
         const { kinds, types, choice } = value;
         const primitives = choice?.primitives;
         const containers = [value.as("block"), value.as("array")].filter(
@@ -229,6 +240,7 @@ class UnknownInfo implements UnknownValue {
         this.isComplete = primitives !== undefined && choice?.hasContainers === true;
         this.#value = value;
         this.#facts = facts;
+        this.#shapes = isShape ? NO_SHAPES : undefined;
     }
 
     get shapes(): readonly Shape[] {
@@ -245,8 +257,10 @@ class UnknownInfo implements UnknownValue {
     }
 }
 
-function presentView(view: View, facts?: Facts): BlockInfo | ArrayInfo {
-    return view.kind === "block" ? new ViewInfo(view, facts) : new ArrayViewInfo(view, facts);
+function presentView(view: View, facts?: Facts, isShape = false): BlockInfo | ArrayInfo {
+    return view.kind === "block"
+        ? new ViewInfo(view, facts, isShape)
+        : new ArrayViewInfo(view, facts, isShape);
 }
 
 function presentPrimitive(value: Primitive): PrimitiveValue {
@@ -281,6 +295,8 @@ const MAX_SHAPES = 50;
 
 type Shapes = { list: readonly Shape[]; hasMore: boolean };
 
+const NO_SHAPES: Shapes = { list: [], hasMore: false };
+
 type Split = { value: ReadValue; facts: Facts | undefined; branches: readonly Branch[] };
 
 /** One of the values that something can be, whatever makes it that one. */
@@ -299,7 +315,7 @@ function listShapes(value: View | Unknown, facts: Facts | undefined): Shapes {
             list.length < 2
                 ? []
                 : list.map((shape) => ({
-                      value: present(shape.value, Infinity, shape.facts),
+                      value: present(shape.value, Infinity, shape.facts, true),
                       branches: shape.branches.map(presentBranch),
                   })),
         hasMore: list.length > 1 && !hasAll,
@@ -322,7 +338,8 @@ function split(from: Split, used: ReadonlySet<object>, found: Split[]): boolean 
     return cases.every((one) => {
         const inner = onlyMet(one, cases, facts);
         const next = {
-            value: one.value ?? value,
+            // `null` is a value like any other.
+            value: one.value === undefined ? value : one.value,
             facts: inner,
             branches: [...branches, ...one.branches.filter((branch) => !branches.includes(branch))],
         };
@@ -350,10 +367,23 @@ function choicesIn(
     used: ReadonlySet<object>,
 ): Choices | undefined {
     if (value instanceof Unknown) {
-        return value.choice && { source: value, cases: value.choice.parts };
+        return value.choice === undefined || used.has(value)
+            ? undefined
+            : { source: value, cases: value.choice.parts };
     }
     if (!(value instanceof View)) {
         return undefined;
+    }
+    const { container: whole, isCopy } = value;
+    if (whole instanceof ChoiceContainer && !used.has(whole)) {
+        const cases = whole.options
+            .filter(({ when }) => canBeMet(when, facts))
+            .map((option) => ({
+                when: option.when,
+                branches: option.branches,
+                value: isCopy ? asCopy(option.view) : option.view,
+            }));
+        return { source: whole, cases };
     }
     for (let view: View | undefined = value; view !== undefined; view = view.container.base) {
         const sources = [

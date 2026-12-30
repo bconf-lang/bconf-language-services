@@ -52,6 +52,7 @@ describe("reading a value that depends on a condition", () => {
         ["defined() of none", `x = (${A} => { p = 1 } | {})\na = defined("x.q")`, "false"],
         ["an item", `$x = (${A} => [1] | [2, 3])\na = $x[0]`, "1 | 2"],
         ["the last item", `$x = (${A} => [1] | [2, 3])\na = $x[-1]`, "1 | 3"],
+        ["one of two lengths", `$x = (${A} => [1] | [2, 3])\na = len($x)`, "1 | 2"],
         ["the length", `$x = (${A} => [1] | [2])\na = len($x)`, "1"],
         ["a condition in another", `$x = (${A} => 1 | (${B} => 2 | 3))\na = $x`, "1 | 2 | 3"],
         ["a block in an item", `b = [(${A} => { p = 1 } | { p = 2 })]\na = ref("b[0].p")`, "1 | 2"],
@@ -260,6 +261,10 @@ $maybe = ($prod => null | { p = 1 })
         ["after defined() with a variable", 'a = (defined("$config.tls") => $config.tls | 1)'],
         ["after a default", "$config.tls ?= 2\na = $config.tls"],
         ["in defined()", 'c = $config\na = defined("c.tls")'],
+        [
+            "after comparing the length",
+            "$l = ($prod => [1, 2] | [1])\na = (eq(len($l), 2) => $l[1] | 0)",
+        ],
         ["after comparing with null", "a = (eq($maybe, null) => 1 | $maybe.p)"],
         ["in every branch", "a = $config.host"],
         ["of a block that is not known", "$x = x()\na = $x.p"],
@@ -481,6 +486,9 @@ b = (${A} => { c = 1 } | {})`;
     });
 });
 
+const either = (index: number): string =>
+    `some(eq(env("C${index}"), "1"), eq(env("D${index}"), "1"))`;
+
 describe("a block that is one of a few", () => {
     const TLS = `$prod = ${A}
 $config = ($prod => { host = "a"; tls = 1 } | { host = "b" })
@@ -553,6 +561,31 @@ $config = ($prod => { host = "a"; tls = 1 } | { host = "b" })
         expect(other?.branches).toMatchObject([{ condition: "$prod", isMet: false }]);
         expect(rest).toEqual([]);
         expect(await countValid(source, analysis)).toBe(4);
+    });
+
+    test("shows `null` in many conditions", async () => {
+        const source = `$n = (${either(9)} => null | "x")
+x = (${either(0)} => (${either(1)} => (${either(2)} => $n | 0) | 0) | 0)`;
+        const analysis = await analyze(source);
+        const occurrence = analysis.occurrenceAt(source.lastIndexOf("$n"));
+        expect(writeEntry("$n", occurrence!.entry)).toBe('$n: null | "x"');
+    });
+
+    test("splits a block completely, also if it is not known what a condition means", async () => {
+        const source = `$x = (x() => { a = 1; $v = 1 } | { b = 2 })
+$y = (y($x) => $x | { ...$x; c = 3 })`;
+        const { value } = (await analyze(source)).get([{ type: "variable", name: "$y" }]);
+        const shapes = value.kind === "block" ? value.shapes : [];
+        expect(shapes).toHaveLength(4);
+        for (const { value: shape } of shapes) {
+            expect(shape.kind === "block" && shape.shapes).toEqual([]);
+            const names = shape.kind === "block" ? shape.keys() : [];
+            expect(
+                names.map(
+                    (name) => shape.kind === "block" && shape.get({ type: "key", name }).exists,
+                ),
+            ).toEqual(names.map(() => "yes"));
+        }
     });
 
     test("shows each of them, however many there are", async () => {

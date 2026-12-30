@@ -14,6 +14,7 @@ import { KINDS, writeData } from "./type-info.ts";
 import type { Kind, Parameter, ProblemCode, Signature } from "./types.ts";
 import {
     ANYTHING,
+    ChoiceContainer,
     Container,
     PRIMITIVES,
     Unknown,
@@ -534,10 +535,15 @@ function callPartly(
                 ? { value: condition === ALWAYS }
                 : undefined;
         }
-        case "len":
+        case "len": {
+            const lengths = array ? lengthsOf(array) : undefined;
+            if (values.length === 1 && lengths !== undefined) {
+                return { value: join(lengths, { statement, time }).value };
+            }
             return values.length === 1 && array
                 ? { value: array.container.length ?? new Unknown(["int"]) }
                 : undefined;
+        }
         case "contains":
             if (values.length !== 2 || !array || second === undefined) {
                 return undefined;
@@ -579,6 +585,18 @@ function callPartly(
         default:
             return undefined;
     }
+}
+
+/** @returns The length of each array that it can be, or `undefined` if some are not known */
+function lengthsOf({ container }: View): Alternative[] | undefined {
+    if (!(container instanceof ChoiceContainer)) {
+        return undefined;
+    }
+    const lengths = container.options.flatMap(({ view, when }) => {
+        const { length } = view.container;
+        return length === undefined ? [] : { value: length, when };
+    });
+    return lengths.length === container.options.length ? lengths : undefined;
 }
 
 function coalesce(args: readonly Result[], origin: Origin): Result | undefined {
