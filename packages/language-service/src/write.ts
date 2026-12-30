@@ -1,6 +1,6 @@
 // Writes values, types and signatures the way bconf does, for people to read.
 
-import { formatPath } from "./syntax.ts";
+import { writeKeyPath } from "./syntax.ts";
 import { KINDS, writeData, writeShortType } from "./type-info.ts";
 import type {
     ArrayInfo,
@@ -187,7 +187,7 @@ class Writer {
         }
         const shown = this.#take(segments.slice(0, MAX_ENTRIES));
         const lines = shown.map((segment) =>
-            this.entry(formatPath([segment]), value.get(segment), depth + 1),
+            this.entry(writeKeyPath([segment]), value.get(segment), depth + 1),
         );
         if (segments.length > shown.length) {
             lines.push(`// and ${segments.length - shown.length} more`);

@@ -4,7 +4,7 @@
 // blocks. All of them are the same name here, because the one that reads them can only have one name.
 
 import type { Analysis, Location, Occurrence, Reference, Segment, Variable } from "./types.ts";
-import { formatPath } from "./syntax.ts";
+import { writeKeyPath } from "./syntax.ts";
 import { OccurrenceRecord } from "./present.ts";
 import { findDefinitions } from "./values.ts";
 import type { Snapshot } from "./workspace.ts";
@@ -67,7 +67,7 @@ function identify(occurrence: Occurrence): string[] {
         for (let length = path.length - 1; length > 0; length -= 1) {
             const found = findDefinitions({ view, path: path.slice(0, length) });
             if (found.length > 0) {
-                const rest = formatPath(path.slice(length));
+                const rest = writeKeyPath(path.slice(length));
                 return found.map((location) => `${idOf(location)} ${rest}`);
             }
         }

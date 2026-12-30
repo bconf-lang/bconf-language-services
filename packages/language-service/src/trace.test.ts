@@ -1,12 +1,12 @@
 import { describe, expect, test } from "vitest";
 import {
     countChanges,
-    formatPath,
     listPlaces,
     listStatements,
     type Analysis,
     type Trace,
 } from "@bconf/language-service";
+import { writeKeyPath } from "@bconf/language-service/utils";
 import { analyze, readPath } from "../test/helpers.ts";
 
 type Files = Record<string, string>;
@@ -23,7 +23,7 @@ async function trace(source: string, path: string, files?: Files): Promise<strin
 }
 
 function listVariables({ variables }: Analysis): [string | undefined, boolean][] {
-    return variables.map(({ path, isExported }) => [path && formatPath(path), isExported]);
+    return variables.map(({ path, isExported }) => [path && writeKeyPath(path), isExported]);
 }
 
 /** The statements of a trace as `status source`. */

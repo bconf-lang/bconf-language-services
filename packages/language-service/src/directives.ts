@@ -19,8 +19,8 @@ import {
     wrongCount,
 } from "./problems.ts";
 import type { Frame, ImportRecord } from "./state.ts";
-import { closest, suggest } from "./suggest.ts";
-import { quote, rangeOf, shorten } from "./syntax.ts";
+import { findIntendedName, suggest } from "./suggest.ts";
+import { quoteForMessage, rangeOf, shorten } from "./syntax.ts";
 import { hasOpenSelf, typeOfType } from "./type-data.ts";
 import { SUPPORTED_VERSIONS } from "./type-info.ts";
 import { readType } from "./type-reader.ts";
@@ -205,18 +205,18 @@ const importFile: DirectiveFn = (evaluation, node, frame) => {
     }
 
     if (status === "not-found" && isOptional === "no") {
-        const reason = `File ${quote(specifier)} was not found`;
+        const reason = `File ${quoteForMessage(specifier)} was not found`;
         // A directive that is not known can still do something with it, which would fail as well.
         reporter.report({ ...frame, isSilent: false }, "eval.file-load-failed", reason, path);
     } else if (status === "invalid") {
-        const reason = `File ${quote(specifier)} is not valid UTF-8`;
+        const reason = `File ${quoteForMessage(specifier)} is not valid UTF-8`;
         reporter.report(frame, "syntax.unexpected", reason, path);
     } else if (status === "not-allowed") {
         const kind = isRemote(loaded?.file ?? file ?? "") ? "Remote file" : "File";
-        const reason = `${kind} ${quote(specifier)} is not loaded`;
+        const reason = `${kind} ${quoteForMessage(specifier)} is not loaded`;
         reporter.report({ ...frame, isReached: "yes" }, "import.not-loaded", reason, path, "info");
     } else if (specifier !== undefined && file === undefined && !isSkipped) {
-        const reason = `File ${quote(specifier)} is not loaded, because this file is not saved`;
+        const reason = `File ${quoteForMessage(specifier)} is not loaded, because this file is not saved`;
         const certain = { ...frame, isReached: "yes" as const };
         reporter.report(certain, "import.not-loaded", reason, path, "info");
     }
@@ -231,7 +231,7 @@ function readImport(call: DirectiveCall): { specifier: string | undefined; isOpt
     const { specifier, reason } =
         path === undefined ? {} : checkImport(path, call.evaluation.module.file);
     if (reason !== undefined) {
-        const reported = `Cannot import ${quote(path)}: ${reason}`;
+        const reported = `Cannot import ${quoteForMessage(path)}: ${reason}`;
         call.fail("eval.invalid-import", reported, call.node.args[0]);
     }
     // Options that are not known or not valid do not change which file it is.
@@ -321,8 +321,8 @@ class DirectiveCall {
             if (found.exists === "yes" && !isValid) {
                 const isOption = name === option;
                 const reason = isOption
-                    ? expected(quote(writeKinds([kind])), writeFound(found.value))
-                    : `Unknown option ${quote(name)}`;
+                    ? expected(quoteForMessage(writeKinds([kind])), writeFound(found.value))
+                    : `Unknown option ${quoteForMessage(name)}`;
                 const part = isOption ? "value" : "key";
                 const problem = this.failInOption(
                     "eval.invalid-argument",
@@ -331,7 +331,11 @@ class DirectiveCall {
                     name,
                     part,
                 );
-                if (problem !== undefined && !isOption && closest(name, [option]) === option) {
+                if (
+                    problem !== undefined &&
+                    !isOption &&
+                    findIntendedName(name, [option]) === option
+                ) {
                     suggest(problem, option);
                 }
                 return ANYTHING;
@@ -383,7 +387,7 @@ class DirectiveCall {
         }
         const { source } = this.evaluation.module.syntax;
         const found = isName ? writeNode(node, source) : writeFound(value);
-        const reason = expected(quote(writeKinds([kind])), found);
+        const reason = expected(quoteForMessage(writeKinds([kind])), found);
         this.fail("eval.type-mismatch", reason, node);
         return ANYTHING;
     }

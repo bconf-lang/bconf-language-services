@@ -10,7 +10,7 @@ import type { Expression, KeyComponent, Severity, WordNode } from "bconfjs/tooli
 import { checkCalls, declarationKey } from "./declarations.ts";
 import { checkSchemas } from "./schema.ts";
 import type { Frame, ImportRecord, Module, UndefinedName } from "./state.ts";
-import { formatPath, quote, rangeOf, shorten } from "./syntax.ts";
+import { writeKeyPath, quoteForMessage, rangeOf, shorten } from "./syntax.ts";
 import type {
     Existence,
     Kind,
@@ -110,7 +110,12 @@ export class Reporter {
         missing: UndefinedName["missing"],
     ): void {
         const kind = code === "eval.undefined-variable" ? "variable" : "key";
-        const problem = this.report(frame, code, `Undefined ${kind} ${quote(name)}`, node);
+        const problem = this.report(
+            frame,
+            code,
+            `Undefined ${kind} ${quoteForMessage(name)}`,
+            node,
+        );
         if (problem !== undefined) {
             const names = path.flatMap((segment) => (segment.type === "index" ? [] : segment.name));
             this.#module.undefinedNames.push({ problem, names, scope: frame.scope, missing });
@@ -122,7 +127,7 @@ export class Reporter {
         if (segment.type === "index") {
             const { length } = view.container;
             const items = length === undefined ? "" : `: the array has ${countOf(length, "item")}`;
-            const reason = `Undefined item ${quote(segment.index)}${items}`;
+            const reason = `Undefined item ${quoteForMessage(segment.index)}${items}`;
             this.report(frame, "eval.undefined-key", reason, node);
             return;
         }
@@ -142,10 +147,10 @@ export class Reporter {
         if (segment !== undefined) {
             part =
                 segment.type === "index"
-                    ? `item ${quote(segment.index)}`
-                    : `${segment.type} ${quote(segment.name)}`;
+                    ? `item ${quoteForMessage(segment.index)}`
+                    : `${segment.type} ${quoteForMessage(segment.name)}`;
         }
-        const reason = `Cannot read ${part} of ${quote(writeKinds(kinds))}`;
+        const reason = `Cannot read ${part} of ${quoteForMessage(writeKinds(kinds))}`;
         this.report(frame, "eval.type-mismatch", reason, node, "error", isAssumed);
     }
 
@@ -180,7 +185,7 @@ export class Reporter {
             const isInside =
                 branch?.module === this.#module && start >= node.start && end <= (node.end ?? 0);
             if (isInside) {
-                const reason = expected(quote(writeKinds(kinds)), writeFound(part.value));
+                const reason = expected(quoteForMessage(writeKinds(kinds)), writeFound(part.value));
                 this.report(frame, "eval.type-mismatch", reason, branch.value, "error", true);
             } else {
                 elsewhere.push(part);
@@ -190,7 +195,7 @@ export class Reporter {
             return;
         }
         const found = [...new Set(elsewhere.map((part) => writeFound(part.value)))].join(" or ");
-        const reason = `Expected ${quote(writeKinds(kinds))}, but this can be ${found}`;
+        const reason = `Expected ${quoteForMessage(writeKinds(kinds))}, but this can be ${found}`;
         const problem = this.report(frame, "eval.type-mismatch", reason, node, "error", true);
         problem?.related.push(...elsewhere.flatMap((part) => this.#relatedTo(part)));
     }
@@ -212,7 +217,7 @@ export class Reporter {
         actual: StoredValue,
         frame: Frame,
     ): void {
-        const reason = expected(quote(writeKinds(kinds)), writeFound(actual));
+        const reason = expected(quoteForMessage(writeKinds(kinds)), writeFound(actual));
         this.report(frame, "eval.type-mismatch", reason, node, "error", isDeclared(actual));
     }
 }
@@ -231,9 +236,9 @@ export function expected(what: string, found: string): string {
     return `Expected ${what}, found ${found}`;
 }
 
-/** Quotes what is already written as bconf, whose escapes `quote()` would write twice. */
+/** Quotes what is already written as bconf, whose escapes `quoteForMessage()` would write twice. */
 export function quoteWritten(text: string): string {
-    return quote(text).replaceAll("\\\\", "\\");
+    return quoteForMessage(text).replaceAll("\\\\", "\\");
 }
 
 /** @returns Kinds as a type, such as `number | string` */
@@ -251,17 +256,17 @@ export function writeKinds(kinds: readonly Kind[]): string {
 /** @returns A value in backticks, as bconf writes it, or its kinds if it is not known */
 export function writeFound(value: StoredValue): string {
     if (value instanceof Unknown) {
-        return quote(writeKinds(value.kinds));
+        return quoteForMessage(writeKinds(value.kinds));
     }
-    return isPrimitive(value) ? quoteWritten(writeData(value)) : quote(value.kind);
+    return isPrimitive(value) ? quoteWritten(writeData(value)) : quoteForMessage(value.kind);
 }
 
 /** @returns The same for a value as data */
 export function writeFoundData(data: BconfValue): string {
     if (Array.isArray(data)) {
-        return quote("array");
+        return quoteForMessage("array");
     }
-    return data instanceof Map ? quote("block") : quoteWritten(writeData(data));
+    return data instanceof Map ? quoteForMessage("block") : quoteWritten(writeData(data));
 }
 
 /** @returns Values such as `"dev" | "prod"` */
@@ -289,7 +294,7 @@ function writeBranch(type: TypeInfo): string {
     }
     const keys = type.keys.map(
         ({ name, isOptional, type: inner }) =>
-            `${formatPath([{ type: "key", name }])} ${isOptional ? "?=" : "="} ${summarizeType(inner)}`,
+            `${writeKeyPath([{ type: "key", name }])} ${isOptional ? "?=" : "="} ${summarizeType(inner)}`,
     );
     const written = `{ ${keys.join("; ")} }`;
     return written.length > MAX_BRANCH ? text : written;
@@ -333,7 +338,7 @@ export function wrongCount(count: number, min: number, max: number): string {
 
 /** @returns Names such as `` `a`, `b`, and `c` `` */
 export function listNames(names: readonly string[]): string {
-    const written = names.slice(0, 5).map(quote);
+    const written = names.slice(0, 5).map(quoteForMessage);
     if (names.length > written.length) {
         written.push(`${names.length - written.length} more`);
     }
@@ -350,14 +355,14 @@ export function writeNode(node: Expression | WordNode | undefined, source: strin
         return "nothing";
     }
     if (node.type === "word") {
-        return quote(node.text);
+        return quoteForMessage(node.text);
     }
     const { from, to } = rangeOf(node);
     const text = source.slice(from, to);
     const isShort = text.length <= 40 && !text.includes("\n");
     return isShort && node.type !== "block" && node.type !== "array"
         ? quoteWritten(text)
-        : quote(node.type);
+        : quoteForMessage(node.type);
 }
 
 // --- After it was evaluated
@@ -494,7 +499,7 @@ function checkCircular(
             reason:
                 file === module.file
                     ? "A file cannot import itself"
-                    : `Circular import of ${quote(path)}`,
+                    : `Circular import of ${quoteForMessage(path)}`,
             range: rangeOf(node.args[0] ?? node),
             related: [],
         },
@@ -523,7 +528,7 @@ function checkImported(
             severity: "error",
             ...(isReached === "maybe" && { isConditional: true }),
             code: "import.has-errors",
-            reason: `File ${quote(readPath(path, source))} has an error`,
+            reason: `File ${quoteForMessage(readPath(path, source))} has an error`,
             range: shorten(path, source),
             related: [cause ?? { reason, range, file: imported.file }],
         },
@@ -546,7 +551,7 @@ function findUnknownFunctions({ calls, declared }: Module): Problem[] {
             : {
                   severity: "warning",
                   code: type === "directive" ? "eval.unknown-directive" : "eval.unknown-modifier",
-                  reason: `Unknown ${type} ${quote(name)}`,
+                  reason: `Unknown ${type} ${quoteForMessage(name)}`,
                   range: { from: start, to: start + name.length },
                   related: [],
               };

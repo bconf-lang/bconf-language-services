@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
-import { Workspace, formatPath, type Analysis, type Occurrence } from "@bconf/language-service";
+import { Workspace, type Analysis, type Occurrence } from "@bconf/language-service";
+import { writeKeyPath } from "@bconf/language-service/utils";
 import { APP, analyze, createHost, listProblems, readPath, show } from "../test/helpers.ts";
 
 const LIB = "file:///lib.bconf";
@@ -86,7 +87,7 @@ describe("occurrences", () => {
     test("writing a part of an outer variable declares a new one", async () => {
         const source = "$x = { a = 1 }\nb = {\n    $x.c = 2\n    d = $x\n}\ne = $x";
         const analysis = await analyze(source);
-        expect(analysis.variables.map(({ path }) => path && formatPath(path))).toEqual([
+        expect(analysis.variables.map(({ path }) => path && writeKeyPath(path))).toEqual([
             "$x",
             "b.$x",
         ]);
@@ -165,7 +166,7 @@ describe("occurrences", () => {
             "declare server",
             "declare $name@2",
         ]);
-        expect(analysis.variables.map(({ path }) => path && formatPath(path))).toEqual([
+        expect(analysis.variables.map(({ path }) => path && writeKeyPath(path))).toEqual([
             "$c.a.$b",
             "$c",
             "server.$name",
@@ -470,6 +471,6 @@ test("a path is written so that it can be read again", async () => {
         { type: "key" as const, name: 'a${x} "b"' },
         { type: "key" as const, name: "c.d" },
     ];
-    const analysis = await analyze(`${formatPath(path)} = 1`);
+    const analysis = await analyze(`${writeKeyPath(path)} = 1`);
     expect(show(analysis.get(path).value)).toBe(1);
 });

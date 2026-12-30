@@ -6,7 +6,7 @@ import { isString, scan, type Open } from "./brackets.ts";
 import { BUILTIN_MODIFIERS } from "./builtins.ts";
 import { BUILTIN_DIRECTIVES } from "./directives.ts";
 import { isBuiltin } from "./functions.ts";
-import { formatPath, parseKeyPath } from "./syntax.ts";
+import { writeKeyPath, parseKeyPath } from "./syntax.ts";
 import { BUILTIN_TYPES, alternatives } from "./type-info.ts";
 import type {
     Analysis,
@@ -217,7 +217,9 @@ class Completer {
     #listAllowed(range: Range): Completion[] {
         return this.#listFromTypes(range, (value, { kind }) => {
             const text =
-                typeof value === "string" && kind !== "word" ? quote(value) : String(value);
+                typeof value === "string" && kind !== "word"
+                    ? quoteForMessage(value)
+                    : String(value);
             return { name: text, insert: text };
         });
     }
@@ -229,7 +231,7 @@ class Completer {
         return this.#listFromTypes(range, (value) =>
             typeof value !== "string" || (isRaw && /['\n\r]/.test(value))
                 ? undefined
-                : { name: value, insert: isRaw ? value : quote(value).slice(1, -1) },
+                : { name: value, insert: isRaw ? value : quoteForMessage(value).slice(1, -1) },
         );
     }
 
@@ -405,7 +407,7 @@ function listDescribed(
         .flatMap(alternatives)
         .flatMap(({ keys }) => keys)) {
         if (!items.has(name) && isOffered(name)) {
-            const insert = formatPath([{ type: "key", name }]);
+            const insert = writeKeyPath([{ type: "key", name }]);
             const isRequired = !isOptional;
             items.set(name, { kind: "key", name, insert, range, isRequired, ...describe(type) });
         }
@@ -423,7 +425,7 @@ function listNames(
         ...PLAIN,
         kind: segment.type,
         name: segment.name,
-        insert: escape(formatPath([segment])),
+        insert: escape(writeKeyPath([segment])),
         range,
         entry: block.get(segment),
     });
@@ -477,6 +479,6 @@ function isRawString({ token: { type } }: Open): boolean {
 }
 
 /** @returns A string the way it is written in a document */
-function quote(text: string): string {
+function quoteForMessage(text: string): string {
     return JSON.stringify(text).replaceAll("${", "\\${");
 }

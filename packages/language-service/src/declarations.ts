@@ -22,8 +22,8 @@ import {
 } from "./problems.ts";
 import { check, describeDeprecated, isUnknownKey, reportFindings } from "./schema.ts";
 import type { Frame, Module } from "./state.ts";
-import { MAX_SUGGESTIONS, closest, suggest } from "./suggest.ts";
-import { quote, rangeOf, shorten } from "./syntax.ts";
+import { MAX_SUGGESTIONS, findIntendedName, suggest } from "./suggest.ts";
+import { quoteForMessage, rangeOf, shorten } from "./syntax.ts";
 import { isSame, readKnown, toType, typeOfType } from "./type-data.ts";
 import { ANY, DECLARATION_DETAILS, TypeData } from "./type-info.ts";
 import { SyntaxReader } from "./type-reader.ts";
@@ -97,7 +97,9 @@ export function readDeclaration(evaluation: Evaluation, node: DirectiveNode, out
     if (kind?.type !== "word" || (kind.text !== "modifier" && kind.text !== "directive")) {
         const problem = fail("`modifier` or `directive`", kind);
         const similar =
-            kind?.type === "word" ? closest(kind.text, ["modifier", "directive"]) : undefined;
+            kind?.type === "word"
+                ? findIntendedName(kind.text, ["modifier", "directive"])
+                : undefined;
         if (problem !== undefined && similar !== undefined) {
             suggest(problem, similar);
         }
@@ -132,7 +134,7 @@ export function readDeclaration(evaluation: Evaluation, node: DirectiveNode, out
         !isSame(toData(other), toData(declaration))
     ) {
         const word = kind.text === "modifier" ? "Modifier" : "Directive";
-        const reason = `${word} ${quote(name.text)} is already declared differently`;
+        const reason = `${word} ${quoteForMessage(name.text)} is already declared differently`;
         const problem = reporter.report(frame, "eval.invalid-type", reason, name);
         const isHere = other.file === module.file;
         problem?.related.push({
@@ -217,7 +219,9 @@ function readDetails(
         const problem = reporter.reportAt(
             frame,
             "eval.invalid-type",
-            isDetail ? `Unknown detail ${quote(finding.path[0])} of ${quote(kind)}` : reason,
+            isDetail
+                ? `Unknown detail ${quoteForMessage(finding.path[0])} of ${quoteForMessage(kind)}`
+                : reason,
             range,
         );
         if (problem !== undefined) {
@@ -439,14 +443,14 @@ function checkCall(
         returns.length > 0 &&
         !canReturnNothing(returnType)
     ) {
-        const reason = `The result of ${quote(label)} is not used`;
+        const reason = `The result of ${quoteForMessage(label)} is not used`;
         add("eval.invalid-argument", reason, shorten(node, source));
     }
     if (isDeprecated === true) {
         problems.push({
             severity: "warning",
             code: "lint.deprecated",
-            reason: describeDeprecated(quote(label), description),
+            reason: describeDeprecated(quoteForMessage(label), description),
             isDeprecated: true,
             range: { from: node.start, to: node.start + node.name.length },
             related: [],

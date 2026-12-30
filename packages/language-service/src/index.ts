@@ -1,11 +1,9 @@
 export { findPairs } from "./brackets.ts";
-export { BUILTIN_MODIFIERS } from "./builtins.ts";
-export { BUILTIN_DIRECTIVES } from "./directives.ts";
 export { resolveImport } from "./imports.ts";
 export { LINT_RULES, lint } from "./lint.ts";
 export { MAX_SIZE, RemoteFiles, urlEntry, type RemoteOptions } from "./remote.ts";
 export { applyEdits, renameableAt } from "./rename.ts";
-export { findSyntaxProblems, formatPath, parseKeyPath } from "./syntax.ts";
+export { findSyntaxProblems, parseKeyPath } from "./syntax.ts";
 export { countChanges, listPlaces, listStatements } from "./trace.ts";
 export {
     BUILTIN_TYPES,

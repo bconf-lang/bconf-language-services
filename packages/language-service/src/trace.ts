@@ -1,6 +1,6 @@
 // Finds the statements that a value comes from, in the writes that the evaluation kept.
 
-import { formatPath, rangeOf } from "./syntax.ts";
+import { writeKeyPath, rangeOf } from "./syntax.ts";
 import type { Segment, Trace, TracedLocation, TracedStatement, TraceStep } from "./types.ts";
 import {
     Container,
@@ -67,7 +67,7 @@ export class Tracer {
 
     #follow(view: View, path: readonly Segment[]): Steps {
         const { container, time, isCopy } = view;
-        const key = `${time} ${isCopy} ${formatPath(path)}`;
+        const key = `${time} ${isCopy} ${writeKeyPath(path)}`;
         const known =
             this.#kept.get(container)?.get(key) ?? this.#incomplete.get(container)?.get(key);
         if (known !== undefined) {

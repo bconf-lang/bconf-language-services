@@ -4,7 +4,7 @@
 
 import { BlockValue, FloatValue, typeOf, type Value as BconfValue } from "bconfjs";
 import { findMismatches, type Mismatch } from "bconfjs/tooling";
-import { insertStatements, removeFix, writePlaceholder } from "./fixes.ts";
+import { insertStatements, createRemovalFix, writePlaceholder } from "./fixes.ts";
 import {
     expected,
     listNames,
@@ -25,8 +25,8 @@ import {
     type Spot,
 } from "./locate.ts";
 import type { Module } from "./state.ts";
-import { MAX_SUGGESTIONS, closest, isPlain, suggest } from "./suggest.ts";
-import { formatPath, quote, rangeOf } from "./syntax.ts";
+import { MAX_SUGGESTIONS, findIntendedName, isPlain, suggest } from "./suggest.ts";
+import { writeKeyPath, quoteForMessage, rangeOf } from "./syntax.ts";
 import { DataReader, hasEntry, isKind } from "./type-data.ts";
 import { TypeData, alternatives, detailsOf, typesInside, writeData } from "./type-info.ts";
 import type { Existence, Fix, Kind, Problem, Range, TypeInfo, TypeKind } from "./types.ts";
@@ -484,7 +484,10 @@ export function isUnknownKey(finding: Finding): boolean {
 /** @returns The message for a value of which only the kinds are known */
 export function describeWrongKind(types: readonly TypeInfo[], kinds: readonly Kind[]): string {
     const type = types.find((inner) => !inner.kinds.some((kind) => kinds.includes(kind)));
-    return expected(quote(writeExpected(type ?? (types[0] as TypeInfo))), quote(writeKinds(kinds)));
+    return expected(
+        quoteForMessage(writeExpected(type ?? (types[0] as TypeInfo))),
+        quoteForMessage(writeKinds(kinds)),
+    );
 }
 
 /** @returns Why data does not match a type, which it is certain that it does not */
@@ -507,7 +510,7 @@ function describeData(type: TypeInfo, value: BconfValue, subject: string): strin
             limit === undefined || limit === null ? undefined : writeData(limit),
         );
         if (low !== undefined && high !== undefined) {
-            return wrong(low === high ? quote(low) : `a number from ${low} to ${high}`);
+            return wrong(low === high ? quoteForMessage(low) : `a number from ${low} to ${high}`);
         }
         return wrong(`a number of ${low === undefined ? `at most ${high}` : `at least ${low}`}`);
     }
@@ -520,7 +523,7 @@ function describeData(type: TypeInfo, value: BconfValue, subject: string): strin
     if (value instanceof Map && kind === "block") {
         return wrong(writeCounts(min, max, "key"), String(value.size));
     }
-    return wrong(quote(writeExpected(type)));
+    return wrong(quoteForMessage(writeExpected(type)));
 }
 
 /**
@@ -537,10 +540,10 @@ export function describeInvalid(
     const name = path.at(-1);
     const kind = parent instanceof Map ? parent.get("kind") : undefined;
     if (typeof name === "string" && kind !== undefined && !hasEntry(kind, name)) {
-        return `Unknown detail ${quote(name)} of ${writeFoundData(kind).replaceAll('"', "")}`;
+        return `Unknown detail ${quoteForMessage(name)} of ${writeFoundData(kind).replaceAll('"', "")}`;
     }
     if (value === undefined) {
-        return `Missing key ${quote(name ?? "kind")}`;
+        return `Missing key ${quoteForMessage(name ?? "kind")}`;
     }
     const inStructure = describeStructure(value, parent, path);
     if (inStructure !== undefined) {
@@ -597,7 +600,7 @@ function describeStructure(
         const unlisted = value.find((key) => !(keys instanceof Map && keys.has(key as string)));
         const repeated = value.find((key, index) => value.indexOf(key) !== index);
         if (unlisted !== undefined) {
-            return `Unknown key ${quote(unlisted)}`;
+            return `Unknown key ${quoteForMessage(unlisted)}`;
         }
         return repeated === undefined ? undefined : `Duplicate item ${writeFoundData(repeated)}`;
     }
@@ -620,7 +623,7 @@ function describeFinding(finding: Finding, subject: string): string {
     const value = dataAt(finding.data, inner);
     if (isUnknownKey(finding)) {
         const name = subject === "" ? String(path.at(-1)) : writePath(path);
-        return `Unknown key ${quote(name)}`;
+        return `Unknown key ${quoteForMessage(name)}`;
     }
     const types = typesOfFinding(finding);
     if (allowed !== undefined && value !== undefined) {
@@ -666,7 +669,7 @@ function describeFinding(finding: Finding, subject: string): string {
 }
 
 function writePath(path: Path): string {
-    return formatPath(path.map(toSegment));
+    return writeKeyPath(path.map(toSegment));
 }
 
 /** What is reported for one or more findings. */
@@ -746,7 +749,7 @@ function toReport(
         }
         return result;
     }
-    const subject = isMarked || path.length === 0 ? "" : ` for ${quote(writePath(path))}`;
+    const subject = isMarked || path.length === 0 ? "" : ` for ${quoteForMessage(writePath(path))}`;
     result.reason = describeFinding(first, subject);
     if (isFixable) {
         if (isUnknownKey(first)) {
@@ -848,14 +851,14 @@ function fixMissing(result: Report, group: readonly Finding[], module: Module): 
     const others = namesIn(block, "key").filter((other) => !known.has(other));
     for (const finding of group) {
         const name = String(finding.path.at(-1));
-        const similar = isPlain(name) ? closest(name, others) : undefined;
+        const similar = isPlain(name) ? findIntendedName(name, others) : undefined;
         if (similar === undefined || !(compared.value instanceof View)) {
             continue;
         }
         const found = locateValue(module, compared.value, [...place, similar]);
         const range = found.elsewhere === undefined ? found.key : undefined;
         if (range !== undefined && source.slice(range.from, range.to) === similar) {
-            result.related.push({ reason: `${quote(similar)} is here`, range });
+            result.related.push({ reason: `${quoteForMessage(similar)} is here`, range });
             fixes.push({ title: `Rename ${similar} to ${name}`, edits: [{ range, text: name }] });
         }
     }
@@ -872,7 +875,7 @@ function fixMissing(result: Report, group: readonly Finding[], module: Module): 
         const statements = group.flatMap((finding) => {
             const [type] = typesOfFinding(finding);
             const value = type && writePlaceholder(type);
-            const name = formatPath([{ type: "key", name: String(finding.path.at(-1)) }]);
+            const name = writeKeyPath([{ type: "key", name: String(finding.path.at(-1)) }]);
             return value === undefined ? [] : `${name} = ${value}`;
         });
         const edit =
@@ -902,7 +905,7 @@ function fixUnknownKey(result: Report, finding: Finding, module: Module): void {
     }
     const isHere = source.slice(range.from, range.to) === name;
     const names = new Set(namesIn(block, "key"));
-    const similar = closest(
+    const similar = findIntendedName(
         name,
         [...listedKeys(finding)].filter((key) => !names.has(key)),
     );
@@ -922,7 +925,10 @@ function fixUnknownKey(result: Report, finding: Finding, module: Module): void {
     );
     if (id !== undefined && same.length === 1 && assignment && !module.hasUnknownReads) {
         const statement = rangeOf(assignment.node);
-        result.fixes = [...(result.fixes ?? []), removeFix(`Remove ${name}`, source, [statement])];
+        result.fixes = [
+            ...(result.fixes ?? []),
+            createRemovalFix(`Remove ${name}`, source, [statement]),
+        ];
     }
 }
 
@@ -934,7 +940,7 @@ function suggestValue(result: Report, finding: Finding, { syntax: { source } }: 
         return;
     }
     const values = finding.allowed ?? typesOfFinding(finding).flatMap((type) => type.values ?? []);
-    const similar = closest(
+    const similar = findIntendedName(
         source.slice(chunk.start, chunk.end),
         values.filter((value) => typeof value === "string"),
     );
@@ -986,7 +992,7 @@ function findDeprecated(
         const spot = spotOf(module, whole, path, start);
         const range = rangeOfSpot(module, spot, value === undefined ? "key" : "value");
         if (range !== undefined && spot.elsewhere === undefined) {
-            const name = quote(value === undefined ? path.at(-1) : value);
+            const name = quoteForMessage(value === undefined ? path.at(-1) : value);
             problems.push({
                 severity: "warning",
                 code: "lint.deprecated",

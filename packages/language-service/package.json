@@ -25,13 +25,18 @@
     "type": "module",
     "sideEffects": false,
     "exports": {
-        ".": "./src/index.ts"
+        ".": "./src/index.ts",
+        "./utils": "./src/utils.ts"
     },
     "publishConfig": {
         "exports": {
             ".": {
                 "types": "./dist/index.d.ts",
                 "default": "./dist/index.js"
+            },
+            "./utils": {
+                "types": "./dist/utils.d.ts",
+                "default": "./dist/utils.js"
             }
         },
         "access": "public"

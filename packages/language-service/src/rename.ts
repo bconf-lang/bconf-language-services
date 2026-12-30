@@ -2,7 +2,7 @@
 // alone, such as a name that is read from an import with an unknown path.
 
 import { NameGroups, findUses, isNamed, type Name } from "./references.ts";
-import { parseKeyPath, quote } from "./syntax.ts";
+import { parseKeyPath, quoteForMessage } from "./syntax.ts";
 import type {
     Analysis,
     FileEdit,
@@ -48,7 +48,7 @@ export async function renameIn(
     if (name === undefined) {
         const reason =
             uses.name.type === "variable"
-                ? `${quote(text)} is not a valid name for a variable`
+                ? `${quoteForMessage(text)} is not a valid name for a variable`
                 : "A key cannot be empty";
         return { status: "refused", reason };
     }
@@ -70,7 +70,11 @@ export async function renameIn(
     const place = await findConflict(snapshot, files, uses.analyses, name);
     return place === undefined
         ? { status: "renamed", files }
-        : { status: "refused", reason: `${quote(name.name)} is already used here`, place };
+        : {
+              status: "refused",
+              reason: `${quoteForMessage(name.name)} is already used here`,
+              place,
+          };
 }
 
 /** @returns `undefined` if it is not valid */

@@ -9,7 +9,7 @@ import type { Evaluation } from "./evaluate.ts";
 import { partAt } from "./locate.ts";
 import { expected, quoteWritten, writeFound, writeKinds, wrongCount } from "./problems.ts";
 import type { Frame } from "./state.ts";
-import { quote } from "./syntax.ts";
+import { quoteForMessage } from "./syntax.ts";
 import { KINDS, writeData } from "./type-info.ts";
 import type { Kind, Parameter, ProblemCode, Signature } from "./types.ts";
 import {
@@ -269,7 +269,7 @@ function describeFailure(
     const [first = null, second = null, third] = values;
     const target = CONVERSIONS.get(name);
     if (target !== undefined) {
-        return [`Cannot convert ${writeFound(first)} to ${quote(target)}`, 0];
+        return [`Cannot convert ${writeFound(first)} to ${quoteForMessage(target)}`, 0];
     }
     switch (name) {
         case "trim":
@@ -474,7 +474,7 @@ function* findWrong(
     for (const [index, value] of isAnyType ? [] : values.entries()) {
         const { kinds } = (parameters[index] ?? parameters.at(-1)) as Parameter;
         if (!shouldBe(value, kinds)) {
-            const reason = expected(quote(writeKinds(kinds)), writeFound(value));
+            const reason = expected(quoteForMessage(writeKinds(kinds)), writeFound(value));
             const isAssumed = isDeclared(value);
             yield { code: "eval.type-mismatch", reason, index, isAssumed };
         }

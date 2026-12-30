@@ -2,7 +2,7 @@
 
 import { BlockValue, FloatValue, type Value as BconfValue } from "bconfjs";
 import { findMismatches, type BlockLiteralNode, type DocumentNode } from "bconfjs/tooling";
-import { formatPath } from "./syntax.ts";
+import { writeKeyPath } from "./syntax.ts";
 import type { Fix, LintCode, Range, TextEdit, TypeInfo } from "./types.ts";
 
 /** How deeply the blocks of a new value are written, which `self` could make endless. */
@@ -16,7 +16,7 @@ const INDENT = "    ";
  * @returns A fix that removes statements. Each one takes its line with it if nothing else is on it,
  *   and one separator otherwise.
  */
-export function removeFix(title: string, source: string, statements: readonly Range[]): Fix {
+export function createRemovalFix(title: string, source: string, statements: readonly Range[]): Fix {
     const ranges = statements
         .map((statement) => removalOf(source, statement))
         .toSorted((left, right) => left.from - right.from);
@@ -258,7 +258,7 @@ function writeLiteral(value: BconfValue): string {
     if (value instanceof BlockValue) {
         const entries = Array.from(
             value,
-            ([name, item]) => `${formatPath([{ type: "key", name }])} = ${writeLiteral(item)}`,
+            ([name, item]) => `${writeKeyPath([{ type: "key", name }])} = ${writeLiteral(item)}`,
         );
         return entries.length === 0 ? "{}" : `{ ${entries.join("; ")} }`;
     }

@@ -4,7 +4,7 @@ import { BUILTIN_MODIFIERS } from "./builtins.ts";
 import { BUILTIN_DIRECTIVES } from "./directives.ts";
 import { declareFix, type Usage } from "./fixes.ts";
 import type { Module, Scope, UndefinedName } from "./state.ts";
-import { quote } from "./syntax.ts";
+import { quoteForMessage } from "./syntax.ts";
 import type { Fix, Problem, Range, Segment } from "./types.ts";
 import { View, lookup, namesIn } from "./values.ts";
 
@@ -15,7 +15,7 @@ const MAX_CANDIDATES = 1000;
 export const MAX_SUGGESTIONS = 100;
 
 /** @returns The name that is the most similar, if one is similar enough to be a typing mistake */
-export function closest(name: string, candidates: Iterable<string>): string | undefined {
+export function findIntendedName(name: string, candidates: Iterable<string>): string | undefined {
     const wanted = name.toLowerCase();
     const { length } = wanted.replace(/^[$@]/, "");
     // Short names have few letters that could be wrong.
@@ -74,7 +74,7 @@ export function suggest(
     name: string,
     range = problem.range,
 ): void {
-    problem.advice = `Did you mean ${quote(name)}?`;
+    problem.advice = `Did you mean ${quoteForMessage(name)}?`;
     problem.fixes = [changeTo(name, range)];
 }
 
@@ -129,7 +129,7 @@ function explainFunction(problem: Problem, functions: readonly string[], module:
     const { from, to } = problem.range;
     const { source, document } = module.syntax;
     const name = source.slice(from, to);
-    const similar = closest(
+    const similar = findIntendedName(
         name,
         functions.filter((other) => other.startsWith("@") === name.startsWith("@")),
     );
@@ -171,7 +171,7 @@ function explainName(undefinedName: UndefinedName, module: Module): void {
     const name =
         lookup(view, other).exists === "yes"
             ? other.name
-            : closest(segment.name, namesIn(view, segment.type));
+            : findIntendedName(segment.name, namesIn(view, segment.type));
     if (name !== undefined && isPlain(name)) {
         suggest(problem, name);
     }
@@ -191,7 +191,7 @@ function explainVariable(
     for (const { container } of scopes) {
         const variable = container.variables.get(name)?.variable;
         if (variable !== undefined && variable.range.from >= problem.range.from) {
-            const reason = `${quote(name)} is declared later`;
+            const reason = `${quoteForMessage(name)} is declared later`;
             problem.related.push({ reason, range: variable.range });
             return;
         }
@@ -212,7 +212,7 @@ function explainVariable(
         const definition = lookup(view, { type: "key", name: key }).slot?.definition;
         if (definition !== undefined) {
             problem.related.push({
-                reason: `${quote(key)} is a key, not a variable`,
+                reason: `${quoteForMessage(key)} is a key, not a variable`,
                 range: definition.range,
                 ...(definition.file !== module.file && { file: definition.file }),
             });
@@ -221,13 +221,13 @@ function explainVariable(
     }
 
     const names = scopes.flatMap(({ container }) => namesIn(new View(container, time), "variable"));
-    const similar = closest(name, names);
+    const similar = findIntendedName(name, names);
     if (similar !== undefined) {
         suggest(problem, similar);
         const slots = scopes.map(({ container }) => container.variables.get(similar));
         const variable = slots.find((slot) => slot !== undefined)?.variable;
         if (variable?.file === module.file) {
-            const reason = `${quote(similar)} is declared here`;
+            const reason = `${quoteForMessage(similar)} is declared here`;
             problem.related.push({ reason, range: variable.range });
         }
         return;
@@ -235,7 +235,7 @@ function explainVariable(
 
     const hidden = module.variables.find((variable) => variable.name === name);
     if (hidden !== undefined) {
-        const reason = `${quote(name)} only exists in this block`;
+        const reason = `${quoteForMessage(name)} only exists in this block`;
         problem.related.push({ reason, range: hidden.range });
     }
 }
@@ -246,7 +246,7 @@ function suggestReference(problem: Problem, name: string, { syntax }: Module): v
     const [rest = ""] = /^(?:\.[\p{L}\p{N}_-]+)*/u.exec(syntax.source.slice(to, to + 1000)) ?? [];
     const target = name + rest;
     const call = `ref("${target}")`;
-    problem.advice = `Did you mean ${quote(call)}?`;
+    problem.advice = `Did you mean ${quoteForMessage(call)}?`;
     // `ref()` cannot be a part of a longer path.
     if (!/[.[]/.test(syntax.source[to + rest.length] ?? "")) {
         problem.fixes = [changeTo(call, { from, to: to + rest.length })];

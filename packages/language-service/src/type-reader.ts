@@ -21,8 +21,8 @@ import { OccurrenceRecord } from "./present.ts";
 import { expected, writeFound, writeNode } from "./problems.ts";
 import { checkKinds, describeInvalid, describeWrongKind } from "./schema.ts";
 import type { Frame } from "./state.ts";
-import { closest, suggest } from "./suggest.ts";
-import { quote, rangeOf, shorten } from "./syntax.ts";
+import { findIntendedName, suggest } from "./suggest.ts";
+import { quoteForMessage, rangeOf, shorten } from "./syntax.ts";
 import { isDefault, isSame, readKnown, toType, typeOfType } from "./type-data.ts";
 import { ANY, BUILTIN_TYPES, STRUCTURE, detailsOf, kindOf } from "./type-info.ts";
 import type { Location, Problem, Segment, TypeKind } from "./types.ts";
@@ -163,7 +163,7 @@ export class SyntaxReader {
             const [node, ...rest] = contents;
             const result = this.readArguments(node, rest, frame);
             if (kind !== undefined && STRUCTURE[kind]?.includes("contents") !== true) {
-                const reason = `${quote(kind)} cannot have contents`;
+                const reason = `${quoteForMessage(kind)} cannot have contents`;
                 return this.#invalid(reason, separator, frame);
             }
             entries.set("contents", result);
@@ -230,10 +230,10 @@ export class SyntaxReader {
                 const entry = entryOf(view, name, result);
                 if (allowed?.includes(name) === false && entry.exists !== "maybe") {
                     const spot = locateValue(module, view, [name], { expression: node, statement });
-                    const reason = `Unknown detail ${quote(name)} of ${quote(kind)}`;
+                    const reason = `Unknown detail ${quoteForMessage(name)} of ${quoteForMessage(kind)}`;
                     const range = rangeOfSpot(module, spot, "key") ?? rangeOf(node);
                     const problem = reporter.reportAt(frame, "eval.invalid-type", reason, range);
-                    const similar = closest(name, allowed);
+                    const similar = findIntendedName(name, allowed);
                     const isWritten = module.syntax.source.slice(range.from, range.to) === name;
                     if (problem !== undefined && similar !== undefined && isWritten) {
                         suggest(problem, similar);
@@ -292,8 +292,8 @@ export class SyntaxReader {
                     return this.#create([["kind", { value: node.text }]], node, frame);
                 }
                 if (node.value === null) {
-                    const reason = `Unknown type ${quote(node.text)}`;
-                    const similar = closest(node.text, BUILTIN_TYPES.keys());
+                    const reason = `Unknown type ${quoteForMessage(node.text)}`;
+                    const similar = findIntendedName(node.text, BUILTIN_TYPES.keys());
                     const problem = this.#report(reason, node, frame);
                     if (problem !== undefined && similar !== undefined) {
                         suggest(problem, similar);
@@ -539,7 +539,10 @@ export class SyntaxReader {
         const view = value instanceof Container ? this.#evaluation.state.view(value) : value;
         const { value: actual } = lookup(view, { type: "key", name: "kind" });
         if (typeof actual === "string" && actual !== kind) {
-            const reason = expected(`a type of kind ${quote(kind)}`, quote(actual));
+            const reason = expected(
+                `a type of kind ${quoteForMessage(kind)}`,
+                quoteForMessage(actual),
+            );
             this.#invalid(reason, source, frame);
             return { view: undefined, isValid: false };
         }

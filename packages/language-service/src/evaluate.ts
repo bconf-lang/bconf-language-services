@@ -39,7 +39,7 @@ import {
     type UncertainReadRecord,
     type VariableRecord,
 } from "./state.ts";
-import { formatPath, parseKeyPath, quote, rangeOf, type Syntax } from "./syntax.ts";
+import { writeKeyPath, parseKeyPath, quoteForMessage, rangeOf, type Syntax } from "./syntax.ts";
 import { KINDS } from "./type-info.ts";
 import type { Existence, Segment } from "./types.ts";
 import {
@@ -652,7 +652,7 @@ export class Evaluation {
             this.module.syntax.source.slice(chunk.start, chunk.end) === text;
         const nodes = parseKeyPath(text, hasPlace ? chunk.start : 0);
         if (nodes === undefined) {
-            const reason = `Invalid key path ${quote(text)}`;
+            const reason = `Invalid key path ${quoteForMessage(text)}`;
             this.reporter.report(frame, "eval.invalid-key", reason, arg ?? node);
             return { value: ANYTHING };
         }
@@ -756,7 +756,7 @@ export class Evaluation {
         const result = directive(this, node, inner);
         // Without arguments, that is already the mistake.
         if (isStatement && result !== undefined && node.args.length > 0) {
-            const reason = `The result of ${quote(node.name)} is not used`;
+            const reason = `The result of ${quoteForMessage(node.name)} is not used`;
             const problem = this.reporter.report(frame, "eval.function-failed", reason, node);
             if (problem !== undefined && node.name === "@import") {
                 const range = { from: node.start, to: node.start };
@@ -798,7 +798,7 @@ export class Evaluation {
         isBuiltin: boolean,
         { isReached, owner }: Frame,
     ): void {
-        const name = typeof owner === "object" ? formatPath(owner) : owner;
+        const name = typeof owner === "object" ? writeKeyPath(owner) : owner;
         this.module.calls.push({ node, isReached, isBuiltin, name });
     }
 

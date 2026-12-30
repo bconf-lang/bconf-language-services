@@ -391,7 +391,7 @@ export function shorten(node: { start: number; end?: number }, source: string): 
 }
 
 /** Writes a path the way it is written in a document, such as `servers[0].$port`. */
-export function formatPath(path: readonly Segment[]): string {
+export function writeKeyPath(path: readonly Segment[]): string {
     return path
         .map((segment, position) => {
             if (segment.type === "index") {
@@ -415,7 +415,7 @@ const ESCAPES: Record<string, string> = {
 };
 
 /** Quotes text for a message, in the same way as `bconfjs`. */
-export function quote(text: unknown): string {
+export function quoteForMessage(text: unknown): string {
     const escaped = String(text).replaceAll(
         // oxlint-disable-next-line no-control-regex -- these are what it escapes
         /[\\`\u0000-\u001f\u007f-\u009f]/g,

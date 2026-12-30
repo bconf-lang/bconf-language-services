@@ -15,14 +15,8 @@ import {
     type Value as ActualValue,
 } from "bconfjs/core";
 import { Evaluator, Parser } from "bconfjs/tooling";
-import {
-    BUILTIN_MODIFIERS,
-    type Analysis,
-    type Entry,
-    type Shape,
-    type UnknownValue,
-    type Value,
-} from "@bconf/language-service";
+import type { Analysis, Entry, Shape, UnknownValue, Value } from "@bconf/language-service";
+import { BUILTIN_MODIFIERS } from "@bconf/language-service/utils";
 
 type Options = Pick<EvaluatorOpts, "env" | "modifiers" | "directives">;
 

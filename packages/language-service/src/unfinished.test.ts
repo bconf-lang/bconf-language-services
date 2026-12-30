@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
-import { formatPath, type Analysis, type Range } from "@bconf/language-service";
+import type { Analysis, Range } from "@bconf/language-service";
+import { writeKeyPath } from "@bconf/language-service/utils";
 import { analyze, listProblems, readPath, show } from "../test/helpers.ts";
 
 const FILES = {
@@ -53,7 +54,7 @@ function query(analysis: Analysis): void {
     for (const { path } of analysis.variables) {
         if (path !== undefined) {
             analysis.trace(path);
-            formatPath(path);
+            writeKeyPath(path);
         }
     }
     for (const name of analysis.root.keys()) {

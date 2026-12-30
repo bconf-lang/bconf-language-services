@@ -4,7 +4,7 @@
 
 import { BlockValue, FloatValue, fromPlain, typeOf, type Value as BconfValue } from "bconfjs";
 import { findKeyTypes, findMismatches } from "bconfjs/tooling";
-import { formatPath } from "./syntax.ts";
+import { writeKeyPath } from "./syntax.ts";
 import type { BuiltinType, Kind, Segment, TypeInfo, TypeKey, TypeKind } from "./types.ts";
 
 export const KINDS: readonly Kind[] = [
@@ -455,7 +455,7 @@ class TypeWriter {
                 const lines = limit([...keys, ...patterns], (entry) =>
                     entry instanceof BlockValue
                         ? `${this.#writePattern(entry.get("key") as (string | BlockValue)[])} = ${this.#writeNested(entry.get("type") as BlockValue, depth + 1)}`
-                        : `${formatPath([{ type: "key", name: entry.name }])} ${entry.isOptional ? "?=" : "="} ${this.#writeNested(entry.type.data, depth + 1)}`,
+                        : `${writeKeyPath([{ type: "key", name: entry.name }])} ${entry.isOptional ? "?=" : "="} ${this.#writeNested(entry.type.data, depth + 1)}`,
                 );
                 return `{\n${indent(lines.join("\n"))}\n}`;
             }
@@ -530,7 +530,7 @@ export function writeData(value: BconfValue, depth = 0): string {
         const entries = limit(
             [...value],
             ([name, item]) =>
-                `${formatPath([{ type: "key", name }])} = ${writeData(item, depth + 1)}`,
+                `${writeKeyPath([{ type: "key", name }])} = ${writeData(item, depth + 1)}`,
         );
         return entries.length === 0 ? "{}" : wrap("{ ", " }", "; ", entries);
     }

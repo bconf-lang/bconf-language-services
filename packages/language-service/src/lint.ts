@@ -2,10 +2,10 @@
 // that anyone can write one like them.
 
 import type { KeyValueNode, Node, ResolverBranchNode, ResolverNode } from "bconfjs/tooling";
-import { ignoreFix, removeFix } from "./fixes.ts";
+import { ignoreFix, createRemovalFix } from "./fixes.ts";
 import { writeKinds } from "./problems.ts";
 import { MAX_SUGGESTIONS } from "./suggest.ts";
-import { quote, rangeOf } from "./syntax.ts";
+import { quoteForMessage, rangeOf } from "./syntax.ts";
 import type {
     Analysis,
     Assignment,
@@ -139,7 +139,7 @@ export const LINT_RULES: Readonly<Record<LintCode, LintRule>> = {
                 return range === undefined || range.from > node.start
                     ? []
                     : {
-                          reason: `${quote(first?.variable?.name)} is already exported without this change`,
+                          reason: `${quoteForMessage(first?.variable?.name)} is already exported without this change`,
                           range: rangeOf(node.path),
                           related: [{ reason: "It is exported here", range }],
                       };
@@ -154,7 +154,7 @@ export const LINT_RULES: Readonly<Record<LintCode, LintRule>> = {
         check: (analysis) =>
             findUnused(analysis).map((variable) => {
                 const outer = findOuter(analysis, variable);
-                const reason = `${quote(variable.name)} is never used`;
+                const reason = `${quoteForMessage(variable.name)} is never used`;
                 return {
                     reason: outer ? `${reason}, and does not change the outer one` : reason,
                     range: variable.range,
@@ -259,7 +259,7 @@ export const LINT_RULES: Readonly<Record<LintCode, LintRule>> = {
                 }
                 const range = { from, to: nameStart + name.length };
                 return {
-                    reason: `${quote(name)} is text here, not the variable`,
+                    reason: `${quoteForMessage(name)} is text here, not the variable`,
                     range,
                     related: [],
                     fixes: (): Fix[] => {
@@ -308,12 +308,14 @@ export const LINT_RULES: Readonly<Record<LintCode, LintRule>> = {
                 const reason = kinds.some(isContainer)
                     ? "blocks and arrays are never equal"
                     : isDisjoint(left, right)
-                      ? kinds.map((some) => quote(writeKinds(some))).join(" never equals ")
+                      ? kinds
+                            .map((some) => quoteForMessage(writeKinds(some)))
+                            .join(" never equals ")
                       : undefined;
                 return reason === undefined
                     ? []
                     : {
-                          reason: `This is always ${quote("false")}: ${reason}`,
+                          reason: `This is always ${quoteForMessage("false")}: ${reason}`,
                           range: firstLine(analysis, node),
                           related: [],
                       };
@@ -554,7 +556,9 @@ function findUnusedDefaults(analysis: Analysis): Finding[] {
             range: rangeOf(node),
             related: firstSet(analysis, target?.definition),
             isUnnecessary: true,
-            fixes: () => [removeFix("Remove this default", analysis.source, [rangeOf(node)])],
+            fixes: () => [
+                createRemovalFix("Remove this default", analysis.source, [rangeOf(node)]),
+            ],
         }));
 }
 
@@ -662,7 +666,9 @@ function findSelfAssignments(analysis: Analysis, found: readonly Replacement[]):
             range: rangeOf(node),
             related: [],
             isUnnecessary: true,
-            fixes: () => [removeFix("Remove this statement", analysis.source, [rangeOf(node)])],
+            fixes: () => [
+                createRemovalFix("Remove this statement", analysis.source, [rangeOf(node)]),
+            ],
         }));
 }
 
@@ -691,7 +697,7 @@ function removeFirst(
         .some((part) => idOf(part) === idOf(target));
     return isWrittenTo || hasEffects(analysis, range)
         ? []
-        : [removeFix("Remove the first value", analysis.source, [range])];
+        : [createRemovalFix("Remove the first value", analysis.source, [range])];
 }
 
 /** Whether something in a range does more than make a value. */
@@ -717,7 +723,7 @@ function removeVariable(analysis: Analysis, variable: Variable): Fix[] {
     const ranges = [...statements.values()];
     return ranges.length === 0 || ranges.some((range) => hasEffects(analysis, range))
         ? []
-        : [removeFix(`Remove ${variable.name}`, analysis.source, ranges)];
+        : [createRemovalFix(`Remove ${variable.name}`, analysis.source, ranges)];
 }
 
 /** @returns The fix that adds `null` to a resolver, if it can be its value there */
@@ -901,7 +907,7 @@ function isDisjoint(left: Value, right: Value): boolean {
 
 function quotePath({ source }: Analysis, { path }: KeyValueNode): string {
     const { from, to } = rangeOf(path);
-    return quote(source.slice(from, to));
+    return quoteForMessage(source.slice(from, to));
 }
 
 /** The part of a node to mark, because one with many lines would hide everything else in it. */
@@ -914,14 +920,15 @@ function firstLine({ source }: Analysis, node: Node): Range {
 function describeUncertain({ segment, owner, kinds, condition }: UncertainRead): string {
     const name =
         segment.type === "index"
-            ? `Item ${quote(segment.index)}`
-            : `${segment.type === "key" ? "Key" : "Variable"} ${quote(segment.name)}`;
-    const value = owner === undefined ? "The value" : quote(owner);
+            ? `Item ${quoteForMessage(segment.index)}`
+            : `${segment.type === "key" ? "Key" : "Variable"} ${quoteForMessage(segment.name)}`;
+    const value = owner === undefined ? "The value" : quoteForMessage(owner);
     const when =
-        condition && `if ${quote(condition.text)} is ${condition.isMet ? "true" : "false"}`;
+        condition &&
+        `if ${quoteForMessage(condition.text)} is ${condition.isMet ? "true" : "false"}`;
     if (kinds.length === 0) {
         return when === undefined ? `${name} may not exist` : `${name} does not exist ${when}`;
     }
-    const found = quote(writeKinds(kinds));
+    const found = quoteForMessage(writeKinds(kinds));
     return when === undefined ? `${value} may be ${found}` : `${value} is ${found} ${when}`;
 }
