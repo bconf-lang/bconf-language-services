@@ -36,23 +36,14 @@ export function lint(analysis: Analysis, options: LintOptions = {}): Problem[] {
         const severity = options[code] ?? options.all ?? rule.severity;
         return severity === "off" || ignored.some((comment) => isFor(comment, code))
             ? []
-            : { code, severity, replaces: rule.replaces ?? [], findings: rule.check(analysis) };
+            : { code, severity, findings: rule.check(analysis) };
     });
 
     let fixable = MAX_SUGGESTIONS;
-    return active.flatMap(({ code, severity, findings }) => {
-        if (findings.length === 0) {
-            return [];
-        }
-        const replaced = new Set(
-            active
-                .filter(({ replaces }) => replaces.includes(code))
-                .flatMap((other) => other.findings.map(({ range }) => `${range.from} ${range.to}`)),
-        );
-        return findings
+    return active.flatMap(({ code, severity, findings }) =>
+        findings
             .filter(
-                ({ range: { from, to } }) =>
-                    !replaced.has(`${from} ${to}`) &&
+                ({ range: { from } }) =>
                     !comments.some(
                         (comment) =>
                             comment.target.from <= from &&
@@ -75,8 +66,8 @@ export function lint(analysis: Analysis, options: LintOptions = {}): Problem[] {
                     problem.fixes = all;
                 }
                 return problem;
-            });
-    });
+            }),
+    );
 }
 
 /** Whether a comment can be on a line of its own above the line of an offset. */
@@ -99,31 +90,18 @@ export const LINT_RULES: Readonly<Record<LintCode, LintRule>> = {
     "lint.already-set": {
         severity: "warning",
         description:
-            "A key or variable that is set again for nothing or for another type: a `?=` after `port = 80`, a `port = 81` before anything uses the first value, or a `port = { http = 80 }`.",
-        replaces: ["lint.changed-export"],
-        check: (analysis) =>
-            analysis.hasSyntaxErrors
-                ? []
-                : [...findUnusedDefaults(analysis), ...findOverwritten(analysis)],
-    },
-
-    "lint.shadowed-variable": {
-        severity: "warning",
-        description:
-            "A variable that is set in a block but never used there, while there is one with the same name outside of the block. That one does not change, as in `$debug = false` and `server = { $debug = true }`.",
-        replaces: ["lint.unused-variable"],
-        check: (analysis) =>
-            findShadowing(analysis).map(({ variable: { name, range }, outer }) => ({
-                reason: `This ${quote(name)} is a new variable, and the outer one does not change`,
-                range,
-                related: [
-                    {
-                        reason: "The one outside of the block",
-                        range: outer.range,
-                        ...(outer.file === analysis.file ? {} : { file: outer.file }),
-                    },
-                ],
-            })),
+            "A key or variable that is set again for nothing or for another type: a `?=` after `port = 80`, a `port = 81` before anything uses the first value, a `port = { http = 80 }`, or a `$port = $port`.",
+        check(analysis) {
+            if (analysis.hasSyntaxErrors) {
+                return [];
+            }
+            const replacements = findReplacements(analysis);
+            return [
+                ...findUnusedDefaults(analysis),
+                ...findOverwritten(analysis, replacements),
+                ...findSelfAssignments(analysis, replacements),
+            ];
+        },
     },
 
     "lint.changed-export": {
@@ -171,15 +149,28 @@ export const LINT_RULES: Readonly<Record<LintCode, LintRule>> = {
 
     "lint.unused-variable": {
         severity: "warning",
-        description: "A variable that is never read or exported.",
+        description:
+            "A variable that is never read or exported. One in a block does not change the one with the same name outside of it, as in `$debug = false` and `server = { $debug = true }`.",
         check: (analysis) =>
-            findUnused(analysis).map((variable) => ({
-                reason: `${quote(variable.name)} is never used`,
-                range: variable.range,
-                related: [],
-                isUnnecessary: true,
-                fixes: () => removeVariable(analysis, variable),
-            })),
+            findUnused(analysis).map((variable) => {
+                const outer = findOuter(analysis, variable);
+                const reason = `${quote(variable.name)} is never used`;
+                return {
+                    reason: outer ? `${reason}, and does not change the outer one` : reason,
+                    range: variable.range,
+                    related: outer
+                        ? [
+                              {
+                                  reason: "The one outside of the block",
+                                  range: outer.range,
+                                  ...(outer.file !== analysis.file && { file: outer.file }),
+                              },
+                          ]
+                        : [],
+                    isUnnecessary: true,
+                    fixes: () => removeVariable(analysis, variable),
+                };
+            }),
     },
 
     "lint.no-fallback": {
@@ -211,67 +202,6 @@ export const LINT_RULES: Readonly<Record<LintCode, LintRule>> = {
                           range: firstLine(analysis, node),
                           related: [],
                           fixes: () => addFallback(analysis, node, last),
-                      };
-            });
-        },
-    },
-
-    "lint.variables-only": {
-        severity: "warning",
-        description:
-            "A block that has variables but no keys, so that its value is an empty block. Variables that are read from outside of it, as in `$ports.$http`, are fine.",
-        check(analysis) {
-            if (analysis.hasSyntaxErrors || analysis.hasUnknownReads) {
-                return [];
-            }
-            const found = analysis.blocks.filter(
-                ({ node: { body }, isReached, isExposed, value }) =>
-                    isReached === "yes" &&
-                    !isExposed &&
-                    body.length > 0 &&
-                    body.every(
-                        (statement) =>
-                            statement.type === "keyValue" &&
-                            statement.path.segments[0]?.type === "variableKey",
-                    ) &&
-                    // Later statements can add keys to it.
-                    value.isComplete &&
-                    value.keys().length === 0,
-            );
-            if (found.length === 0) {
-                return [];
-            }
-
-            /** By where a variable is declared, from the first place that reads it to the last. */
-            const reads = new Map<number, Range>();
-            for (const { role, range, variable } of analysis.occurrences) {
-                if (variable?.file === analysis.file && (role === "read" || role === "export")) {
-                    const known = reads.get(variable.range.from);
-                    reads.set(variable.range.from, {
-                        from: known?.from ?? range.from,
-                        to: range.to,
-                    });
-                }
-            }
-            // Those were probably meant to change something outside of the block.
-            const shadowing = new Set(
-                findShadowing(analysis).map(({ variable }) => variable.range.from),
-            );
-            return found.flatMap(({ node }) => {
-                const { from, to } = rangeOf(node);
-                const isExplained = node.body.some(({ start }) => {
-                    const read = reads.get(start);
-                    return (
-                        shadowing.has(start) ||
-                        (read !== undefined && (read.from < from || read.to > to))
-                    );
-                });
-                return isExplained
-                    ? []
-                    : {
-                          reason: "This block has no keys",
-                          range: firstLine(analysis, node),
-                          related: [],
                       };
             });
         },
@@ -476,78 +406,6 @@ export const LINT_RULES: Readonly<Record<LintCode, LintRule>> = {
                 return findings;
             }),
     },
-
-    "lint.no-effect": {
-        severity: "warning",
-        description:
-            "A statement that does nothing, such as `$port = $port` in the block that has `$port`, or `...{}`.",
-        check(analysis) {
-            const { source, hasSyntaxErrors } = analysis;
-            if (hasSyntaxErrors) {
-                return [];
-            }
-            const textOf = (node: Node | KeyValueNode["path"]): string => {
-                const { from, to } = rangeOf(node);
-                return source.slice(from, to);
-            };
-            const same = findReplacements(analysis).filter(({ node }) => {
-                const { path, value } = node;
-                if (value === null || textOf(path).includes("${")) {
-                    return false;
-                }
-                if (value.type === "variable") {
-                    const [written, read] = [path, value].map(
-                        (part) => analysis.occurrencesIn(rangeOf(part))[0]?.variable,
-                    );
-                    return (
-                        textOf(value) === textOf(path) && written !== undefined && written === read
-                    );
-                }
-                const [arg] = value.type === "modifier" && value.name === "ref" ? value.args : [];
-                return (
-                    arg?.type === "string" &&
-                    textOf(arg).slice(1, -1) === textOf(path) &&
-                    // A `ref()` starts at the root.
-                    analysis.nodesAt(node.start)[1] === node
-                );
-            });
-            const spreads = analysis.blocks.filter(
-                ({ node: { body, start }, path, isReached }) =>
-                    body.length === 0 &&
-                    path === undefined &&
-                    isReached === "yes" &&
-                    source.startsWith("...", start - 3) &&
-                    // An array cannot have the keys of a block.
-                    analysis.nodesAt(start).at(-3)?.type !== "array",
-            );
-            const remove = (range: Range): Fix[] => [
-                removeFix("Remove this statement", source, [range]),
-            ];
-            return [
-                ...same.map(({ node }) => ({
-                    reason: `${quotePath(analysis, node)} already has this value`,
-                    range: rangeOf(node),
-                    related: [],
-                    isUnnecessary: true as const,
-                    fixes: () => remove(rangeOf(node)),
-                })),
-                ...spreads.map(({ node }) => {
-                    const range = { from: node.start - 3, to: rangeOf(node).to };
-                    return {
-                        reason: "This spreads an empty block",
-                        range,
-                        related: [],
-                        isUnnecessary: true as const,
-                        fixes: (): Fix[] => {
-                            // Only one that is a statement can be left out.
-                            const parent = analysis.nodesAt(node.start).at(-3)?.type;
-                            return parent === "doc" || parent === "block" ? remove(range) : [];
-                        },
-                    };
-                }),
-            ];
-        },
-    },
 };
 
 // --- Comments
@@ -645,32 +503,17 @@ function findUnused(analysis: Analysis): Variable[] {
     });
 }
 
-/** Finds the variables that are never used, and have the name of one outside of their block. */
-function findShadowing(analysis: Analysis): { variable: Variable; outer: Variable }[] {
-    if (analysis.hasSyntaxErrors) {
-        return [];
-    }
-    return findUnused(analysis).flatMap((variable) => {
-        // It does not exist yet where it is declared.
-        const outer = analysis.variableAt(variable.name, variable.range.from);
-        return outer?.exists === "yes" ? { variable, outer: outer.variable } : [];
-    });
+/** Finds the variable with the same name that a block has around it, which somebody may have meant. */
+function findOuter(analysis: Analysis, { name, range }: Variable): Variable | undefined {
+    // It does not exist yet where it is declared.
+    const outer = analysis.hasSyntaxErrors ? undefined : analysis.variableAt(name, range.from);
+    return outer?.exists === "yes" ? outer.variable : undefined;
 }
 
 type Replacement = Assignment & { target: Occurrence };
 
-/** Several rules need them, and finding them is most of the work for a file without problems. */
-const replacementsIn = new WeakMap<Analysis, readonly Replacement[]>();
-
 /** Finds the assignments that certainly replace a value, unless a schema says what is wrong. */
 function findReplacements(analysis: Analysis): readonly Replacement[] {
-    const known = replacementsIn.get(analysis);
-    if (known !== undefined) {
-        return known;
-    }
-    if (analysis.hasSyntaxErrors) {
-        return [];
-    }
     const found = analysis.assignments.filter((assignment): assignment is Replacement => {
         const { node, isReached, target } = assignment;
         return (
@@ -687,15 +530,12 @@ function findReplacements(analysis: Analysis): readonly Replacement[] {
         found.length === 0
             ? []
             : analysis.documentProblems.filter(({ code }) => code === "eval.schema-mismatch");
-    const replacements =
-        mismatches.length === 0
-            ? found
-            : found.filter(({ node }) => {
-                  const { from, to } = rangeOf(node);
-                  return !mismatches.some(({ range }) => range.from >= from && range.from < to);
-              });
-    replacementsIn.set(analysis, replacements);
-    return replacements;
+    return mismatches.length === 0
+        ? found
+        : found.filter(({ node }) => {
+              const { from, to } = rangeOf(node);
+              return !mismatches.some(({ range }) => range.from >= from && range.from < to);
+          });
 }
 
 /** Finds the `?=` that never do anything, because their key is always set before them. */
@@ -722,13 +562,11 @@ function findUnusedDefaults(analysis: Analysis): Finding[] {
  * Finds the `=` for a key that the block has set already, if nothing uses the value that it had, or
  * the new one is of another type.
  */
-function findOverwritten(analysis: Analysis): Finding[] {
-    const replacements = new Map(
-        findReplacements(analysis).map((replacement) => [replacement.node, replacement]),
-    );
-    if (replacements.size === 0) {
+function findOverwritten(analysis: Analysis, found: readonly Replacement[]): Finding[] {
+    if (found.length === 0) {
         return [];
     }
+    const replacements = new Map(found.map((replacement) => [replacement.node, replacement]));
     const { occurrences, assignments, hasUnknownReads } = analysis;
     const customCalls = analysis.calls.filter(({ isBuiltin }) => !isBuiltin);
     const findings: Finding[] = [];
@@ -791,6 +629,41 @@ function findOverwritten(analysis: Analysis): Finding[] {
         });
     }
     return findings;
+}
+
+/** Finds the `=` that give a key the value that it has already, such as `$port = $port`. */
+function findSelfAssignments(analysis: Analysis, found: readonly Replacement[]): Finding[] {
+    const textOf = (node: Node | KeyValueNode["path"]): string => {
+        const { from, to } = rangeOf(node);
+        return analysis.source.slice(from, to);
+    };
+    return found
+        .filter(({ node }) => {
+            const { path, value } = node;
+            if (value === null || textOf(path).includes("${")) {
+                return false;
+            }
+            if (value.type === "variable") {
+                const [written, read] = [path, value].map(
+                    (part) => analysis.occurrencesIn(rangeOf(part))[0]?.variable,
+                );
+                return textOf(value) === textOf(path) && written !== undefined && written === read;
+            }
+            const [arg] = value.type === "modifier" && value.name === "ref" ? value.args : [];
+            return (
+                arg?.type === "string" &&
+                textOf(arg).slice(1, -1) === textOf(path) &&
+                // A `ref()` starts at the root.
+                analysis.nodesAt(node.start)[1] === node
+            );
+        })
+        .map(({ node }) => ({
+            reason: `${quotePath(analysis, node)} already has this value`,
+            range: rangeOf(node),
+            related: [],
+            isUnnecessary: true,
+            fixes: () => [removeFix("Remove this statement", analysis.source, [rangeOf(node)])],
+        }));
 }
 
 /** Whether a replacement has another type, and not one that is made from the value before it. */

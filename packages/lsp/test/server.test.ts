@@ -146,7 +146,7 @@ describe("the server", () => {
     });
 
     test("reports lint rules as the settings say", async () => {
-        const text = "port = 80\nport = { http = 80 }\nport ?= {}\na = { $b = 1; $c = $b }";
+        const text = "port = 80\nport = { http = 80 }\nport ?= {}\na = (1 | 2)\n$c = 1";
         const change = async (settings: object): Promise<string[]> => {
             const published = nextDiagnostics();
             await connection.sendNotification(DidChangeConfigurationNotification.type, {
@@ -158,12 +158,12 @@ describe("the server", () => {
         expect(list(await open(text))).toEqual([
             "2 lint.already-set ",
             "2 lint.already-set 1",
-            "2 lint.variables-only ",
+            "2 lint.unreachable-branch 1",
             "2 lint.unused-variable 1",
         ]);
         const lint = {
             "lint.already-set": "error",
-            "lint.variables-only": "off",
+            "lint.unreachable-branch": "off",
             // These are ignored.
             "lint.unused-variable": "loud",
             "lint.nope": "off",

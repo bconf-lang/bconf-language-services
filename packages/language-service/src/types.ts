@@ -81,16 +81,13 @@ export type LintCode =
     /** A key, value or function that its type or declaration says should no longer be used. */
     | "lint.deprecated"
     | "lint.already-set"
-    | "lint.shadowed-variable"
     | "lint.changed-export"
     | "lint.unused-variable"
     | "lint.no-fallback"
-    | "lint.variables-only"
     | "lint.variable-in-text"
     | "lint.impossible-condition"
     | "lint.unreachable-branch"
-    | "lint.possibly-missing"
-    | "lint.no-effect";
+    | "lint.possibly-missing";
 
 /**
  * What the problems of a rule are reported as, for each rule that should not have its default.
@@ -115,8 +112,6 @@ export type LintRule = {
     severity: Severity;
     /** What it reports, in a sentence or two of Markdown. */
     description: string;
-    /** The rules that would only repeat its problems, where they mark the same text. */
-    replaces?: readonly LintCode[];
     check(analysis: Analysis): readonly Finding[];
 };
 

@@ -6,13 +6,10 @@ type Files = Record<string, string>;
 
 const UNUSED = "lint.unused-variable";
 const SET = "lint.already-set";
-const EMPTY = "lint.variables-only";
-const SHADOWED = "lint.shadowed-variable";
 const EXPORT = "lint.changed-export";
 const TEXT = "lint.variable-in-text";
 const CONDITION = "lint.impossible-condition";
 const BRANCH = "lint.unreachable-branch";
-const NOTHING = "lint.no-effect";
 const FALLBACK = "lint.no-fallback";
 
 const BASE = { "base.bconf": 'port = 80\nname = "a"\nserver.host = "h"\nserver.port = 1' };
@@ -177,47 +174,6 @@ describe("a change of the type", () => {
     });
 });
 
-describe("a block with only variables", () => {
-    test("is reported at its first line", async () => {
-        const source = "a = {\n    $b = 1\n    $c = $b\n}";
-        expect(await report(EMPTY, source)).toEqual(["{"]);
-        expect(await reason(EMPTY, source)).toBe("This block has no keys");
-    });
-
-    test.each([
-        "a = { $b = 1 }",
-        "$a = { $b = 1 }\nc = $a",
-        "a = [{ $b = 1 }]",
-        "a = { $b.c = 1 }",
-        "a = { $b = 1; $b ?= 2 }",
-        "a = { $b = 1 }\nc = { $b = 1; d = $b }",
-        "@export { $a = { $b = 1 } }",
-    ])("is reported in %j", async (source) => {
-        expect(await report(EMPTY, source)).toHaveLength(1);
-    });
-
-    test.each([
-        ["an empty block", "a = {}"],
-        ["a block with a key", "a = { $b = 1; c = $b }"],
-        ["a variable that was meant to change another one", "$a = 1\nb = { $a = 2 }\nc = $a"],
-        ["variables that are read through the block", "$a = { $b = 1 }\nc = $a.$b"],
-        ["variables that are read by their path", 'a = { $b = 1 }\nc = ref("a.$b")'],
-        ["variables that may be read by their path", "a = { $b = 1 }\nc = ref(foo())"],
-        ["a block that gets a key later", "a = { $b = 1 }\na.c = 2"],
-        ["a block that may get a key later", 'a = { $b = 1 }\na."${foo()}" = 2'],
-        ["a block with a spread", "a = { $b = 1; ...foo() }\nc = { $d = {}; ...$d }"],
-        ["an argument of an unknown function", "a = foo({ $b = 1 })\n@bar { $b = 1 }"],
-        ["exports", "@export { $a = 1 }"],
-        ["a file", "$a = 1\n$b = 2"],
-        ["a branch that is not taken", "a = (false => { $b = 1 } | 1)"],
-        ["a type", "a = @type { $b = 1 }"],
-        ["a block that is still being written", "a = { $b = 1"],
-        ["a statement that is still being written", "a = { $b = 1; c = }"],
-    ])("is not reported for %s", async (_name, source) => {
-        expect(await report(EMPTY, source)).toEqual([]);
-    });
-});
-
 describe("a default that is never used", () => {
     test("says where the key is set", async () => {
         expect(await problemsOf("port = 80\nport ?= 8080")).toEqual([
@@ -350,11 +306,12 @@ describe("a variable that was meant to change another one", () => {
         expect(await problemsOf(source)).toEqual([
             {
                 severity: "warning",
-                code: SHADOWED,
-                reason: "This `$debug` is a new variable, and the outer one does not change",
+                code: UNUSED,
+                reason: "`$debug` is never used, and does not change the outer one",
                 range: { from: 21, to: 27 },
                 related: [{ reason: "The one outside of the block", range: { from: 0, to: 6 } }],
-                fixes: ["Ignore this lint.shadowed-variable problem"],
+                isUnnecessary: true,
+                fixes: ["Remove $debug", "Ignore this lint.unused-variable problem"],
             },
         ]);
     });
@@ -365,20 +322,16 @@ describe("a variable that was meant to change another one", () => {
         ["$n = 1\na = { b = 1; $n ?= 2 }\nc = $n", "$n"],
         ["a = { $n = 1; b = { c = $n; $n = 2 } }", "$n"],
     ])("is reported in %j", async (text, marked) => {
-        expect(await report(SHADOWED, text)).toEqual([marked]);
+        expect(await report(UNUSED, text)).toEqual([marked]);
+        expect(await reason(UNUSED, text)).toContain("does not change the outer one");
     });
 
     test.each([
-        ["one that is used", "$n = 1\na = { $n = 2; b = $n }\nc = $n"],
-        ["one that is used from outside", "$n = 1\n$a = { $n = 2 }\nc = [$a.$n, $n]"],
         ["one that comes before", "a = { $n = 2; b = 1 }\n$n = 1\nc = $n"],
         ["one of another block", "a = { $n = 1; b = $n }\nc = { $n = 2; d = 1 }"],
-        ["an argument of an unknown function", "$n = 1\na = foo({ $n = 2 })\nb = $n"],
-        ["an export", "$n = 1\n@export { $n = 2 }\nb = $n"],
-        ["one that only may exist", "a = 1\nb = { $n = 1; c = $n }\nd = { $n = 1; e = $n }"],
         ["a block that is not closed", "$n = 1\na = {\n\n$n = 2\nb = 1"],
-    ])("is not reported for %s", async (_name, text) => {
-        expect(await report(SHADOWED, text)).toEqual([]);
+    ])("does not say so about %s", async (_name, text) => {
+        expect(await reason(UNUSED, text)).toBe("`$n` is never used");
     });
 });
 
@@ -411,7 +364,6 @@ describe("a change after an export", () => {
         ["a variable of a block", "$a = 1\n@export { $a }\nb = { $a = 2; c = $a }"],
         ["a value that is exported under a name", "@export { $a = 1 }\n$a = 2\nb = $a"],
         ["a default", "$a = 1\n@export { $a }\n$a ?= 2"],
-        ["a change of the type, which has its own rule", "$a = 1\n@export { $a }\n$a = {}"],
     ])("is not reported for %s", async (_name, source) => {
         expect(await report(EXPORT, source)).toEqual([]);
     });
@@ -565,34 +517,40 @@ describe("a resolver without a fallback", () => {
     });
 });
 
-describe("a statement that does nothing", () => {
+describe("a statement that gives a key the value that it has", () => {
+    test("says that it has it", async () => {
+        expect(await problemsOf("$a = 1\n$a = $a\nb = $a")).toEqual([
+            {
+                severity: "warning",
+                code: SET,
+                reason: "`$a` already has this value",
+                range: { from: 7, to: 14 },
+                related: [],
+                isUnnecessary: true,
+                fixes: ["Remove this statement", "Ignore this lint.already-set problem"],
+            },
+        ]);
+    });
+
     test.each([
-        ["$a = 1\n$a = $a\nb = $a", "$a = $a"],
         ["$a = { b = 1 }\n$a.b = $a.b\nb = $a", "$a.b = $a.b"],
         ["a = 1\na = ref('a')", "a = ref('a')"],
         ["a.b = 1\na.b = ref('a.b')", "a.b = ref('a.b')"],
-        ["a = 1\n...{}", "...{}"],
-        ["a = { ...{}; b = 1 }", "...{}"],
     ])("is reported in %j", async (source, marked) => {
-        expect(await report(NOTHING, source)).toEqual([marked]);
+        expect(await report(SET, source)).toEqual([marked]);
         const { problems } = await analyze(source);
         expect(problems).toHaveLength(1);
     });
 
     test.each([
         ["a variable of another block", "$a = 1\nb = { $a = $a; c = $a }"],
-        ["another variable", "$a = 1\n$b = 2\n$b = $a\nc = $b"],
-        ["another key", "a = 1\nb = 1\nb = ref('a')"],
-        ["a key of the same name", "b = 1\na = { b = 2; b = ref('b') }"],
+        ["another variable", "$a = 1\n$b = 2\nd = $b\n$b = $a\nc = $b"],
+        ["another key", "a = 1\nb = ref('a')"],
+        ["a key of the same name", "b = 1\na = { b = ref('b') }"],
         ["a new key", "a = { b = 1 }\nb = ref('a.b')"],
         ["a name with a value in it", '$a = "b"\n"${$a}" = 1\nc = $a'],
-        ["a default", "$a = 1\n$a ?= $a\nb = $a"],
-        ["an empty block that is a value", "a = {}\nb = [{}]\nc = foo({})"],
-        ["a spread of a block that is not empty", "a = { ...{ b = 1 } }"],
-        ["a block that is still being written", "...{"],
-        ["a type", "a = @type { ...{}; b = @type int }"],
     ])("is not reported for %s", async (_name, source) => {
-        expect(await report(NOTHING, source)).toEqual([]);
+        expect(await report(SET, source)).toEqual([]);
     });
 });
 
@@ -648,8 +606,8 @@ describe("a comment that turns off rules", () => {
     });
 
     test("can have other comments and empty lines after it", async () => {
-        const comments = `// bconf-ignore ${SET}\n\n// Really\n// bconf-ignore ${NOTHING}`;
-        expect(await lines(`a = 1\n${comments}\na = {}; ...{}\n...{}`)).toEqual([`${NOTHING} 7`]);
+        const comments = `// bconf-ignore ${SET}\n\n// Really\n// bconf-ignore ${UNUSED}`;
+        expect(await lines(`a = 1\n${comments}\na = {}; $b = 1\n$c = 1`)).toEqual([`${UNUSED} 7`]);
     });
 
     test("is for all of a string with several lines, but only the first line of a block", async () => {
@@ -658,11 +616,6 @@ describe("a comment that turns off rules", () => {
         expect(await lines(`${text}\nc = "$n"`)).toEqual([`${TEXT} 7`]);
         expect(await lines('$n = 1\nb = $n\na = """\n$n\n""" // bconf-ignore')).toEqual([]);
         expect(await lines("// bconf-ignore\na = {\n  b = 1\n  b = 2\n}")).toEqual([`${SET} 4`]);
-    });
-
-    test("does not show what the rule would have hidden", async () => {
-        const source = `$a = 1\n@export { $a }\n$a = {} // bconf-ignore ${SET}`;
-        expect(await lines(source)).toEqual([]);
     });
 
     test("only turns off lint rules", async () => {
@@ -698,7 +651,6 @@ async function list(workspace: Workspace): Promise<string[]> {
 describe("the options", () => {
     const source = `$u = 1
 a = { $b = 1; c = $b }
-d = { $e = 1 }
 @declare modifier f : { deprecated = true }
 f = f()
 g = 1
@@ -710,8 +662,7 @@ $v = 3
 j = (eq(1, "x") => 1 | 2 | 3)
 m = (eq(env("K"), "1") => { l = 1 } | {})
 n = ref("m.l")
-k = (eq(env("A"), "1") => 1)
-...{}`;
+k = (eq(env("A"), "1") => 1)`;
     const open = (lint?: LintOptions): Workspace => {
         const workspace = new Workspace(createHost({}), { lint });
         workspace.open(APP, source);
@@ -733,12 +684,7 @@ k = (eq(env("A"), "1") => 1)
         const all = await list(open());
         const others = await list(open({ [code]: "off" }));
         expect(all.join()).toContain(code);
-        expect(others.join()).not.toContain(code);
-        // Some rules hide what another one would say about the same text.
-        const hidden = LINT_RULES[code].replaces ?? [];
-        expect(others.filter((line) => !hidden.some((other) => line.endsWith(other)))).toEqual(
-            all.filter((line) => ![code, ...hidden].some((other) => line.endsWith(other))),
-        );
+        expect(others).toEqual(all.filter((line) => !line.endsWith(code)));
     });
 
     test("have a level for all rules that are not listed", async () => {

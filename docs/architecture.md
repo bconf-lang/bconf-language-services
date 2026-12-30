@@ -178,8 +178,8 @@ asks for the problems of a file, so they cost nothing for the files that it impo
   in a file with a syntax error, because a bracket that is missing moves statements to another block.
 - **A rule can be turned off**, or reported as something else, with `LintOptions`, and in a document with
   `// bconf-ignore` comments. `lint()` does both, so a rule does not have to know about them.
-- **One cause is reported once.** A rule that explains something better than another one has the other one
-  in its `replaces`, and the rules that compare values leave a mismatch with a schema to the schema.
+- **One cause is reported once.** The rules that compare values leave a mismatch with a schema to the
+  schema.
 - **A finding says more about itself**: `isUnnecessary` if the marked text does nothing, which editors
   show faded, and `fixes`. A rule gives its fixes as a function, which `lint()` only calls for the first
   problems, and `lint()` adds the fix that ignores the rule.

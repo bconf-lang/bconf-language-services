@@ -181,8 +181,6 @@ describe("a fix that removes a statement", () => {
         ["Remove the first value", "a = 1\na = 2", "a = 2"],
         ["Remove the first value", "x = {\n    a = 1\n    a = 'b'\n}", "x = {\n    a = 'b'\n}"],
         ["Remove this statement", "$a = 1\n$a = $a\nb = $a", "$a = 1\nb = $a"],
-        ["Remove this statement", "a = 1\n...{}", "a = 1"],
-        ["Remove this statement", "a = { ...{}; b = 1 }", "a = { b = 1 }"],
         [
             "Remove extra",
             "@schema { a = @type int } : { strict }\na = 1\nextra = 2",
@@ -367,7 +365,11 @@ describe("a fix that ignores a rule", () => {
             "x = {\n    a = 1\n    a ?= 2\n}",
             "x = {\n    a = 1\n    // bconf-ignore lint.already-set\n    a ?= 2\n}",
         ],
-        ["lint.no-effect", "a = 1\r\n...{}", "a = 1\r\n// bconf-ignore lint.no-effect\r\n...{}"],
+        [
+            "lint.already-set",
+            "a = 1\r\na ?= 2",
+            "a = 1\r\n// bconf-ignore lint.already-set\r\na ?= 2",
+        ],
         [
             "lint.no-fallback",
             `a = [\n    (${UNKNOWN} => 1)\n]`,

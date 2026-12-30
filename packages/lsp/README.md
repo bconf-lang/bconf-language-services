@@ -39,23 +39,20 @@ in only one of the branches is an error too, because it fails as soon as that br
 | Rule                        | Reported as | What it reports                                                                                                        |
 | --------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------- |
 | `lint.already-set`          | `warning`   | A `?=` that does nothing, or a `=` for a key that is set already and whose first value is not used or has another type |
-| `lint.shadowed-variable`    | `warning`   | A variable in a block that is never used, and does not change the one with the same name outside of the block          |
 | `lint.changed-export`       | `warning`   | A variable that changes after `@export`, which exports the value that it had until then                                |
 | `lint.unused-variable`      | `warning`   | A variable that is never read or exported                                                                              |
 | `lint.possibly-missing`     | `warning`   | Something that is read, but does not exist in every case, such as a key that only one branch has                       |
 | `lint.no-fallback`          | `warning`   | A resolver in which every branch has a condition, so that it fails if none is met                                      |
 | `lint.variable-in-text`     | `warning`   | A string with the name of a variable instead of its value, such as `"Hello $name"` or `'Hello ${$name}'`               |
 | `lint.impossible-condition` | `warning`   | An `eq()` that is always `false`, because the types are different, as in `eq(env("PORT"), 80)`                         |
-| `lint.variables-only`       | `warning`   | A block that has variables but no keys, so that its value is an empty block                                            |
 | `lint.unreachable-branch`   | `warning`   | A branch after one without a condition, or with the same condition as one before it                                    |
-| `lint.no-effect`            | `warning`   | A statement that does nothing, such as `$port = $port` or `...{}`                                                      |
 | `lint.deprecated`           | `warning`   | A key, value or function that its type or declaration says should no longer be used                                    |
 
 `lint` changes what the problems of a rule are reported as: `error`, `warning`, `info`, `hint` or `off`.
 `all` is for the rules that are not listed, so `{ "lint": { "all": "off" } }` turns off all of them.
 
 ```json
-{ "lint": { "lint.already-set": "error", "lint.variables-only": "off" } }
+{ "lint": { "lint.already-set": "error", "lint.no-fallback": "off" } }
 ```
 
 Set it in the initialization options of your editor, or in its settings under `bconf`, like the option for

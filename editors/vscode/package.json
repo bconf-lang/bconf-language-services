@@ -122,7 +122,7 @@
                                 "error"
                             ],
                             "default": "warning",
-                            "markdownDescription": "A key or variable that is set again for nothing or for another type: a `?=` after `port = 80`, a `port = 81` before anything uses the first value, or a `port = { http = 80 }`."
+                            "markdownDescription": "A key or variable that is set again for nothing or for another type: a `?=` after `port = 80`, a `port = 81` before anything uses the first value, a `port = { http = 80 }`, or a `$port = $port`."
                         },
                         "lint.changed-export": {
                             "type": "string",
@@ -160,18 +160,6 @@
                             "default": "warning",
                             "markdownDescription": "An `eq()` that is always `false`, because its arguments have different types, as in `eq(env(\"PORT\"), 80)`, or are blocks or arrays."
                         },
-                        "lint.no-effect": {
-                            "type": "string",
-                            "enum": [
-                                "off",
-                                "hint",
-                                "info",
-                                "warning",
-                                "error"
-                            ],
-                            "default": "warning",
-                            "markdownDescription": "A statement that does nothing, such as `$port = $port` in the block that has `$port`, or `...{}`."
-                        },
                         "lint.no-fallback": {
                             "type": "string",
                             "enum": [
@@ -183,18 +171,6 @@
                             ],
                             "default": "warning",
                             "markdownDescription": "A resolver in which every branch has a condition, so that it fails if none of them is met."
-                        },
-                        "lint.shadowed-variable": {
-                            "type": "string",
-                            "enum": [
-                                "off",
-                                "hint",
-                                "info",
-                                "warning",
-                                "error"
-                            ],
-                            "default": "warning",
-                            "markdownDescription": "A variable that is set in a block but never used there, while there is one with the same name outside of the block. That one does not change, as in `$debug = false` and `server = { $debug = true }`."
                         },
                         "lint.possibly-missing": {
                             "type": "string",
@@ -230,7 +206,7 @@
                                 "error"
                             ],
                             "default": "warning",
-                            "markdownDescription": "A variable that is never read or exported."
+                            "markdownDescription": "A variable that is never read or exported. One in a block does not change the one with the same name outside of it, as in `$debug = false` and `server = { $debug = true }`."
                         },
                         "lint.variable-in-text": {
                             "type": "string",
@@ -243,18 +219,6 @@
                             ],
                             "default": "warning",
                             "markdownDescription": "A string that has the name of a variable, but not its value, such as `\"Hello $name\"` instead of `\"Hello ${$name}\"`, or `${$name}` in single quotes."
-                        },
-                        "lint.variables-only": {
-                            "type": "string",
-                            "enum": [
-                                "off",
-                                "hint",
-                                "info",
-                                "warning",
-                                "error"
-                            ],
-                            "default": "warning",
-                            "markdownDescription": "A block that has variables but no keys, so that its value is an empty block. Variables that are read from outside of it, as in `$ports.$http`, are fine."
                         }
                     },
                     "default": {},
