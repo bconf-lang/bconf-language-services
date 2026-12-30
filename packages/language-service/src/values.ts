@@ -54,6 +54,8 @@ export type Branch = {
     value: Expression;
     /** The condition that decides it, if there is only one other branch. */
     otherwise: Expression | undefined;
+    /** When it is used, if the resolver is evaluated. */
+    when: Condition;
 };
 
 /** One of the values that something can be. */

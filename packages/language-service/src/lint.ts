@@ -19,6 +19,7 @@ import type {
     Range,
     RelatedPlace,
     SyntaxNode,
+    UncertainRead,
     Value,
     Variable,
 } from "./types.ts";
@@ -423,6 +424,23 @@ export const LINT_RULES: Readonly<Record<LintCode, LintRule>> = {
             }),
     },
 
+    "lint.possibly-missing": {
+        severity: "warning",
+        description:
+            "A key, variable or item that is read, but does not exist in every case, such as `$config.tls` if only one branch of `$config` has `tls`. The document fails if it does not exist.",
+        check: (analysis) =>
+            analysis.uncertainReads.map((read) => ({
+                reason: describeUncertain(read),
+                range: read.range,
+                related: read.branches.map(({ file, range }): RelatedPlace => ({
+                    reason:
+                        read.kinds.length === 0 ? "It does not exist here" : "It has no keys here",
+                    range,
+                    ...(file !== analysis.file && { file }),
+                })),
+            })),
+    },
+
     "lint.unreachable-branch": {
         severity: "hint",
         description:
@@ -798,4 +816,19 @@ function firstLine({ source }: Analysis, node: Node): Range {
     const { from, to } = rangeOf(node);
     const [line = ""] = source.slice(from, to).split(/\r?\n/, 1);
     return { from, to: from + line.length };
+}
+
+function describeUncertain({ segment, owner, kinds, condition }: UncertainRead): string {
+    const name =
+        segment.type === "index"
+            ? `Item ${quote(segment.index)}`
+            : `${segment.type === "key" ? "Key" : "Variable"} ${quote(segment.name)}`;
+    const value = owner === undefined ? "The value" : quote(owner);
+    const when =
+        condition && `if ${quote(condition.text)} is ${condition.isMet ? "true" : "false"}`;
+    if (kinds.length === 0) {
+        return when === undefined ? `${name} may not exist` : `${name} does not exist ${when}`;
+    }
+    const found = describeKinds(kinds).replace("null", "`null`");
+    return when === undefined ? `${value} may be ${found}` : `${value} is ${found} ${when}`;
 }

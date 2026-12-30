@@ -45,6 +45,7 @@ in only one of the branches is an error too, because it fails as soon as that br
 | `lint.unused-variable`      | `warning`   | A variable that is never read or exported                                                                            |
 | `lint.variable-in-text`     | `warning`   | A string with the name of a variable instead of its value, such as `"Hello $name"` or `'Hello ${$name}'`             |
 | `lint.impossible-condition` | `warning`   | An `eq()` that is always `false`, because the types are different, as in `eq(env("PORT"), 80)`                       |
+| `lint.possibly-missing`     | `warning`   | Something that is read, but does not exist in every case, such as a key that only one branch has                     |
 | `lint.variables-only`       | `info`      | A block that has variables but no keys, so that its value is an empty block                                          |
 | `lint.unused-default`       | `hint`      | A `?=` that never does anything, because its key is always set before it                                             |
 | `lint.unreachable-branch`   | `hint`      | A branch after one without a condition, or with the same condition as one before it                                  |

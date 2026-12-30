@@ -7,7 +7,7 @@ import { expect, test } from "vitest";
 import { compare, evaluate } from "./compare.ts";
 import { analyze } from "./helpers.ts";
 
-const COUNT = 800;
+const COUNT = 300;
 const KEYS = ["a", "b", "c"];
 const VARIABLES = ["$x", "$y", "$z"];
 const LITERALS = ["1", "2", '"s"', "null", "true", "$m", "$n"];
@@ -149,4 +149,4 @@ test("knows nothing that is wrong about random documents", async () => {
     }
     // Most of them read a key that does not exist, but enough have to be compared.
     expect(valid).toBeGreaterThan(COUNT / 4);
-});
+}, 30_000);

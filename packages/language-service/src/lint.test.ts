@@ -679,6 +679,8 @@ h = { i = "$v"; $v = 2 }
 @export { $v }
 $v = 3
 j = (eq(1, "x") => 1 | 2 | 3)
+k = (eq(env("K"), "1") => { l = 1 } | {})
+m = ref("k.l")
 ...{}`;
     const open = (lint?: LintOptions): Workspace => {
         const workspace = new Workspace(createHost({}), { lint });

@@ -14,6 +14,8 @@ type Test = Extract<Condition, { type: "is" }>;
 const MAX_SIZE = 64;
 /** How many facts are kept, because every branch in another one adds some. */
 const MAX_FACTS = 100;
+/** How many choices, and conditions of each, are tried to find out that something cannot be met. */
+const MAX_TRIES = 5;
 
 export const ALWAYS: Condition = { type: "all", parts: [], size: 0 };
 export const NEVER: Condition = { type: "some", parts: [], size: 0 };
@@ -51,12 +53,14 @@ function combine(type: "all" | "some", parts: readonly Condition[]): Condition {
     const [decisive, neutral] = type === "all" ? [NEVER, ALWAYS] : [ALWAYS, NEVER];
     const flat: Condition[] = [];
     let size = 0;
-    for (const part of parts) {
-        if (part === decisive) {
+    for (const part of parts.flatMap((inner) => (inner.type === type ? inner.parts : [inner]))) {
+        if (part === decisive || flat.some((other) => isOpposite(other, part))) {
             return decisive;
         }
-        flat.push(...(part.type === type ? part.parts : [part]));
-        size += part.type === "is" ? 1 : part.size;
+        if (part !== neutral && !flat.some((other) => isSame(other, part))) {
+            flat.push(part);
+            size += part.type === "is" ? 1 : part.size;
+        }
         if (size > MAX_SIZE) {
             return createCondition();
         }
@@ -67,6 +71,26 @@ function combine(type: "all" | "some", parts: readonly Condition[]): Condition {
         : others.length === 0
           ? first
           : { type, parts: flat, size };
+}
+
+function isSame(left: Condition, right: Condition): boolean {
+    if (left.type !== "is" || right.type !== "is") {
+        return left === right;
+    }
+    return left.id === right.id && left.value === right.value && left.isMet === right.isMet;
+}
+
+/**
+ * @returns Whether one of them is certainly the case if the other one is not, which is not always
+ *   found
+ */
+function isOpposite(left: Condition, right: Condition): boolean {
+    return (
+        left.type === "is" &&
+        right.type === "is" &&
+        left.isMet !== right.isMet &&
+        isSame(left, not(right))
+    );
 }
 
 export function not(condition: Condition): Condition {
@@ -114,10 +138,23 @@ export class Facts {
         if (simple !== "maybe" || (condition.type === "is" && this.#choices.length === 0)) {
             return simple;
         }
-        if (Facts.with(this, condition) === undefined) {
+        const added = Facts.with(this, condition);
+        if (added === undefined || added.#isImpossible()) {
             return "no";
         }
-        return Facts.with(this, not(condition)) === undefined ? "yes" : "maybe";
+        const opposite = Facts.with(this, not(condition));
+        return opposite === undefined || opposite.#isImpossible() ? "yes" : "maybe";
+    }
+
+    /** @returns Whether nothing that a choice leaves open can be the case, as far as it is tried */
+    #isImpossible(): boolean {
+        return this.#choices
+            .slice(0, MAX_TRIES)
+            .some(
+                (parts) =>
+                    parts.length <= MAX_TRIES &&
+                    parts.every((part) => Facts.with(this, part) === undefined),
+            );
     }
 
     #check(condition: Condition): "yes" | "maybe" | "no" {

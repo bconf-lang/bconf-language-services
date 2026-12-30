@@ -45,7 +45,6 @@ import {
     type Budget,
     type Found,
     type PathPart,
-    type ReadValue,
     type Place,
     type Result,
     type Slot,
@@ -83,7 +82,7 @@ export type Module = {
     customCalls: CustomCall[];
     schemas: SchemaRecord[];
     /** The first part of each path that may not exist where it is read. */
-    uncertainReads: UncertainRead[];
+    uncertainReads: UncertainReadRecord[];
     /** Whether a `ref()` reads a path that is not known, so that it can be any key or variable. */
     hasUnknownReads: boolean;
 };
@@ -107,12 +106,14 @@ export type UndefinedName = {
 };
 
 /** A part of a path that does not exist in a case that is known. */
-export type UncertainRead = {
-    node: { start: number };
+export type UncertainReadRecord = {
+    node: { start: number; end?: number };
     segment: Segment;
+    /** What comes before the segment. */
+    owner: Range | undefined;
     absence: Absence;
-    /** What it is read from, or `undefined` if that is not a block or array in some cases. */
-    value: ReadValue;
+    /** What it is read from. */
+    value: View | Unknown;
 };
 
 /** An import, and the file if the status is `loaded`. */

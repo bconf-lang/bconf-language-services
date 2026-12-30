@@ -9,7 +9,7 @@ import { findCall, findFunction } from "./functions.ts";
 import { findIgnoreComments, lint } from "./lint.ts";
 import { collectImports, findHidden } from "./problems.ts";
 import { explainNames } from "./suggest.ts";
-import { OccurrenceRecord, ViewInfo, find, present } from "./present.ts";
+import { OccurrenceRecord, ViewInfo, find, present, presentUncertainRead } from "./present.ts";
 import { findOccurrences } from "./references.ts";
 import type { Module, Scope } from "./state.ts";
 import { rangeOf } from "./syntax.ts";
@@ -42,6 +42,7 @@ import type {
     SyntaxNode,
     Trace,
     TypeInfo,
+    UncertainRead,
     Value,
     Variable,
     VisibleVariable,
@@ -57,6 +58,7 @@ export class FileAnalysis implements Analysis {
     #documentProblems: readonly Problem[] | undefined;
     #isHidden: ((name: string) => boolean) | undefined;
     #lintOptions: LintOptions;
+    #uncertainReads: readonly UncertainRead[] | undefined;
     #tracer = new Tracer();
 
     constructor(module: Module, lintOptions: LintOptions) {
@@ -90,6 +92,13 @@ export class FileAnalysis implements Analysis {
 
     get resolvers(): readonly Resolver[] {
         return this.module.resolvers;
+    }
+
+    get uncertainReads(): readonly UncertainRead[] {
+        this.#uncertainReads ??= this.module.uncertainReads.map((record) =>
+            presentUncertainRead(this.module, record),
+        );
+        return this.#uncertainReads;
     }
 
     get file(): string {

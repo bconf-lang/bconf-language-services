@@ -36,7 +36,7 @@ import {
     type Frame,
     type Module,
     type Scope,
-    type UncertainRead,
+    type UncertainReadRecord,
     type VariableRecord,
 } from "./state.ts";
 import { formatPath, parseKeyPath, quote, rangeOf, type Syntax } from "./syntax.ts";
@@ -466,8 +466,9 @@ export class Evaluation {
                 isTaken === "yes" ? path : undefined,
             );
             if (isTaken !== "no") {
-                const branches = [describeBranch(this.module, node, branch)];
-                candidates.push({ ...result, when: all(...missed, when), branches });
+                const isUsed = all(...missed, when);
+                const branches = [describeBranch(this.module, node, branch, isUsed)];
+                candidates.push({ ...result, when: isUsed, branches });
             }
             missed.push(not(when));
             facts = Facts.assume(facts, not(when));
@@ -550,7 +551,7 @@ export class Evaluation {
         const start = this.state.view(container);
         const segments = knownSegments(parts);
         let current: ReadValue = given(start, facts);
-        let uncertain: UncertainRead | undefined;
+        let uncertain: UncertainReadRecord | undefined;
         let variable: VariableRecord | undefined;
         let isValid = true;
         for (const [index, part] of parts.entries()) {
@@ -574,7 +575,12 @@ export class Evaluation {
                     this.reporter.missing(view as View, segment, node, frame);
                     isValid = false;
                 } else if (exists === "maybe" && absence !== undefined) {
-                    uncertain ??= { node, segment, absence, value: whole };
+                    const before = parts[index - 1];
+                    const owner = before && {
+                        from: (parts[0] as PathPart).node.start,
+                        to: rangeOf(before.node).to,
+                    };
+                    uncertain ??= { node, segment, owner, absence, value: whole };
                 }
                 variable = slot?.variable;
                 current = given(value, facts);
@@ -602,8 +608,11 @@ export class Evaluation {
             : { value: ANYTHING };
     }
 
-    #keepUncertain({ uncertain }: PathResult, { isReached, isSilent = false }: Frame): void {
-        if (uncertain !== undefined && isReached !== "no" && !isSilent) {
+    #keepUncertain(
+        { uncertain }: PathResult,
+        { isReached, isSilent = false, isType }: Frame,
+    ): void {
+        if (uncertain !== undefined && isReached !== "no" && !isSilent && !isType) {
             this.module.uncertainReads.push(uncertain);
         }
     }
@@ -723,12 +732,12 @@ export class Evaluation {
             return { value: ANYTHING };
         }
         const { uncertain } = result;
-        this.#keepUncertain(
-            uncertain && !hasPlace
-                ? { ...result, uncertain: { ...uncertain, node: arg ?? node } }
-                : result,
-            frame,
-        );
+        if (uncertain !== undefined && !hasPlace) {
+            // Nothing in the text is where it seems to be.
+            uncertain.node = arg ?? node;
+            uncertain.owner = undefined;
+        }
+        this.#keepUncertain(result, frame);
         return result;
     }
 
@@ -826,7 +835,7 @@ type Literal = "null" | "int" | "boolean" | "float" | "badExpression";
 type PathResult = Result & {
     variable?: VariableRecord | undefined;
     /** The first part of the path that may not exist. */
-    uncertain?: UncertainRead | undefined;
+    uncertain?: UncertainReadRecord | undefined;
 };
 
 function decideAlone(condition: Condition): Existence {
@@ -837,10 +846,11 @@ function describeBranch(
     module: Module,
     { branches }: ResolverNode,
     { condition, value }: ResolverNode["branches"][number],
+    when: Condition,
 ): Branch {
     const [first] = branches;
     const isOther = condition === undefined && branches.length === 2;
-    return { module, condition, value, otherwise: isOther ? first?.condition : undefined };
+    return { module, condition, value, otherwise: isOther ? first?.condition : undefined, when };
 }
 
 /** @returns The segments before the first one that is not known */

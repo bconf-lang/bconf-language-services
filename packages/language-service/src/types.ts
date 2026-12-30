@@ -85,6 +85,7 @@ export type LintCode =
     | "lint.variable-in-text"
     | "lint.impossible-condition"
     | "lint.unreachable-branch"
+    | "lint.possibly-missing"
     | "lint.no-effect";
 
 /**
@@ -234,7 +235,7 @@ export type ShapeBranch = {
     /** Whether the condition has to be met. It is the one of the other branch if not. */
     isMet: boolean;
     file: string;
-    /** Where the value of the branch is. */
+    /** The first line of the value of the branch. */
     range: Range;
 };
 
@@ -431,6 +432,24 @@ export interface Resolver {
     readonly node: ResolverNode;
     /** Whether it is evaluated. */
     readonly isReached: Existence;
+}
+
+/**
+ * A part of a path that is read, but does not exist in a case that the document describes. The
+ * document fails then. There is only one for each path, because nothing after it is read.
+ */
+export interface UncertainRead {
+    /** The part of the path. */
+    readonly range: Range;
+    readonly segment: Segment;
+    /** What comes before it, as it is written. */
+    readonly owner: string | undefined;
+    /** What the value before it can be that has no keys or items, such as `null`. */
+    readonly kinds: readonly Kind[];
+    /** The condition that decides it, if there is only one, and whether it is missing if it is met. */
+    readonly condition: { text: string; isMet: boolean } | undefined;
+    /** The branches that do not have it. */
+    readonly branches: readonly ShapeBranch[];
 }
 
 /** A name that can be used at a position. It may not exist if a condition decides that. */
@@ -641,6 +660,8 @@ export interface Analysis {
     readonly blocks: readonly Block[];
     /** In the order in which they are evaluated. */
     readonly resolvers: readonly Resolver[];
+    /** In a part that is never evaluated, or in an argument of `defined()`, there are none. */
+    readonly uncertainReads: readonly UncertainRead[];
     readonly imports: readonly Import[];
     readonly calls: readonly Call[];
     /** Every `@declare` in the file and in the files that it imports. */

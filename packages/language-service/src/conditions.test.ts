@@ -82,9 +82,9 @@ describe("reading a value that depends on a condition", () => {
         ["a key of one", `${CONFIGS}a = $config.host`, '"a"'],
         ["an item of one", `$x = (${A} => [1] | [2, 3])\na = $x[1]`, "3"],
         ["a key of what can be null", `$x = (${A} => null | { p = 1 })\na = $x.p`, "1"],
-    ])("allows %s, because the condition can say that it is there", async (_, source, expected) => {
+    ])("knows the value of %s if it is there", async (_, source, expected) => {
         const analysis = await analyze(source);
-        expect(listProblems(analysis)).toEqual([]);
+        expect(analysis.problems.map(({ code }) => code)).toEqual(["lint.possibly-missing"]);
         expect(read(analysis, "a")).toBe(expected);
         expect(await countValid(source, analysis)).toBe(2);
     });
@@ -114,10 +114,11 @@ describe("reading a value that depends on a condition", () => {
         expect(await countValid(source, analysis, FILES)).toBe(0);
     });
 
-    test("does not report a key while one of them is not known", async () => {
+    test("only warns about a key while one of them is not known", async () => {
         expect(listProblems(await analyze(`$x = (x() => y() | { p = 1 })\na = $x.q`))).toEqual([
             "warning eval.unknown-modifier x",
             "warning eval.unknown-modifier y",
+            "warning lint.possibly-missing q",
         ]);
     });
 
@@ -191,6 +192,85 @@ describe("names of a block that depends on a condition", () => {
         const source = `x = (${A} => { $v = 1 } | { $v = 2 })\na = ref("x.$v")`;
         const { variables } = await analyze(source);
         expect(variables.map(({ isRead }) => isRead)).toEqual([true, true]);
+    });
+});
+
+describe("something that may not exist", () => {
+    const TLS = `$prod = ${A}
+$config = ($prod => { host = "a"; tls = 1 } | { host = "b" })
+$maybe = ($prod => null | { p = 1 })
+`;
+
+    test.each([
+        ["a key", "a = $config.tls", "tls", "Key `tls` does not exist if `$prod` is false"],
+        [
+            "a key of a changed copy",
+            "$config.x = 1\na = $config.tls",
+            "tls",
+            "Key `tls` does not exist if `$prod` is false",
+        ],
+        [
+            "a key that a spread may add",
+            "b = { ...($prod => {} | { c = 1 }) }\na = ref('b.c')",
+            "c",
+            "Key `c` does not exist if `$prod` is true",
+        ],
+        [
+            "a key in another condition",
+            `a = (${B} => $config.tls | 1)`,
+            "tls",
+            "Key `tls` does not exist if `$prod` is false",
+        ],
+        [
+            "a key in the wrong branch of another condition",
+            `$b = (${B} => $config | { tls = 2 })\na = $b.tls`,
+            "tls",
+            "Key `tls` may not exist",
+        ],
+        ["what can be null", "a = $maybe.p", "p", "`$maybe` is `null` if `$prod` is true"],
+        [
+            "an item",
+            "$items = ($prod => [1, 2] | [1])\na = $items[1]",
+            "[1]",
+            "Item `1` does not exist if `$prod` is false",
+        ],
+        [
+            "a variable",
+            "$b = ($prod => { $x = 1 } | {})\na = $b.$x",
+            "$x",
+            "Variable `$x` does not exist if `$prod` is false",
+        ],
+    ])("warns about %s", async (_, statements, marked, reason) => {
+        const source = TLS + statements;
+        const analysis = await analyze(source);
+        const found = analysis.problems.filter(({ code }) => code === "lint.possibly-missing");
+        expect(found.map((problem) => problem.reason)).toEqual([reason]);
+        const { range, related, severity } = found[0]!;
+        expect(source.slice(range.from, range.to)).toBe(marked);
+        expect(related).toHaveLength(1);
+        expect(severity).toBe("warning");
+        await countValid(source, analysis);
+    });
+
+    test.each([
+        ["in the same condition", "a = ($prod => $config.tls | 1)"],
+        ["in the opposite one", "a = (not($prod) => 1 | $config.tls)"],
+        ["in a condition with more", `a = (all($prod, ${B}) => $config.tls | 1)`],
+        ["after defined()", 'c = $config\na = (defined("c.tls") => ref("c.tls") | 1)'],
+        ["after defined() with a variable", 'a = (defined("$config.tls") => $config.tls | 1)'],
+        ["after a default", "$config.tls ?= 2\na = $config.tls"],
+        ["in defined()", 'c = $config\na = defined("c.tls")'],
+        ["after comparing with null", "a = (eq($maybe, null) => 1 | $maybe.p)"],
+        ["in every branch", "a = $config.host"],
+        ["of a block that is not known", "$x = x()\na = $x.p"],
+        [
+            "in the condition of a block",
+            "a = ($prod => { b = $config.tls; c = { d = $config.tls } } | 1)",
+        ],
+    ])("does not warn about a key %s", async (_, statements) => {
+        const analysis = await analyze(TLS + statements);
+        expect(analysis.uncertainReads).toEqual([]);
+        await countValid(TLS + statements, analysis);
     });
 });
 

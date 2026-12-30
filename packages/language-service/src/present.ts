@@ -3,8 +3,8 @@
 
 import { FloatValue } from "bconfjs";
 import { Facts, all, not, type Condition } from "./conditions.ts";
-import type { VariableRecord } from "./state.ts";
-import { rangeOf } from "./syntax.ts";
+import type { Module, UncertainReadRecord, VariableRecord } from "./state.ts";
+import { rangeOf, shorten } from "./syntax.ts";
 import { TypeData } from "./type-info.ts";
 import type {
     ArrayInfo,
@@ -19,6 +19,7 @@ import type {
     Shape,
     ShapeBranch,
     TypeInfo,
+    UncertainRead,
     Value,
 } from "./types.ts";
 import {
@@ -26,10 +27,12 @@ import {
     Container,
     Unknown,
     View,
+    canBe,
     findAssigned,
     findDefinitions,
     given,
     isComplete,
+    kindsOf,
     lastWrites,
     namesIn,
     resolvePlace,
@@ -336,13 +339,42 @@ function canBeMet(when: Condition, facts: Facts | undefined): boolean {
 const MAX_CONDITION = 60;
 
 function presentBranch({ module, condition, otherwise, value }: Branch): ShapeBranch {
-    const { file, syntax } = module;
     const node = condition ?? otherwise;
-    let text: string | undefined;
-    if (node !== undefined) {
-        const { from, to } = rangeOf(node);
-        text = syntax.source.slice(from, to).replaceAll(/\s+/g, " ");
-        text = text.length > MAX_CONDITION ? `${text.slice(0, MAX_CONDITION - 1)}…` : text;
-    }
-    return { condition: text, isMet: condition !== undefined, file, range: rangeOf(value) };
+    return {
+        condition: node && writtenText(module, rangeOf(node)),
+        isMet: condition !== undefined,
+        file: module.file,
+        range: shorten(value, module.syntax.source),
+    };
+}
+
+/** @returns What is written there, in one line that is not too long */
+function writtenText({ syntax }: Module, { from, to }: Range): string {
+    const text = syntax.source.slice(from, to).replaceAll(/\s+/g, " ");
+    return text.length > MAX_CONDITION ? `${text.slice(0, MAX_CONDITION - 1)}…` : text;
+}
+
+export function presentUncertainRead(module: Module, record: UncertainReadRecord): UncertainRead {
+    const { node, segment, owner, absence, value } = record;
+    const { when, isExact, branches } = absence;
+    const [branch, ...others] = branches;
+    const shown = branches.map(presentBranch);
+    const { condition: text, isMet = true } = shown[0] ?? {};
+    // It would not be the whole truth if something else decides it too, such as another branch.
+    const isOnly =
+        others.length === 0 &&
+        isExact &&
+        text !== undefined &&
+        JSON.stringify(branch?.when) === JSON.stringify(when);
+    const kind = segment.type === "index" ? "array" : "block";
+    const parts = value instanceof Unknown ? (value.choice?.parts ?? []) : [];
+    const kinds = parts.flatMap((part) => (canBe(part.value, [kind]) ? [] : kindsOf(part.value)));
+    return {
+        range: rangeOf(node),
+        segment,
+        owner: owner && writtenText(module, owner),
+        kinds: [...new Set(kinds)],
+        condition: isOnly ? { text, isMet } : undefined,
+        branches: shown,
+    };
 }

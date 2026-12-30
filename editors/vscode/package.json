@@ -196,6 +196,18 @@
                             "default": "warning",
                             "markdownDescription": "A key or variable that is assigned a value of a different type, such as `port = 80` and later `port = { http = 80 }`."
                         },
+                        "lint.possibly-missing": {
+                            "type": "string",
+                            "enum": [
+                                "off",
+                                "hint",
+                                "info",
+                                "warning",
+                                "error"
+                            ],
+                            "default": "warning",
+                            "markdownDescription": "A key, variable or item that is read, but does not exist in every case, such as `$config.tls` if only one branch of `$config` has `tls`. The document fails if it does not exist."
+                        },
                         "lint.unreachable-branch": {
                             "type": "string",
                             "enum": [
