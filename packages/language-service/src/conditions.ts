@@ -80,10 +80,7 @@ function isSame(left: Condition, right: Condition): boolean {
     return left.id === right.id && left.value === right.value && left.isMet === right.isMet;
 }
 
-/**
- * @returns Whether one of them is certainly the case if the other one is not, which is not always
- *   found
- */
+/** @returns Whether exactly one of them is met. Only simple conditions are compared. */
 function isOpposite(left: Condition, right: Condition): boolean {
     return (
         left.type === "is" &&
