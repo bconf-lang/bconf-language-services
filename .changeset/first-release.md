@@ -2,7 +2,7 @@
 "@bconf/language-service": minor
 "@bconf/linter": minor
 "@bconf/lsp": minor
-"bconf": minor
+"bconf-vscode": minor
 ---
 
 First release

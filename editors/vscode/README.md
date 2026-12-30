@@ -117,7 +117,7 @@ To build it from the root of the repository and install it:
 
 ```sh
 pnpm install
-pnpm --filter bconf run package
+pnpm --filter bconf-vscode run package
 code --install-extension editors/vscode/bconf.vsix
 ```
 

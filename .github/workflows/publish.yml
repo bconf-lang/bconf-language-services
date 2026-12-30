@@ -136,7 +136,7 @@ jobs:
                   node-version-file: package.json
 
             - name: Install dependencies
-              run: pnpm install --frozen-lockfile --ignore-scripts --filter bconf
+              run: pnpm install --frozen-lockfile --ignore-scripts --filter bconf-vscode
 
             - name: Download the extension
               uses: actions/download-artifact@v8

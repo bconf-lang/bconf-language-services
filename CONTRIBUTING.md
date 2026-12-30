@@ -16,7 +16,7 @@ machine.
 
 ## Editor extensions
 
-`pnpm --filter bconf run package` makes `editors/vscode/bconf.vsix`, which VS Code can install with
+`pnpm --filter bconf-vscode run package` makes `editors/vscode/bconf.vsix`, which VS Code can install with
 **Extensions: Install from VSIX...**. To see a change of the server in VS Code, make the package again,
 or run `pnpm --filter @bconf/lsp build` and point the `bconf.server.path` setting at
 `packages/lsp/dist/main.js`.
@@ -28,7 +28,7 @@ affected and whether that is a patch, a minor or a major version, and writes a f
 commit with the change. This is best done last, and the file can still be edited until the release.
 
 - Before 1.0, a minor version is for what can break something, and a patch for everything else.
-- Name the extension, `bconf`, as well if somebody would notice it in VS Code. Only what names it is in its
+- Name the extension, `bconf-vscode`, as well if somebody would notice it in VS Code. Only what names it is in its
   release notes.
 - Packages that use the changed one don't have to be named. They get a new version if they need one.
 

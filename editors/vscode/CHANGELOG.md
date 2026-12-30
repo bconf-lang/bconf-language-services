@@ -1,1 +1,1 @@
-# bconf
+# bconf-vscode

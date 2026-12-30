@@ -120,7 +120,7 @@ function packageFolder(id: string): string | undefined {
         folder = dirname(folder);
     }
     const { name } = readPackage(folder);
-    return name === "bconf" || name?.startsWith("@bconf/") ? undefined : folder;
+    return name === "bconf-vscode" || name?.startsWith("@bconf/") ? undefined : folder;
 }
 
 /** Where Node.js would find a dependency of the package in a folder. */

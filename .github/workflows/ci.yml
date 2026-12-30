@@ -222,7 +222,7 @@ jobs:
               run: pnpm install --frozen-lockfile
 
             - name: Build the extension
-              run: pnpm --filter bconf run package
+              run: pnpm --filter bconf-vscode run package
 
             - name: Upload the extension
               uses: actions/upload-artifact@v7
