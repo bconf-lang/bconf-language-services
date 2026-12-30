@@ -298,11 +298,6 @@ const CLOSING: Partial<Record<Token["type"], string>> = {
     LeftParen: ")",
 };
 
-/** Finds every syntax error in a document, in source order. */
-export function findSyntaxProblems(source: string): Problem[] {
-    return [...new Syntax(source).problems];
-}
-
 function toProblems(diagnostics: readonly Diagnostic[], tokens: readonly Token[]): Problem[] {
     if (diagnostics.length === 0) {
         return [];

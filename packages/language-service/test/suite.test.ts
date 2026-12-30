@@ -2,6 +2,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { BconfError } from "bconfjs/core";
 import { describe, expect, test } from "vitest";
 import type { TypeInfo, Value } from "@bconf/language-service";
+import { writeType } from "@bconf/language-service/editor";
 import { compare, evaluate } from "./compare.ts";
 import { analyze, listProblems } from "./helpers.ts";
 
@@ -64,11 +65,13 @@ test("types are written so that they can be read again", async () => {
     const found = await Promise.all(
         cases.map(async ({ input, setup }) => typesIn((await analyze(input, setup?.files)).root)),
     );
-    const types = found.flat().filter((type) => type.isComplete && !String(type).includes("..."));
+    const types = found
+        .flat()
+        .filter((type) => type.isComplete && !writeType(type).includes("..."));
     expect(types.length).toBeGreaterThan(100);
     const read = await Promise.all(
         types.map(async (type) => {
-            const { problems, root } = await analyze(`a = @type ${String(type)}`);
+            const { problems, root } = await analyze(`a = @type ${writeType(type)}`);
             return [problems.map(({ reason }) => reason), typesIn(root)[0]?.data];
         }),
     );

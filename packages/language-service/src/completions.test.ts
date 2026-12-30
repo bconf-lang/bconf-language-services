@@ -10,6 +10,7 @@ import {
     summarizeValue,
     writeEntry,
     writeSignature,
+    writeType,
     writeValue,
     type Completion,
 } from "@bconf/language-service/editor";
@@ -33,7 +34,7 @@ const SCHEMA = `@schema {
 }
 `;
 
-describe("completionsAt", () => {
+describe("findCompletionsAt", () => {
     test("says what is known about a key, with the required ones first", async () => {
         const items = await complete(`${SCHEMA}‸`);
         const keys = items.filter(({ kind }) => kind === "key");
@@ -50,7 +51,7 @@ describe("completionsAt", () => {
             isDeprecated: true,
             description: "Where it *listens*",
         });
-        expect(String(keys[0]?.type)).toBe("int");
+        expect(writeType(keys[0]!.type!)).toBe("int");
         expect(keys[1]?.insert).toBe('"log level"');
     });
 

@@ -115,7 +115,7 @@ async function loadProject(
     definitions: readonly Location[],
     analyses: Map<string, Analysis>,
 ): Promise<void> {
-    const sources = await snapshot.list();
+    const sources = await snapshot.readFiles();
     // A file has nothing to do with the others unless it imports one or is imported. The name of a key
     // can be written in several ways, but the one of a variable cannot.
     const queue = sources
@@ -364,7 +364,7 @@ async function findConflict(
     name: Name,
 ): Promise<Location | undefined> {
     const edited = new Map(files.map((file) => [file.file, file]));
-    const after = snapshot.with(
+    const after = snapshot.withSources(
         new Map(files.map(({ file, source, edits }) => [file, applyEdits(source, edits)])),
     );
     const groups = new NameGroups();

@@ -364,8 +364,8 @@ export class Workspace {
 }
 
 /**
- * All files as they are at one moment. It is only used for one search, because a project can have
- * many files that nobody needs afterwards.
+ * All files as they are at one moment, to look for something in them. Do not keep it afterwards,
+ * because a project can have many files.
  */
 export class Snapshot {
     #host: FileHost;
@@ -395,7 +395,7 @@ export class Snapshot {
     }
 
     /** @returns The files of the project and the ones that are open, with their text */
-    async list(): Promise<[file: string, source: string][]> {
+    async readFiles(): Promise<[file: string, source: string][]> {
         let listed: readonly string[] = [];
         try {
             listed = (await this.#host.list?.()) ?? [];
@@ -418,7 +418,10 @@ export class Snapshot {
         });
     }
 
-    /** Whether a rename can change it. */
+    /**
+     * Whether it belongs to the project. If the host has no `isInProject()`, only the files that
+     * are open and the ones that `readFiles()` found do.
+     */
     isEditable(file: string): boolean {
         return (
             !isRemoteUrl(file) &&
@@ -427,7 +430,7 @@ export class Snapshot {
     }
 
     /** @returns The same files, but with another text for some of them */
-    with(sources: ReadonlyMap<string, string>): Snapshot {
+    withSources(sources: ReadonlyMap<string, string>): Snapshot {
         return new Snapshot(this.#host, new Map([...this.#open, ...sources]), this.#results);
     }
 

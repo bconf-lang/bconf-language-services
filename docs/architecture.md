@@ -55,27 +55,31 @@ workspace.ts  which files there are, and what is kept
                                ├─ state.ts         what is kept about a file, and how statements change it
                                └─ values.ts        blocks and arrays, and reading them at any time
 
-type-info.ts  what a type is, the built-in ones, and writing them
+type-info.ts  what a type is, and the built-in ones
 type-data.ts  turns values into data for bconfjs, and types into data and back
 schema.ts     compares values with types
 locate.ts     finds the text that a part of a value comes from
-expected.ts   which types there are for a position, for completion and hover
-
-references.ts finds every use of a name, in one file or in the whole project
-rename.ts     what to change for a new name, and whether that would change what a file means
-
+expected.ts   which types there are for a position
+names.ts      which parts of a document are the same name
+brackets.ts   which brackets and quotes are open or belong together, from the tokens
+write.ts      values, types and signatures as text, and the wording of messages
 suggest.ts    what somebody may have meant with a name that does not exist
 fixes.ts      the changes to the text that quick fixes make
-
-completions.ts  what can be written at a position
-functions.ts    which function a position is at, and which argument it is in
-brackets.ts     which brackets and quotes are open or belong together, from the tokens
-write.ts        values, types and signatures as text
-
-utils.ts      what tools such as the linter use to write messages and fixes
-
-remote.ts     downloads the remote files that were allowed, for a tool that wants that
 ```
+
+Each path that can be imported is for one thing:
+
+| Path      | File        | What it is for                                                               |
+| --------- | ----------- | ---------------------------------------------------------------------------- |
+| the root  | `index.ts`  | What documents mean: `Workspace`, and the `Analysis` of each file            |
+| `/editor` | `editor.ts` | What an editor shows and does: completion, renaming, and writing for a hover |
+| `/remote` | `remote.ts` | Downloading the remote files that were allowed, for a tool that wants that   |
+| `/utils`  | `utils.ts`  | What tools such as the linter use to write messages and fixes                |
+
+`completions.ts` (what can be written at a position, and which function and argument it is in) and
+`references.ts` (finding and renaming a name in the whole project) are only for editors. They use an
+`Analysis` or a `Workspace`, and nothing that evaluates a document can import them. `pnpm lint` checks this,
+and that no files import each other in a circle.
 
 Completion and argument help read the tokens as well, because text that is being written often has no
 useful syntax tree.
@@ -159,7 +163,7 @@ There can be more than one of the `definitions`, because a resolver can result i
 `NameGroups` puts them together, and everything in one group is the
 same name.
 
-`Workspace.references()` and `rename()` use a `Snapshot`, which has its own workspace that reads every file
+`findReferences()` and `findRenameEdits()` use a `Snapshot` of the workspace, which has its own workspace that reads every file
 once and is thrown away afterwards. So nothing can change on the way, and the files of a large project are
 not kept. `FileHost.list()` says which files there are. Only the ones with an `@import` are evaluated, and
 none if no other file can use the name.
@@ -185,6 +189,8 @@ somebody who renames something has to check that anyway.
 
 ### Adding to it
 
+- The root only says what a document means. If something new is only for editors or for writing messages, it
+  belongs in `/editor` or `/utils`, as a function that takes an `Analysis`.
 - Something that needs names or values, such as completion, only needs `Analysis`. Its `occurrences` are
   every part of every path in the document, with the variable, the definitions and the value of each one.
 - Directives are in the `DIRECTIVES` map in `directives.ts`. A directive gets its unevaluated
@@ -197,7 +203,7 @@ somebody who renames something has to check that anyway.
 - A problem goes through `Reporter`, which knows whether the statement is evaluated at all.
 - The `reason` of a problem is short and says one thing: what is wrong, not where it is or what to do.
   It is in sentence case without a full stop, with names, types and values in backticks, such as
-  ``Expected `int`, found `"x"` ``. The helpers for that are in `problems.ts`. What somebody could do is
+  ``Expected `int`, found `"x"` ``. The helpers for that are in `write.ts`. What somebody could do is
   in `fixes`, as text to change, and `advice` is only for what was probably meant. Each tool decides
   whether it shows them. The server does, after the reason.
 - Names are only compared for the document that somebody asks for, and not for its imports. A test

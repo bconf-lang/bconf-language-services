@@ -9,7 +9,7 @@ import type { Evaluation } from "./evaluate.ts";
 import { partAt } from "./locate.ts";
 import type { Frame } from "./state.ts";
 import { quoteForMessage } from "./syntax.ts";
-import { KINDS, writeData } from "./type-info.ts";
+import { KINDS } from "./type-info.ts";
 import type { Kind, Parameter, ProblemCode, Signature } from "./types.ts";
 import {
     ANYTHING,
@@ -31,8 +31,8 @@ import {
     lookup,
     namesIn,
     narrow,
-    type Origin,
     placeIn,
+    type Origin,
     type Alternative,
     type Budget,
     type Primitive,
@@ -40,7 +40,7 @@ import {
     type StatementRef,
     type Result,
 } from "./values.ts";
-import { expected, quoteWritten, writeFound, writeKinds, wrongCount } from "./write.ts";
+import { expected, quoteWritten, writeFound, writeKinds, wrongCount, writeData } from "./write.ts";
 
 const NUMBER: readonly Kind[] = ["int", "float"];
 

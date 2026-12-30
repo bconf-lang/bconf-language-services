@@ -1,0 +1,46 @@
+import { expect, test } from "vitest";
+import * as root from "@bconf/language-service";
+import * as editor from "@bconf/language-service/editor";
+import * as remote from "@bconf/language-service/remote";
+import * as utils from "@bconf/language-service/utils";
+
+// The root only says what a document means. Something for editors, downloading or messages belongs in
+// one of the others.
+test("each path only exports what it is for", () => {
+    expect(Object.keys(root).toSorted()).toEqual(["Workspace", "isRemoteUrl", "resolveImport"]);
+    expect(Object.keys(remote).toSorted()).toEqual([
+        "MAX_FILE_SIZE",
+        "RemoteFiles",
+        "normalizeRemoteUrl",
+    ]);
+    expect(Object.keys(utils).toSorted()).toEqual([
+        "BUILTIN_DIRECTIVES",
+        "BUILTIN_MODIFIERS",
+        "createRemovalFix",
+        "findIntendedName",
+        "quoteForMessage",
+        "rangeOf",
+        "writeKeyPath",
+        "writeKinds",
+    ]);
+    expect(Object.keys(editor).toSorted()).toEqual([
+        "applyEdits",
+        "countValueChanges",
+        "findBracketPairs",
+        "findBuiltinTypeAt",
+        "findCallAt",
+        "findCompletionsAt",
+        "findFunctionAt",
+        "findReferences",
+        "findRenameEdits",
+        "findRenameableNameAt",
+        "listTraceStatements",
+        "listValueSources",
+        "summarizeType",
+        "summarizeValue",
+        "writeEntry",
+        "writeSignature",
+        "writeType",
+        "writeValue",
+    ]);
+});

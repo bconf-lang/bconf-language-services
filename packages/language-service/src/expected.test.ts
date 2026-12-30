@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
-import type { Analysis } from "@bconf/language-service";
+import type { Analysis, TypeInfo } from "@bconf/language-service";
+import { writeType } from "@bconf/language-service/editor";
 import { analyze } from "../test/helpers.ts";
 
 const TYPES = `@schema {
@@ -31,8 +32,8 @@ async function at(marked: string): Promise<{ analysis: Analysis; offset: number 
     return { analysis: await analyze(source.replace("‸", "")), offset };
 }
 
-const write = (types: readonly { toString(): string }[]): string[] =>
-    types.map((type) => String(type).replaceAll(/\s+/g, " "));
+const write = (types: readonly TypeInfo[]): string[] =>
+    types.map((type) => writeType(type).replaceAll(/\s+/g, " "));
 
 describe("the keys that a block can have", () => {
     test.each([

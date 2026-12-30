@@ -14,6 +14,7 @@ import {
     summarizeType,
     writeEntry,
     writeSignature,
+    writeType,
 } from "@bconf/language-service/editor";
 import {
     codeBlock,
@@ -103,7 +104,7 @@ async function hoverName(request: Request): Promise<Hover | null> {
     } else if (value.kind === "unknown") {
         // The declaration of a function says what its result is.
         const [type, ...others] = uniqueTypes(value.types);
-        const isWritten = type !== undefined && summarizeType(type) === type.toString();
+        const isWritten = type !== undefined && summarizeType(type) === writeType(type);
         const hidden = isWritten ? others : uniqueTypes(value.types);
         parts.push(...(isWritten ? describeForPeople(type) : []), ...hidden.map(describeType));
     }

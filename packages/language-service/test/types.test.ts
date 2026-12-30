@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { Analysis, Kind, Problem, TypeInfo } from "@bconf/language-service";
+import { writeType } from "@bconf/language-service/editor";
 import { analyze, listProblems, readPath, show } from "./helpers.ts";
 
 const ALL_KINDS: Kind[] = ["string", "int", "float", "boolean", "null", "array", "block"];
@@ -849,7 +850,7 @@ test.each([
     ["{ a = @type [@type int] :: any }", "{\n    a = @type [@type int] :: any\n}"],
     ['{ "p${@type ("a" | "b")}s" = null }', '{\n    "p${@type ("a" | "b")}s" = null\n}'],
 ])("writes %s so that it can be read again", async (type, expected) => {
-    expect(String(await typeOf(`@type ${type}`))).toBe(expected);
+    expect(writeType(await typeOf(`@type ${type}`))).toBe(expected);
 });
 
 /** Whether a bracket or quote is open at the end. The documents below have no raw strings. */

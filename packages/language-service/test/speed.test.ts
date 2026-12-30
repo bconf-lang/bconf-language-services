@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { writeType } from "@bconf/language-service/editor";
 import { analyze, readPath } from "./helpers.ts";
 
 const repeat = (count: number, write: (index: number) => string): string =>
@@ -120,8 +121,8 @@ describe("is fast for", () => {
     ])("types: %s", { timeout: 5000 }, async (_name, source, isReported) => {
         const analysis = await analyze(source);
         expect(analysis.problems.length > 0).toBe(isReported);
-        const [type] = analysis.typesOf(analysis.occurrences.at(-1)!);
-        expect(String(type).length).toBeLessThan(100_000);
+        const types = analysis.typesOf(analysis.occurrences.at(-1)!);
+        expect(types.map(writeType).join("").length).toBeLessThan(100_000);
         expect(analysis.valueTypesAt(source.length - 1).length).toBeLessThan(10);
     });
 

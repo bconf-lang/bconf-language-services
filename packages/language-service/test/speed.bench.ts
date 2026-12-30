@@ -2,12 +2,8 @@
 // on the same machine. `speed.test.ts` has the documents that could take forever.
 
 import { test } from "vitest";
-import {
-    Workspace,
-    findSyntaxProblems,
-    type FileHost,
-    type Problem,
-} from "@bconf/language-service";
+import { Workspace, type FileHost, type Problem } from "@bconf/language-service";
+import { Syntax } from "../src/syntax.ts";
 import { APP, CONFIG, SERVICES, createHost } from "./helpers.ts";
 
 const SHARED = '$region = "eu"\n@export { $region }\nname = "shared"';
@@ -40,9 +36,7 @@ test(`a document with ${CONFIG.split("\n").length} lines`, async ({ bench }) => 
     const analysis = (await workspace.analyze(APP))!;
 
     await bench.compare(
-        bench("find syntax errors", () => {
-            findSyntaxProblems(CONFIG);
-        }),
+        bench("read the syntax", () => new Syntax(CONFIG).problems),
         bench("analyze after an edit", async () => {
             workspace.open(APP, `${CONFIG}\nedit = ${(edit += 1)}`);
             await findProblems(workspace);

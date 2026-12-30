@@ -12,11 +12,18 @@ newer and in browsers that have [`URL.parse()`](https://developer.mozilla.org/en
 
 ## Usage
 
+| Import                           | What it is for                                                        |
+| -------------------------------- | --------------------------------------------------------------------- |
+| `@bconf/language-service`        | What documents mean                                                   |
+| `@bconf/language-service/editor` | What an editor shows and does, such as completion and renaming        |
+| `@bconf/language-service/remote` | Downloading the files that somebody allowed                           |
+| `@bconf/language-service/utils`  | Helpers for tools that report problems of their own, such as a linter |
+
 A workspace holds the files that are open, and asks its host for the ones that they import. Files are
 named by their URL.
 
 ```js
-import { Workspace, applyEdits } from "@bconf/language-service";
+import { Workspace } from "@bconf/language-service";
 
 const workspace = new Workspace({
     // Can also return a promise, or `{ status: "not-allowed" }`. `source` can also be the bytes of
@@ -41,13 +48,14 @@ A workspace never downloads anything. A host that should can use `RemoteFiles`, 
 the URLs that it is told to allow:
 
 ```js
-import { RemoteFiles, Workspace } from "@bconf/language-service";
+import { Workspace, isRemoteUrl } from "@bconf/language-service";
+import { RemoteFiles } from "@bconf/language-service/remote";
 
 const remote = new RemoteFiles();
 // Only what a person allowed, one URL at a time.
 remote.allow(["https://example.com/app.bconf"]);
 const workspace = new Workspace({
-    read: (file) => (/^https?:/i.test(file) ? remote.read(file) : { status: "not-found" }),
+    read: (file) => (isRemoteUrl(file) ? remote.read(file) : { status: "not-found" }),
 });
 ```
 
@@ -80,14 +88,6 @@ const occurrence = analysis.occurrenceAt(41);
 occurrence.role; // "read"
 analysis.occurrencesOf(occurrence.variable); // Where the variable is declared and used
 analysis.variablesAt(41); // Everything that can be used there
-
-// Names in every file. A host can have `list()`, which returns the files of a project to look in.
-await workspace.references("file:///app/main.bconf", 41);
-const result = await workspace.rename("file:///app/main.bconf", 41, "$config");
-result.status; // "renamed", or "refused" with a `reason`
-for (const { source, edits } of result.files) {
-    applyEdits(source, edits); // The new text. The workspace changes nothing itself.
-}
 
 // Statements. The ones that assign a value also say what was there before.
 analysis.assignments.filter(({ target }) => target?.before.exists === "yes");
@@ -123,46 +123,62 @@ mode = "test"
 `,
 );
 const typed = await workspace.analyze("file:///app/typed.bconf");
-typed.problems[0].reason; // Expected one of `dev`, `prod` at `mode` but found string `test`
+typed.problems[0].reason; // Expected `"dev" | "prod"`, found `"test"`
 
 // What can be written at an offset. Also `valueTypesAt()`, `typesOf()` and `directiveAt()`.
 const [type] = typed.blockTypesAt(typed.source.length);
 const [, port] = type.keys;
 port.isOptional; // true
 port.type.description; // Where it listens
-String(port.type); // int : { min = 1 }
 
 // Every `@declare`, also in imported files, and the signature of one function.
 typed.declarations;
 typed.signatureOf("modifier", "upper");
 ```
 
+### For editors
+
 What an editor shows while somebody types is plain data, with offsets like everything else:
 
 ```js
+import {
+    applyEdits,
+    findCallAt,
+    findCompletionsAt,
+    findReferences,
+    findRenameEdits,
+    writeSignature,
+} from "@bconf/language-service/editor";
+
 workspace.open("file:///app/new.bconf", "$port = 80\nport = \nhost = env(");
 const draft = await workspace.analyze("file:///app/new.bconf");
 
 // What can be written at an offset, with what a type asks for first.
-const [first] = draft.completionsAt(18);
+const [first] = findCompletionsAt(draft, 18);
 first; // { kind: "variable", name: "$port", insert: "$port", range: { from: 18, to: 18 }, entry, ... }
 
 // The call that an argument is for, and which parameter it is.
-const call = draft.callAt(draft.source.length);
+const call = findCallAt(draft, draft.source.length);
 call.parameter; // 0
 writeSignature(call.name, call.signature).text; // env(name: string, fallback?: string): string
+
+// Names in every file. A host can have `list()`, which returns the files of a project to look in.
+await findReferences(workspace, "file:///app/main.bconf", 41);
+const result = await findRenameEdits(workspace, "file:///app/main.bconf", 41, "$config");
+result.status; // "renamed", or "refused" with a `reason`
+for (const { source, edits } of result.files) {
+    applyEdits(source, edits); // The new text. Nothing is changed for you.
+}
 ```
 
 A completion for a key of a type also has its `type`, `isRequired`, `isDeprecated` and `description`. A
 description is Markdown if `isBuiltin` is `true`. Otherwise it is text from a document, so escape it
-before you show it as anything else. `functionAt()`, `builtinTypeAt()` and `importAt()` say what is at an
-offset. `writeEntry()`, `writeValue()`, `summarizeValue()` and `summarizeType()` write what the service finds
-as bconf, such as `port = 80`, or `host?: string` for a value that is not known and may not exist. `listPlaces()`
-has the statements of a trace that set the value.
+before you show it as anything else.
 
-`BUILTIN_TYPES`, `detailsOf()`, `DECLARATION_DETAILS` and `DIRECTIVE_OPTIONS` describe what the language
-itself has, and `alternatives()` lists the types in a union. The `data` of a type is what
-`findMismatches()` from `bconfjs/tooling` compares values with.
+`findFunctionAt()` and `findBuiltinTypeAt()` say what is at an offset. `writeEntry()`, `writeValue()`,
+`writeType()`, `summarizeValue()` and `summarizeType()` write what the service finds as bconf, such as
+`port = 80`, or `host?: string` for a value that is not known and may not exist. `listValueSources()` has
+the statements of a trace that set the value.
 
-[`types.ts`](src/types.ts) describes all of it. `findSyntaxProblems(source)` only looks for
-syntax errors, and needs no workspace.
+[`types.ts`](src/types.ts) describes what an analysis has. The `data` of a type is what `findMismatches()`
+from `bconfjs/tooling` compares values with.

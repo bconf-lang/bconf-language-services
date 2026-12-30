@@ -1,5 +1,8 @@
 import { describe, expect, test } from "vitest";
-import { findSyntaxProblems } from "@bconf/language-service";
+import { Syntax } from "./syntax.ts";
+import type { Problem } from "./types.ts";
+
+const findSyntaxProblems = (source: string): readonly Problem[] => new Syntax(source).problems;
 
 /** The problems, with the text that each one marks. */
 function find(source: string): { reason: string; text: string }[] {
@@ -9,7 +12,7 @@ function find(source: string): { reason: string; text: string }[] {
     }));
 }
 
-describe("findSyntaxProblems", () => {
+describe("syntax problems", () => {
     test("finds nothing in a valid document", () => {
         expect(find('$port = 8080\nserver = { port = $port; name = "a-${$port}" } // ok')).toEqual(
             [],

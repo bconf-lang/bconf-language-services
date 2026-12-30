@@ -262,8 +262,6 @@ export interface TypeInfo {
     typesOf(key: string): readonly TypeInfo[];
     /** The type of an item, or `undefined` if there cannot be one or it is not an array type. */
     itemType(index: number): TypeInfo | undefined;
-    /** Writes it like the arguments of `@type`, without what is only for people. */
-    toString(): string;
 }
 
 export type TypeKey = { name: string; isOptional: boolean; type: TypeInfo };
@@ -579,7 +577,7 @@ export interface Analysis {
 
     /**
      * Every use in the file of a variable, or of a key by its definition, also from another file.
-     * `Workspace.references()` finds the ones in all files.
+     * `findReferences()` in `/editor` finds the ones in all files.
      */
     occurrencesOf(target: Variable | Location | Occurrence): Occurrence[];
 

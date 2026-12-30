@@ -26,4 +26,11 @@ export {
     listValueSources,
     type TracedStatement,
 } from "./trace.ts";
-export { summarizeType, summarizeValue, writeEntry, writeSignature, writeValue } from "./write.ts";
+export {
+    summarizeType,
+    summarizeValue,
+    writeEntry,
+    writeSignature,
+    writeType,
+    writeValue,
+} from "./write.ts";

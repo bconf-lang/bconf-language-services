@@ -1,10 +1,10 @@
 // Writes values, types and signatures the way bconf does, for people to read, and words the messages
 // that have them.
 
-import { BlockValue, type Value as BconfValue } from "bconfjs";
+import { BlockValue, FloatValue, type Value as BconfValue } from "bconfjs";
 import type { Expression, WordNode } from "bconfjs/tooling";
 import { writeKeyPath, quoteForMessage, rangeOf } from "./syntax.ts";
-import { KINDS, writeData, writeShortType, TypeData, alternatives } from "./type-info.ts";
+import { KINDS, TypeData, alternatives, kindOf, listIn, STRUCTURE } from "./type-info.ts";
 import type {
     ArrayInfo,
     BlockInfo,
@@ -177,7 +177,7 @@ class Writer {
     #block(value: BlockInfo, depth: number): string {
         if (value.type !== undefined) {
             const { type } = value;
-            return `@type ${depth === 0 ? type.toString() : summarizeType(type)}`;
+            return `@type ${depth === 0 ? writeType(type) : summarizeType(type)}`;
         }
         const segments: Segment[] = [
             ...value.keys().map((name): Segment => ({ type: "key", name })),
@@ -421,4 +421,193 @@ export function writeNode(node: Expression | WordNode | undefined, source: strin
     return isShort && node.type !== "block" && node.type !== "array"
         ? quoteWritten(text)
         : quoteForMessage(node.type);
+}
+
+// --- Writing types and plain data
+
+/** How many keys, items or branches are written. */
+const MAX_TYPE_ENTRIES = 30;
+const MAX_TYPE_NESTING = 3;
+const MAX_LINE = 80;
+const MAX_STRING = 200;
+
+/**
+ * Writes types. A few lines can describe a type of any size, so that it leaves out what is too
+ * much.
+ */
+class TypeWriter {
+    /** How many types it still writes in full. */
+    #left = 200;
+    #isShort: boolean;
+
+    /** @param isShort Whether to leave out `@type`, which bconf needs but people do not */
+    constructor(isShort = false) {
+        this.#isShort = isShort;
+    }
+
+    /** Writes the arguments of `@type`, such as `array : { min = 1 } : string`. */
+    write(type: BlockValue, depth: number): string {
+        const kind = kindOf(type);
+        const contents = type.get("contents") as BlockValue | null | undefined;
+        const details = writeDetails(type);
+        const separator = details === undefined ? " ::" : " :";
+        this.#left -= 1;
+        const text = `${this.#writeKind(type, depth)}${details === undefined ? "" : ` : ${details}`}`;
+        if (contents !== undefined && contents !== null) {
+            return this.#left > 0
+                ? `${text}${separator} ${this.write(contents, depth)}`
+                : `${text}${separator} ...`;
+        }
+        return kind === "array" && type.has("items") && contents === undefined
+            ? `${text}${separator} any`
+            : text;
+    }
+
+    #writeKind(type: BlockValue, depth: number): string {
+        const kind = kindOf(type);
+        const isFull = depth > MAX_TYPE_NESTING || this.#left < 0;
+        switch (kind) {
+            case "literal":
+                return writeData(type.get("value") ?? null, depth);
+            case "union": {
+                if (isFull) {
+                    return "(...)";
+                }
+                const branches = limit(listIn(type, "types"), (branch) =>
+                    this.#writeNested(branch, depth),
+                );
+                const line = `(${branches.join(" | ")})`;
+                return line.length <= MAX_LINE && !line.includes("\n")
+                    ? line
+                    : `(\n${indent(branches.map((branch) => `| ${branch}`).join("\n"))}\n)`;
+            }
+            case "array": {
+                if (!type.has("items") && type.get("contents") !== null) {
+                    return kind;
+                }
+                const items = listIn(type, "items");
+                return isFull && items.length > 0
+                    ? "[ ... ]"
+                    : wrap(
+                          "[",
+                          "]",
+                          ", ",
+                          limit(items, (item) => this.#writeNested(item, depth)),
+                      );
+            }
+            case "block": {
+                const { keys } = new TypeData(type, true);
+                const patterns = listIn(type, "patterns");
+                if (keys.length + patterns.length === 0) {
+                    return type.has("keys") ? "{}" : kind;
+                }
+                if (isFull || depth === MAX_TYPE_NESTING) {
+                    return "{ ... }";
+                }
+                const lines = limit([...keys, ...patterns], (entry) =>
+                    entry instanceof BlockValue
+                        ? `${this.#writePattern(entry.get("key") as (string | BlockValue)[])} = ${this.#writeNested(entry.get("type") as BlockValue, depth + 1)}`
+                        : `${writeKeyPath([{ type: "key", name: entry.name }])} ${entry.isOptional ? "?=" : "="} ${this.#writeNested(entry.type.data, depth + 1)}`,
+                );
+                return `{\n${indent(lines.join("\n"))}\n}`;
+            }
+            default:
+                return kind;
+        }
+    }
+
+    /** Writes a type in another one, where only some can be written without `@type`. */
+    #writeNested(type: BlockValue, depth: number): string {
+        const text = this.write(type, depth);
+        if (this.#isShort) {
+            return text;
+        }
+        const isShort =
+            /^["([{\d-]/.test(text) || text === "true" || text === "false" || text === "null";
+        const isArray = kindOf(type) === "array";
+        const hasMore =
+            (isArray ? type.get("contents") !== null : type.has("contents")) ||
+            writeDetails(type) !== undefined;
+        return isShort && !hasMore ? text : `@type ${text}`;
+    }
+
+    #writePattern(parts: readonly (string | BlockValue)[]): string {
+        const written = parts.map((part) =>
+            typeof part === "string"
+                ? JSON.stringify(part).slice(1, -1).replaceAll("${", "\\${")
+                : // Without `@type`, it would be the value and not a type.
+                  `\${@type ${this.write(part, MAX_TYPE_NESTING)}}`,
+        );
+        return `"${written.join("")}"`;
+    }
+}
+
+/** Writes a type like the arguments of `@type`, without what is only for people. */
+export function writeType(type: TypeInfo): string {
+    return new TypeWriter().write(type.data, 0);
+}
+
+/** Writes a type for people, such as `int | "auto"` for `(@type int | "auto")`. */
+function writeShortType(type: BlockValue): string {
+    const text = new TypeWriter(true).write(type, 0);
+    // Only a union in something else needs the brackets.
+    const isOnlyUnion = kindOf(type) === "union" && !type.has("contents") && !writeDetails(type);
+    return isOnlyUnion && !text.includes("\n") ? text.slice(1, -1) : text;
+}
+
+/** Writes the details, without the ones that are only for people. */
+function writeDetails(type: BlockValue): string | undefined {
+    const others = new Set(["kind", "desc", "deprecated", ...(STRUCTURE[kindOf(type)] ?? [])]);
+    const details = Array.from(type).flatMap(([name, value]) =>
+        others.has(name)
+            ? []
+            : value === true
+              ? name
+              : `${name} = ${writeData(value, MAX_TYPE_NESTING - 1)}`,
+    );
+    return details.length === 0 ? undefined : `{ ${details.join("; ")} }`;
+}
+
+/** Writes a value like bconf does, cut off if it is long. */
+export function writeData(value: BconfValue, depth = 0): string {
+    if (Array.isArray(value)) {
+        return depth >= MAX_TYPE_NESTING && value.length > 0
+            ? "[ ... ]"
+            : wrap(
+                  "[",
+                  "]",
+                  ", ",
+                  limit(value, (item) => writeData(item, depth + 1)),
+              );
+    }
+    if (value instanceof BlockValue) {
+        if (depth >= MAX_TYPE_NESTING && value.size > 0) {
+            return "{ ... }";
+        }
+        const entries = limit(
+            [...value],
+            ([name, item]) =>
+                `${writeKeyPath([{ type: "key", name }])} = ${writeData(item, depth + 1)}`,
+        );
+        return entries.length === 0 ? "{}" : wrap("{ ", " }", "; ", entries);
+    }
+    if (typeof value === "string") {
+        const text = value.length > MAX_STRING ? `${value.slice(0, MAX_STRING)}…` : value;
+        return JSON.stringify(text).replaceAll("${", "\\${");
+    }
+    return value instanceof FloatValue ? value.toString() : String(value);
+}
+
+function limit<T>(items: readonly T[], write: (item: T) => string): string[] {
+    const written = items.slice(0, MAX_TYPE_ENTRIES).map(write);
+    return items.length > MAX_TYPE_ENTRIES ? [...written, "..."] : written;
+}
+
+function wrap(open: string, close: string, separator: string, parts: readonly string[]): string {
+    const line = open + parts.join(separator) + close;
+    // Items need a comma between them, also in lines of their own.
+    const inLines = parts.join(separator === ", " ? ",\n" : "\n");
+    return line.length <= MAX_LINE && !line.includes("\n")
+        ? line
+        : `${open.trim()}\n${indent(inLines)}\n${close.trim()}`;
 }

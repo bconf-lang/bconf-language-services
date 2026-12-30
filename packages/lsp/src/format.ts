@@ -2,16 +2,16 @@
 // or escaped, because a viewer of Markdown would load the images that it names.
 
 import type { Signature, TypeInfo } from "@bconf/language-service";
-import { summarizeType } from "@bconf/language-service/editor";
+import { summarizeType, writeType } from "@bconf/language-service/editor";
 
 /** @returns A type in Markdown, with what it says for people */
 export function describeType(type: TypeInfo): string {
-    return [codeBlock(`@type ${type.toString()}`), ...describeForPeople(type)].join("\n\n");
+    return [codeBlock(`@type ${writeType(type)}`), ...describeForPeople(type)].join("\n\n");
 }
 
 /** @returns What a schema says about a value, in Markdown */
 export function describeExpected(type: TypeInfo): string {
-    const text = type.toString();
+    const text = writeType(type);
     const short = summarizeType(type);
     // The short notation is only for people, so a longer type is written like bconf has it.
     const expected =

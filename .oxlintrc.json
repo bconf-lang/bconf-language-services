@@ -110,6 +110,27 @@
             }
         },
         {
+            // What a document means does not depend on what editors and other tools do with it.
+            "files": ["packages/language-service/src/**"],
+            "excludeFiles": [
+                "**/*.test.ts",
+                "**/src/{completions,editor,references,remote,utils}.ts"
+            ],
+            "rules": {
+                "no-restricted-imports": [
+                    "error",
+                    {
+                        "patterns": [
+                            "node:*",
+                            "vscode-*",
+                            "@bconf/*",
+                            "./{completions,editor,references,remote,utils}.ts"
+                        ]
+                    }
+                ]
+            }
+        },
+        {
             // Browsers import the linter as well, and it only uses what the service offers to everyone.
             "files": ["packages/linter/src/**"],
             "rules": {

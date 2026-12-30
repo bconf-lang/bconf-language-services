@@ -18,7 +18,7 @@ import type { Module } from "./state.ts";
 import { MAX_SUGGESTIONS, findIntendedName, isPlain, suggest } from "./suggest.ts";
 import { writeKeyPath, quoteForMessage, rangeOf } from "./syntax.ts";
 import { DataReader, hasEntry, isKind } from "./type-data.ts";
-import { TypeData, alternatives, detailsOf, typesInside, writeData } from "./type-info.ts";
+import { TypeData, alternatives, detailsOf, typesInside } from "./type-info.ts";
 import type { Existence, Fix, Kind, Problem, Range, TypeInfo, TypeKind } from "./types.ts";
 import {
     ChoiceContainer,
@@ -44,6 +44,7 @@ import {
     writeFoundData,
     writeKinds,
     writeOptions,
+    writeData,
 } from "./write.ts";
 
 // --- Comparing a value with a type
