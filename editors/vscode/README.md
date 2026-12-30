@@ -15,8 +15,7 @@ complex configurations. It supports version 0.7 of the spec.
     - modifiers and directives that are neither built in nor declared with `@declare`, and calls that do
       not fit the declaration
     - what is valid but probably a mistake, see [Lint rules](#lint-rules)
-- Quick fixes for typing mistakes in names, and for what is written differently in other languages, such
-  as `port: 80` or `# comment`.
+- Quick fixes for typing mistakes in names.
 - Hovering over a key or variable shows its value or type, its description, and where it is set, also in
   imported files. If that is in several places, clicking on it shows all of them. Hovering over a built-in modifier or a declared function shows its
   signature.
@@ -29,12 +28,12 @@ complex configurations. It supports version 0.7 of the spec.
 - Toggling comments, matching and closing brackets and quotes, and indentation.
 
 Environment variables are never read, and custom modifiers and directives are never run. What depends on
-them is not known, and is never an error. If an `@declare` says what a function returns, it is a warning
-to use the result as something else. To check imports, the files that a document imports are read from
+them is not known, and is never an error. If an `@declare` says what a function returns, it is an error to
+use the result as something else. To check imports, the files that a document imports are read from
 your disk.
 
-If a condition decides which value something has, hovers and completion show what all of them have. A
-mistake in only one of the branches is a warning.
+If a condition decides which value something has, hovers and completion show what all of them have. A mistake
+in only one of the branches is an error too, because it fails as soon as that branch is used.
 
 ## Lint rules
 

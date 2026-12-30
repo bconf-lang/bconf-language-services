@@ -33,20 +33,20 @@ async function actions(
 }
 
 test("offers what could be written instead", async () => {
-    const opened = await open("$port = 1\na = $prot\nb: 2");
+    const opened = await open("$port = 1\na = $prot\nb = lowr('x')");
     const { uri } = opened.textDocument;
     await expect.poll(() => problems.get(uri)).toHaveLength(2);
-    const [name, colon] = problems.get(uri)!;
+    const [name, unknown] = problems.get(uri)!;
 
     const [fix, ...others] = await actions(opened, [name!]);
     expect(others).toEqual([]);
     expect(fix).toMatchObject({ title: "Change to $port", kind: "quickfix", diagnostics: [name] });
     expect(TextDocument.applyEdits(opened.document, fix!.edit!.changes![uri]!)).toBe(
-        "$port = 1\na = $port\nb: 2",
+        "$port = 1\na = $port\nb = lowr('x')",
     );
 
-    const titles = (await actions(opened, [name!, colon!])).map(({ title }) => title);
-    expect(titles).toEqual(["Change to $port", "Change to ="]);
+    const titles = (await actions(opened, [name!, unknown!])).map(({ title }) => title);
+    expect(titles).toEqual(["Change to $port", "Change to lower"]);
     expect(initialized.capabilities.codeActionProvider).toEqual({ codeActionKinds: ["quickfix"] });
 });
 

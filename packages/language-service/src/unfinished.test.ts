@@ -71,7 +71,7 @@ function undefinedNames({ problems, source }: Analysis): UndefinedName[] {
 describe("unfinished documents", () => {
     test.each(Object.entries(DOCUMENTS))("has no errors for %s", async (_, source) => {
         const found = listProblems(await analyze(source, FILES));
-        expect(found.filter((problem) => problem.startsWith("error"))).toEqual([]);
+        expect(found.filter((problem) => problem.startsWith("error "))).toEqual([]);
     });
 
     test.each(Object.entries(DOCUMENTS))("analyzes every prefix of %s", async (_, document) => {

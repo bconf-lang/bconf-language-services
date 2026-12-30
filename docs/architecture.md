@@ -25,7 +25,8 @@ features.
   document with every custom function and environment variable. The service goes through the syntax
   tree itself, continues after errors, and treats what it cannot know as unknown.
 - **Unknown is never a problem.** When only an evaluation could tell whether something is wrong, it
-  reports nothing. What is certainly wrong, but in a part that may not be used, is a warning.
+  reports nothing. What is certainly wrong is an error, also in a part that may not be used, because it
+  fails as soon as it is.
 - **It reuses `bconfjs`** for everything that does not depend on this: the parser, the built-in
   modifiers, and comparing values with types. The built-in directives are written again, because the
   ones in `bconfjs` are asynchronous and need values that are completely known. Tests compare what both
@@ -62,7 +63,6 @@ expected.ts   which types there are for a position, for completion and hover
 references.ts finds every use of a name, in one file or in the whole project
 rename.ts     what to change for a new name, and whether that would change what a file means
 
-habits.ts     explains syntax errors that come from habits of other languages
 suggest.ts    what somebody may have meant with a name that does not exist
 
 completions.ts  what can be written at a position
@@ -106,8 +106,9 @@ Files that import each other cannot all be evaluated before each other. What is 
 others while one of them is analyzed is only used for that one, so that the result does not depend on
 which file was opened first.
 
-Only parts that are certainly evaluated can have errors. In one that may be evaluated, such as a branch of a
-resolver, the same mistakes are warnings, and a part that is never evaluated has none. An error leaves an unknown value
+A mistake in a part that may be evaluated, such as a branch of a resolver, is an error like any other. It has
+`isConditional`, because the document can still be valid, so that a file with one can be imported. A part that is
+never evaluated has no errors. An error leaves an unknown value
 behind, so that one mistake is one problem. For the same reason, `syntax.ts` parses a document with a
 missing quote again as if it were there, because everything after it would be inside out otherwise.
 
@@ -121,15 +122,15 @@ are any. This is why a schema with an unknown part can still find mistakes in th
 Schemas are compared once everything in a file was evaluated, with the blocks as they are at the end.
 A value is turned into data for that, in which the parts that are not known are marked, and
 `findMismatches` leaves them out. Where only the kind is known, such as for `env()`, only the kind is
-compared. If a value is one of a few, each of them is compared by itself: it is an error if none of them
-matches, and a warning at the ones that do not otherwise. Each mismatch has a path, and `locate.ts` follows the writes along the path to the text that
+compared. If a value is one of a few, each of them is compared by itself: each one that does not
+match is an error, which is conditional unless none of them matches. Each mismatch has a path, and `locate.ts` follows the writes along the path to the text that
 set the value. If that is in another file, the import is marked, and the place in the other file is
 related to it. While a bracket or quote is open, nothing is compared, because the rest of the document
 is in the wrong block.
 
 `@declare` does not change what a document evaluates to, so mistakes in it and in the calls of what it
-declares are only warnings. The result of a call is unknown, and has the declared type. The function can
-still return something else, so using the result in a way that does not fit is a warning as well, and no
+declares are conditional errors. The result of a call is unknown, and has the declared type. The function can
+still return something else, so using the result in a way that does not fit is a conditional error as well, and no
 other value is worked out from it.
 
 ### Names in all files

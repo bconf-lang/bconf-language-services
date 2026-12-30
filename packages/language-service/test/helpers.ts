@@ -73,9 +73,13 @@ export function show(value: Value): unknown {
     }
 }
 
-/** The problems as `severity code marked text`. */
+/**
+ * The problems as `severity code marked text`, with a `?` after the severity of a conditional
+ * error.
+ */
 export function listProblems({ problems, source }: Analysis): string[] {
     return problems.map(
-        ({ severity, code, range }) => `${severity} ${code} ${source.slice(range.from, range.to)}`,
+        ({ severity, isConditional, code, range }) =>
+            `${severity}${isConditional ? "?" : ""} ${code} ${source.slice(range.from, range.to)}`,
     );
 }

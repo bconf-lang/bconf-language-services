@@ -104,7 +104,7 @@ describe.each(FILES)("%s", (file) => {
             const reason = REPORTED_DIFFERENTLY[name] ?? actual.reason;
             expect(reasons).toContain(reason);
         } else {
-            expect(listProblems(analysis).filter((text) => text.startsWith("error"))).toEqual([]);
+            expect(listProblems(analysis).filter((text) => text.startsWith("error "))).toEqual([]);
             const { wrong, unknown } = compare(analysis, actual);
             expect({ wrong, unknown }).toEqual({ wrong: [], unknown: 0 });
         }

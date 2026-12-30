@@ -35,6 +35,11 @@ export type ProblemCode =
 /** Something wrong in a document. */
 export type Problem = {
     severity: Severity;
+    /**
+     * Set for an error that an evaluation may never get to, such as one in a branch, or that only
+     * tools look at, such as one in an `@declare`. The document can be valid in spite of it.
+     */
+    isConditional?: true;
     code: ProblemCode;
     /** Says what is wrong, but neither where it is nor what to do about it. */
     reason: string;

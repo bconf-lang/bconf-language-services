@@ -267,10 +267,10 @@ export function callModifier(
 
     try {
         if (!isKnown) {
-            const warn = (reason: string): void => {
-                reporter.report(frame, "eval.type-mismatch", reason, node, "warning");
+            const reportAssumed = (reason: string): void => {
+                reporter.report(frame, "eval.type-mismatch", reason, node, "error", true);
             };
-            checkArguments(name, signature, values, args.isComplete, ctx, warn);
+            checkArguments(name, signature, values, args.isComplete, ctx, reportAssumed);
         }
         if (args.isComplete) {
             const { statement } = frame;
@@ -318,7 +318,7 @@ function run(name: string, values: readonly StoredValue[], ctx: Context): Primit
  * Checks arguments that are not all known, in the same way as `bconfjs`.
  *
  * @param hasAll Whether there are no other arguments
- * @param warn Called with what is only wrong if a declaration is right
+ * @param reportAssumed Called with what is only wrong if a declaration is right
  */
 function checkArguments(
     name: string,
@@ -326,7 +326,7 @@ function checkArguments(
     values: readonly StoredValue[],
     hasAll: boolean,
     ctx: Context,
-    warn: (reason: string) => void,
+    reportAssumed: (reason: string) => void,
 ): void {
     const min = parameters.filter(({ isOptional = false }) => !isOptional).length;
     const max = parameters.at(-1)?.isVariadic ? Infinity : parameters.length;
@@ -340,7 +340,7 @@ function checkArguments(
         if (!shouldBe(value, kinds)) {
             const reason = `${name}() argument ${index + 1} must be ${describeKinds(kinds)} but found ${describe(value)}`;
             if (isDeclared(value)) {
-                warn(reason);
+                reportAssumed(reason);
             } else {
                 ctx.fail(reason, { code: "eval.type-mismatch" });
             }

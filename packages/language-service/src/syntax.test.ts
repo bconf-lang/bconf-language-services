@@ -95,3 +95,12 @@ describe("a string that is not closed in its line", () => {
         expect(find('a = ]\nb = "x\nc = ]').map(({ text }) => text)).toEqual(["]", '"x', "]"]);
     });
 });
+
+test.each([
+    ["# a: 1, b\nb = 1", ["#"]],
+    ["a: 1\nb: 2", [":", ":"]],
+    ["a = [1 2]\nb = = 1", ["2", "="]],
+])("reports one problem for a line with an unexpected character: %j", (source, expected) => {
+    const found = findSyntaxProblems(source);
+    expect(found.map(({ range }) => source.slice(range.from, range.to))).toEqual(expected);
+});

@@ -13,8 +13,7 @@ It reports problems while you write:
   fit the declaration
 - what is valid but probably a mistake, see [Lint rules](#lint-rules)
 
-If it can tell what you meant, such as `$port` instead of `$prot` or `port = 80` instead of `port: 80`, the
-problem says so and has a quick fix.
+If it can tell what you meant, such as `$port` instead of `$prot`, the problem says so and has a quick fix.
 
 It also has:
 
@@ -29,11 +28,11 @@ It also has:
 - highlighting of every use of a variable or key, an outline, and folding ranges
 
 It never reads environment variables or runs custom modifiers and directives. What depends on them is
-not known, and is never an error. If an `@declare` says what a function returns, it is a warning to use
-the result as something else.
+not known, and is never an error. If an `@declare` says what a function returns, it is an error to
+use the result as something else.
 
-If a condition decides which value something has, hovers and completion show what all of them have. A
-mistake in only one of the branches is a warning.
+If a condition decides which value something has, hovers and completion show what all of them have. A mistake
+in only one of the branches is an error too, because it fails as soon as that branch is used.
 
 ## Lint rules
 

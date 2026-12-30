@@ -7,7 +7,6 @@ import {
     type Token,
 } from "bconfjs/tooling";
 import { QUOTES } from "./brackets.ts";
-import { explainHabits } from "./habits.ts";
 import type { Problem, Range, Segment } from "./types.ts";
 
 /** A name of a key or variable, wherever it is. */
@@ -28,7 +27,7 @@ export class Syntax {
         this.source = source;
         this.tokens = tokens;
         this.document = document;
-        this.problems = explainHabits(problems, tokens, source);
+        this.problems = withoutRest(problems, tokens, source);
         for (const end of unclosed) {
             this.#interruptions.add(end);
         }
@@ -197,6 +196,35 @@ function withoutLineBreaks(parsed: Parsed, strings: readonly OpenString[]): Pars
         ...parsed,
         problems: problems.toSorted((left, right) => left.range.from - right.range.from),
     };
+}
+
+/**
+ * Leaves out what is wrong after a character that means nothing, up to the end of its line. Nobody
+ * knows what the rest of such a line is meant to be, so more problems would not say more.
+ */
+function withoutRest(
+    problems: readonly Problem[],
+    tokens: readonly Token[],
+    source: string,
+): readonly Problem[] {
+    if (problems.length < 2) {
+        return problems;
+    }
+    const illegal = new Set(
+        tokens.flatMap(({ type, offset }) => (type === "Illegal" ? offset : [])),
+    );
+    let lineEnd = -1;
+    return problems.filter(({ code, range: { from } }) => {
+        if (from < lineEnd) {
+            // What a bracket is missing also matters to the other lines.
+            return code === "syntax.unclosed";
+        }
+        if (illegal.has(from)) {
+            const end = source.indexOf("\n", from);
+            lineEnd = end === -1 ? source.length : end;
+        }
+        return true;
+    });
 }
 
 type Lexed = { tokens: readonly Token[]; diagnostics: readonly Diagnostic[] };

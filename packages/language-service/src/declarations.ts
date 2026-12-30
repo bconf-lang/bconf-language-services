@@ -1,5 +1,5 @@
 // Reads `@declare`, and checks the calls of what is declared. A declaration does not change how a
-// document is evaluated, so nothing here is more than a warning.
+// document is evaluated, so every mistake in one is a conditional error.
 
 import { BlockValue, type Value as BconfValue } from "bconfjs";
 import {
@@ -355,7 +355,14 @@ function checkCall(
         reason: string,
         range: Range,
     ): Problem => {
-        const problem: Problem = { severity: "warning", code, reason, range, related: [] };
+        const problem: Problem = {
+            severity: "error",
+            isConditional: true,
+            code,
+            reason,
+            range,
+            related: [],
+        };
         problems.push(problem);
         return problem;
     };

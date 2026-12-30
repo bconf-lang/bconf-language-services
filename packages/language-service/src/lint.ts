@@ -611,9 +611,7 @@ function findUnused(analysis: Analysis): Variable[] {
     /** The ones that something wanted to use, where it could not. */
     const wanted = new Set(
         analysis.documentProblems.flatMap(({ code, related }) =>
-            code === "eval.undefined-variable" || code === "syntax.unexpected"
-                ? related.map(({ range }) => range.from)
-                : [],
+            code === "eval.undefined-variable" ? related.map(({ range }) => range.from) : [],
         ),
     );
     const found = variables.filter(

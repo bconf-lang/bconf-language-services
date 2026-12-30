@@ -386,6 +386,12 @@ const MAX_STRING = 200;
 class TypeWriter {
     /** How many types it still writes in full. */
     #left = 200;
+    #isShort: boolean;
+
+    /** @param isShort Whether to leave out `@type`, which bconf needs but people do not */
+    constructor(isShort = false) {
+        this.#isShort = isShort;
+    }
 
     /** Writes the arguments of `@type`, such as `array : { min = 1 } : string`. */
     write(type: BlockValue, depth: number): string {
@@ -461,6 +467,9 @@ class TypeWriter {
     /** Writes a type in another one, where only some can be written without `@type`. */
     #writeNested(type: BlockValue, depth: number): string {
         const text = this.write(type, depth);
+        if (this.#isShort) {
+            return text;
+        }
         const isShort =
             /^["([{\d-]/.test(text) || text === "true" || text === "false" || text === "null";
         const isArray = kindOf(type) === "array";
@@ -479,6 +488,14 @@ class TypeWriter {
         );
         return `"${written.join("")}"`;
     }
+}
+
+/** Writes a type for people, such as `int | "auto"` for `(@type int | "auto")`. */
+export function writeShortType(type: BlockValue): string {
+    const text = new TypeWriter(true).write(type, 0);
+    // Only a union in something else needs the brackets.
+    const isOnlyUnion = kindOf(type) === "union" && !type.has("contents") && !writeDetails(type);
+    return isOnlyUnion && !text.includes("\n") ? text.slice(1, -1) : text;
 }
 
 /** Writes the details, without the ones that are only for people. */

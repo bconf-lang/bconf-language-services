@@ -38,14 +38,15 @@ function typeOf(expression: string, setup = ""): Promise<TypeInfo> {
 function expectProblemsIn(
     analysis: Analysis,
     text: string,
-    severity: Problem["severity"],
+    certainty: "certain" | "conditional" = "certain",
 ): Problem[] {
     const from = analysis.source.lastIndexOf(text);
     expect(from).toBeGreaterThanOrEqual(0);
     const found = analysis.problems.filter(({ code }) => !code.startsWith("lint."));
     expect(found.length).toBeGreaterThan(0);
     for (const problem of found) {
-        expect(problem.severity).toBe(severity);
+        expect(problem.severity).toBe("error");
+        expect(problem.isConditional ?? false).toBe(certainty === "conditional");
         expect(problem.range.from).toBeGreaterThanOrEqual(from);
         expect(problem.range.to).toBeLessThanOrEqual(from + text.length);
     }
@@ -310,7 +311,7 @@ describe("invalid types", () => {
         ["@schema self"],
     ])("%s %s", async (statement, setup = "") => {
         const analysis = await analyze(`${setup}\n${statement}`);
-        expectProblemsIn(analysis, statement, "error");
+        expectProblemsIn(analysis, statement);
     });
 
     test.each([
@@ -584,9 +585,9 @@ describe("declarations", () => {
         ["@declare modifier m :: int", 'm(1, "2")'],
         ["@declare modifier m : { params = [{ type = @type void }] }", "m(null)"],
         ["@declare modifier m : { params = [{ type = @type word }] }", 'm("a")'],
-    ])("warns about a call that does not fit: %s %s", async (declaration, call) => {
+    ])("reports a call that does not fit: %s %s", async (declaration, call) => {
         const analysis = await analyze(`${declaration}\na = ${call}`);
-        expectProblemsIn(analysis, call, "warning");
+        expectProblemsIn(analysis, call, "conditional");
     });
 
     test.each<[string, string]>([
@@ -602,9 +603,9 @@ describe("declarations", () => {
             "@s 1.5",
         ],
         ["@declare directive s : { returns = @type void }", "@s extra"],
-    ])("warns about a directive that does not fit: %s %s", async (declaration, call) => {
+    ])("reports a directive that does not fit: %s %s", async (declaration, call) => {
         const analysis = await analyze(`${declaration}\n${call}`);
-        expectProblemsIn(analysis, call, "warning");
+        expectProblemsIn(analysis, call, "conditional");
     });
 
     test.each([
@@ -620,14 +621,14 @@ describe("declarations", () => {
         '@declare modifier m : { params = [{ type = { kind = "integer" } }] }',
         "@declare modifier m : { desc = 1 }",
         "@declare modifier m :: integer",
-    ])("warns about %s", async (source) => {
-        expectProblemsIn(await analyze(source), source, "warning");
+    ])("reports %s", async (source) => {
+        expectProblemsIn(await analyze(source), source, "conditional");
     });
 
-    test("warns about two declarations that differ", async () => {
+    test("reports two declarations that differ", async () => {
         const second = "@declare modifier m : { returns = @type int }";
         const analysis = await analyze(`@declare modifier m\n${second}`);
-        expectProblemsIn(analysis, second, "warning");
+        expectProblemsIn(analysis, second, "conditional");
     });
 
     test("allows a modifier and a directive of one name", async () => {
@@ -641,7 +642,7 @@ describe("declarations", () => {
         const files = { "d.bconf": SECRET };
         const source = '$d = @import "./d.bconf"\na = secret(1)';
         const analysis = await analyze(source, files);
-        expectProblemsIn(analysis, "secret(1)", "warning");
+        expectProblemsIn(analysis, "secret(1)", "conditional");
         expect(analysis.declarations.map((d) => d.file)).toEqual(["file:///d.bconf"]);
     });
 
@@ -758,11 +759,11 @@ describe("what rests on a declaration", () => {
         ["a = [...f()]", "eval.type-mismatch"],
         ["a = (f() => 1 | 2)", "eval.type-mismatch"],
         ["a = f()\na.b = 1", "eval.type-mismatch"],
-    ])("is never an error: %s", async (source, code) => {
+    ])("is a conditional error: %s", async (source, code) => {
         const { problems } = await analyze(DECLARED + source);
-        expect(problems.map((problem) => [problem.severity, problem.code])).toEqual([
-            ["warning", code],
-        ]);
+        expect(
+            problems.map((problem) => [problem.severity, problem.isConditional, problem.code]),
+        ).toEqual([["error", true, code]]);
     });
 
     test("does not decide what a document evaluates to", async () => {

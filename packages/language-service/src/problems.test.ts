@@ -2,12 +2,17 @@ import { BconfError } from "bconfjs/core";
 import { describe, expect, test } from "vitest";
 import { evaluate } from "../test/compare.ts";
 import { analyze, createHost, listProblems } from "../test/helpers.ts";
-import { Workspace } from "./index.ts";
+import { Workspace, type Problem } from "./index.ts";
 
 type Files = Record<string, string>;
 
 async function problems(source: string, files?: Files): Promise<string[]> {
     return listProblems(await analyze(source, files));
+}
+
+/** Whether a problem makes the document invalid whatever its conditions are. */
+function isCertainError({ severity, isConditional }: Problem): boolean {
+    return severity === "error" && isConditional !== true;
 }
 
 describe("undefined names", () => {
@@ -308,7 +313,7 @@ describe("arguments of built-in directives", () => {
         ["@bconf x()", []],
     ])("reads the options in %j", async (source, codes) => {
         const { problems: found } = await analyze(source, { "x.bconf": "" });
-        const errors = found.filter(({ severity }) => severity === "error");
+        const errors = found.filter(isCertainError);
         expect(errors.map(({ code }) => code)).toEqual(codes);
     });
 
@@ -347,7 +352,7 @@ describe("arguments of built-in directives", () => {
         const files = { "x.bconf": "" };
         const actual = await evaluate(source, files);
         const { problems: found } = await analyze(source, files);
-        const errors = found.filter(({ severity }) => severity === "error");
+        const errors = found.filter(isCertainError);
         expect(errors.map(({ code, reason, range }) => [code, reason, range.from])).toEqual(
             actual instanceof BconfError ? [[actual.code, actual.reason, actual.loc?.offset]] : [],
         );
@@ -359,7 +364,7 @@ describe("arguments of built-in directives", () => {
         ['...@import "./x.bconf" { optional = 1; ...x() }', undefined],
     ])("reports what is certain about %s", async (source, reason) => {
         const { problems: found } = await analyze(source, { "x.bconf": "" });
-        const errors = found.filter(({ severity }) => severity === "error");
+        const errors = found.filter(isCertainError);
         expect(errors.map((problem) => problem.reason)).toEqual(
             reason === undefined ? [] : [expect.stringContaining(reason)],
         );
@@ -526,7 +531,6 @@ describe("what depends on something unknown", () => {
         'a = (eq(env("A"), "x") => 1)',
         "a = (x() => 1 | y() => 2)",
         '$a = len(env("A"))\nb = lt($a, 1)',
-        'a = bool(env("A"))\nb = (x() => $nope | 1)',
         "a = x()\nb = (x() => 1)",
         "$a = x()\nb = coalesce($a.b, 1)",
         "$a = (x() => { k = 1 } | {})\nb = $a.k",
@@ -599,20 +603,20 @@ describe("imports that cannot be used", () => {
         return found
             .filter(({ code }) => code.includes("import") || code.includes("file"))
             .map(
-                ({ severity, code, range }) =>
-                    `${severity} ${code} ${text.slice(range.from, range.to)}`,
+                ({ severity, isConditional, code, range }) =>
+                    `${severity}${isConditional ? "?" : ""} ${code} ${text.slice(range.from, range.to)}`,
             );
     }
 
-    test("warns about a file that may be needed", async () => {
+    test("reports a file that may be needed", async () => {
         const missing = '@import "./nope.bconf"';
-        const warning = ['warning eval.file-load-failed "./nope.bconf"'];
-        expect(await find(`a = (x() => ${missing} | {})`)).toEqual(warning);
-        expect(await find(`@run ${missing}`)).toEqual(warning);
+        const wrong = ['error? eval.file-load-failed "./nope.bconf"'];
+        expect(await find(`a = (x() => ${missing} | {})`)).toEqual(wrong);
+        expect(await find(`@run ${missing}`)).toEqual(wrong);
         expect(await find(`a = (true => {} | ${missing})`)).toEqual([]);
         expect(await find(`a = (x() => ${missing} { optional = true } | {})`)).toEqual([]);
         expect(await find('a = (x() => @import "./bad.bconf" | {})')).toEqual([
-            'warning import.has-errors "./bad.bconf"',
+            'error? import.has-errors "./bad.bconf"',
         ]);
     });
 

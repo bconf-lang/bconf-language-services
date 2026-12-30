@@ -73,7 +73,7 @@ describe("reading a value that depends on a condition", () => {
         ["a variable of an import", `${IMPORTS}a = $config.$x`, "1 | 2"],
     ])("knows what %s can be", async (_, source, expected) => {
         const analysis = await analyze(source, FILES);
-        expect(listProblems(analysis).filter((text) => text.startsWith("error"))).toEqual([]);
+        expect(listProblems(analysis).filter((text) => text.startsWith("error "))).toEqual([]);
         expect(read(analysis, "a")).toBe(expected);
         expect(await countValid(source, analysis, FILES)).toBe(4);
     });
@@ -204,16 +204,20 @@ describe("mistakes in a branch", () => {
         ["a wrong value", `$x = 1\na = (${A} => $x.y | 1)`, "eval.type-mismatch y"],
         ["ref()", `x = 1\na = (${A} => ref("y") | 1)`, "eval.undefined-key y"],
         ["a file", `a = (${A} => @import "./no.bconf" | {})`, 'eval.file-load-failed "./no.bconf"'],
-    ])("warns about %s, because the others can be used", async (_, source, expected) => {
+    ])("reports %s, although the others can be used", async (_, source, expected) => {
         const analysis = await analyze(source);
-        expect(listProblems(analysis)).toEqual([`warning ${expected}`]);
+        expect(listProblems(analysis)).toEqual([`error? ${expected}`]);
         expect(await countValid(source, analysis)).toBe(2);
     });
 
     test("says what was probably meant, and that this is why a variable is not used", async () => {
         const { problems } = await analyze(`$port = 1\na = (${A} => $prot | 1)`);
         expect(problems).toHaveLength(1);
-        expect(problems[0]).toMatchObject({ severity: "warning", advice: "Did you mean `$port`?" });
+        expect(problems[0]).toMatchObject({
+            severity: "error",
+            isConditional: true,
+            advice: "Did you mean `$port`?",
+        });
     });
 
     test.each([
@@ -236,7 +240,7 @@ describe("schemas", () => {
 `;
 
     test.each([
-        ["a value", `mode = (${A} => "prdo" | "dev")`, ['warning eval.schema-mismatch "prdo"'], 2],
+        ["a value", `mode = (${A} => "prdo" | "dev")`, ['error? eval.schema-mismatch "prdo"'], 2],
         [
             "each value",
             `mode = (${A} => "prdo" | "dve")`,
@@ -246,13 +250,13 @@ describe("schemas", () => {
         [
             "a value in a condition in another",
             `mode = (${A} => "dev" | (${B} => "prdo" | "prod"))`,
-            ['warning eval.schema-mismatch "prdo"'],
+            ['error? eval.schema-mismatch "prdo"'],
             3,
         ],
         [
             "a key of a block",
             `server = (${A} => { port = "x" } | { port = 1 })`,
-            ['warning eval.schema-mismatch "x"'],
+            ['error? eval.schema-mismatch "x"'],
             2,
         ],
         [
@@ -264,19 +268,19 @@ describe("schemas", () => {
         [
             "a block without a key",
             `server = (${A} => { name = "x" } | { port = 1 })`,
-            ['warning eval.schema-mismatch { name = "x" }'],
+            ['error? eval.schema-mismatch { name = "x" }'],
             2,
         ],
         [
             "a value from somewhere else",
             `$x = { port = "x" }\nserver = (${A} => $x | { port = 1 })`,
-            ['warning eval.schema-mismatch "x"'],
+            ['error? eval.schema-mismatch "x"'],
             2,
         ],
         [
             "a value that a spread adds",
             `...(${A} => { port = "x" } | {})`,
-            ['warning eval.schema-mismatch "x"'],
+            ['error? eval.schema-mismatch "x"'],
             2,
         ],
         [
@@ -303,7 +307,7 @@ describe("schemas", () => {
         const right = `${source}s = (${A} => { kind = "a"; x = 1 } | { kind = "b"; y = 1 })`;
         expect(listProblems(await analyze(right))).toEqual([]);
         const wrong = `${source}s = (${A} => { kind = "a"; x = 1 } | { kind = "b"; y = "no" })`;
-        expect(listProblems(await analyze(wrong))).toEqual(['warning eval.schema-mismatch "no"']);
+        expect(listProblems(await analyze(wrong))).toEqual(['error? eval.schema-mismatch "no"']);
     });
 
     test("finds a deprecated value in a branch", async () => {

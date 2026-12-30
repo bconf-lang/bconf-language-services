@@ -1,7 +1,7 @@
 // Writes values, types and signatures the way bconf does, for people to read.
 
 import { formatPath } from "./syntax.ts";
-import { KINDS, writeData } from "./type-info.ts";
+import { KINDS, writeData, writeShortType } from "./type-info.ts";
 import type {
     Entry,
     Kind,
@@ -51,9 +51,9 @@ function writeUnknown(value: UnknownValue): string {
     return writeTypeOrKinds(types[0], kinds);
 }
 
-/** @returns A type in one line */
+/** @returns A type in one line for people, such as `int | "auto"`, or its kind if it is long */
 export function summarizeType(type: TypeInfo): string {
-    const text = type.toString();
+    const text = writeShortType(type.data);
     return text.length > MAX_TYPE || text.includes("\n") ? type.kind : text;
 }
 

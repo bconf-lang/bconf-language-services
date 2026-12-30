@@ -421,7 +421,8 @@ export function checkSchemas(
                 continue;
             }
             const problem: Problem = {
-                severity: isAssumed || isReached === "maybe" ? "warning" : "error",
+                severity: "error",
+                ...((isAssumed || isReached === "maybe") && { isConditional: true }),
                 code: "eval.schema-mismatch",
                 reason: describeMismatch(finding),
                 range: rangeOfSpot(module, spot, isAboutKey ? "key" : "value") ?? directive,

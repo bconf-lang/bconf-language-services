@@ -10,7 +10,6 @@ import { quote, rangeOf, shorten } from "./syntax.ts";
 import type { Existence, Kind, Occurrence, Problem, ProblemCode, Range, Segment } from "./types.ts";
 import { KINDS } from "./type-info.ts";
 import {
-    both,
     isDeclared,
     isPrimitive,
     kindsOf,
@@ -30,8 +29,8 @@ export class Reporter {
     }
 
     /**
-     * Reports something that makes the document invalid if it is evaluated. If only an evaluation
-     * could tell whether it is, such as in a branch of a resolver, it is a warning.
+     * Reports something that makes the document invalid if it is evaluated. It is as wrong in a
+     * branch that may not be used, but then `isConditional` is set.
      *
      * @returns The problem, or `undefined` if there is none here
      */
@@ -41,26 +40,33 @@ export class Reporter {
         reason: string,
         node: { start: number },
         severity: Severity = "error",
+        isAssumed = false,
     ): Problem | undefined {
         const range = shorten(node, this.#module.syntax.source);
-        return this.reportAt(frame, code, reason, range, severity);
+        return this.reportAt(frame, code, reason, range, severity, isAssumed);
     }
 
-    /** Reports a problem at a range that is already short enough. */
+    /**
+     * Reports a problem at a range that is already short enough.
+     *
+     * @param isAssumed Whether it is only wrong if a declaration is right
+     */
     reportAt(
         { isReached, isSilent = false, isDeclaration }: Frame,
         code: ProblemCode,
         reason: string,
         range: Range,
         severity: Severity = "error",
+        isAssumed = false,
     ): Problem | undefined {
         if (isReached === "no" || isSilent) {
             return undefined;
         }
         // Declarations are for tools, so nothing in one can make the document invalid.
-        const isCertain = isReached === "yes" && !isDeclaration;
+        const isCertain = isReached === "yes" && !isDeclaration && !isAssumed;
         const problem: Problem = {
-            severity: severity === "error" && !isCertain ? "warning" : severity,
+            severity,
+            ...(severity === "error" && !isCertain && { isConditional: true }),
             code,
             reason,
             range,
@@ -127,8 +133,7 @@ export class Reporter {
         frame: Frame,
     ): void {
         const reason = `${subject} must be ${expected} but found ${describe(actual)}`;
-        const severity = isDeclared(actual) ? "warning" : "error";
-        this.report(frame, "eval.type-mismatch", reason, node, severity);
+        this.report(frame, "eval.type-mismatch", reason, node, "error", isDeclared(actual));
     }
 }
 
@@ -312,13 +317,14 @@ function checkCircular(
         return [];
     }
     record.status = "circular";
-    if (both(isReached, isCertain) !== "yes") {
+    if (isCertain !== "yes" || isReached === "no") {
         return [];
     }
     const path = module.syntax.source.slice(record.path.from, record.path.to);
     return [
         {
             severity: "error",
+            ...(isReached === "maybe" && { isConditional: true }),
             code: "eval.circular-file",
             reason:
                 file === module.file
@@ -337,7 +343,8 @@ function checkImported(
 ): Problem[] {
     // Whether schemas are checked is up to the application.
     const problem = imported?.problems.find(
-        ({ severity, code }) => severity === "error" && code !== "eval.schema-mismatch",
+        ({ severity, isConditional, code }) =>
+            severity === "error" && isConditional !== true && code !== "eval.schema-mismatch",
     );
     if (imported === undefined || problem === undefined || isReached === "no") {
         return [];
@@ -348,7 +355,8 @@ function checkImported(
     const cause = problem.code === "import.has-errors" ? problem.related[0] : undefined;
     return [
         {
-            severity: isReached === "yes" ? "error" : "warning",
+            severity: "error",
+            ...(isReached === "maybe" && { isConditional: true }),
             code: "import.has-errors",
             reason: `File ${quote(readPath(path, source))} cannot be imported, because it has an error`,
             range: shorten(path, source),

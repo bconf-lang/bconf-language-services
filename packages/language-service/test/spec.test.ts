@@ -80,7 +80,7 @@ describe("the examples of the spec", () => {
             BconfError
         ) {
             const problems = listProblems(await analyze(source, files));
-            if (!problems.some((problem) => problem.startsWith("error"))) {
+            if (!problems.some((problem) => problem.startsWith("error "))) {
                 unreported.push(actual.message);
             }
             const shorter = removeStatement(source, actual);
@@ -89,7 +89,9 @@ describe("the examples of the spec", () => {
         }
 
         const analysis = await analyze(source, files);
-        expect(listProblems(analysis).filter((problem) => problem.startsWith("error"))).toEqual([]);
+        expect(listProblems(analysis).filter((problem) => problem.startsWith("error "))).toEqual(
+            [],
+        );
         const { wrong, known, unknown } = compare(analysis, actual);
         expect(wrong).toEqual([]);
         totals.known += known;

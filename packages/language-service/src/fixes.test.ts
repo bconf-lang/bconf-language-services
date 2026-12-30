@@ -50,23 +50,6 @@ describe("the first fix", () => {
             '@schema { a = ("dev" | "prod") }\na = "prod"',
         ],
         ["@schema { port = @type int }\nprot = 1", "@schema { port = @type int }\nport = 1"],
-        // Other languages
-        ["port: 80", "port = 80"],
-        ["port:80", "port = 80"],
-        ["port := 80", "port = 80"],
-        ['"a b".c: 80', '"a b".c = 80'],
-        ["s: { a: 1, b: 2 }", "s = { a = 1; b = 2 }"],
-        ["s { a = 1 }", "s = { a = 1 }"],
-        ["# it's (a comment\na = 1 ## b", "// it's (a comment\na = 1 // b"],
-        ["a = 1,\nb = 2,", "a = 1\nb = 2"],
-        ["a = [1; 2]", "a = [1, 2]"],
-        ["a == 1", "a = 1"],
-        ["a = tru", "a = true"],
-        ["a = [yes, off, None]", "a = [true, false, null]"],
-        ["a = dev", 'a = "dev"'],
-        ["$dev = 1\na = dev", "$dev = 1\na = $dev"],
-        ["dev = 1\na = dev", 'dev = 1\na = ref("dev")'],
-        ["a = lower(B)", 'a = lower("B")'],
     ])("of %j is valid", async (source, expected) => {
         expect(await errors(source)).not.toEqual([]);
         const fixed = await fixAll(source);
@@ -93,10 +76,7 @@ describe("no fix", () => {
     ])("of %j is a guess that is too bad", async (source) => {
         const [problem] = await errors(source);
         expect(problem).toBeDefined();
-        // Quotes are always a possibility for a word.
-        expect(problem?.fixes ?? []).toEqual(
-            source.startsWith("a = port") ? [expect.anything()] : [],
-        );
+        expect(problem?.fixes ?? []).toEqual([]);
     });
 });
 
@@ -147,28 +127,10 @@ describe("explanations", () => {
         ]);
     });
 
-    test.each(["$port = 1\na = $prot", "$port = 1\na = port", "b = { a = 1; $x = 1 }\na = $x"])(
+    test.each(["$port = 1\na = $prot", "b = { a = 1; $x = 1 }\na = $x"])(
         "do not call the variable in %j unused",
         async (source) => {
             expect((await analyze(source)).problems).toHaveLength(1);
         },
     );
-
-    test("say what to write instead of an operator", async () => {
-        expect(await explain("a = $b == 1")).toEqual([
-            "Expected a newline or semicolon after the statement but found `=`",
-            "There are no operators. Write `eq(a, b)` instead",
-            [],
-        ]);
-        expect(await explain("$b = true\na = !$b")).toEqual([
-            "Expected a value but found identifier `!`",
-            "There are no operators. Write `not(a)` instead",
-            [],
-        ]);
-        expect(await explain('a = "b" + "c"')).toEqual([
-            "Expected a newline or semicolon after the statement but found identifier `+`",
-            'There are no operators. To join text, write `"${a}${b}"`',
-            [],
-        ]);
-    });
 });
