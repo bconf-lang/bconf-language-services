@@ -36,7 +36,7 @@ let manifest: Manifest;
 beforeAll(() => {
     project = realpathSync(mkdtempSync(join(tmpdir(), "bconf-lsp-")));
     const modules = join(project, "node_modules");
-    for (const folder of ["language-service", "linter", "lsp"]) {
+    for (const folder of ["language-service", "linter", "formatter", "lsp"]) {
         const cwd = join(PACKAGES, folder);
         const tarball = join(project, `${folder}.tgz`);
         execFileSync("pnpm", ["pack", "--out", tarball], { cwd, stdio: "pipe" });
@@ -75,6 +75,7 @@ test.each([
         import { FloatValue } from "bconfjs";
         import { Workspace, type Analysis } from "@bconf/language-service";
         import { quoteForMessage } from "@bconf/language-service/utils";
+        import { format, type FormatOptions } from "@bconf/formatter";
         import { LINT_RULES, lint, type LintCode, type LintProblem } from "@bconf/linter";
 
         const workspace = new Workspace({ read: () => ({ status: "not-found" }) });
@@ -84,6 +85,10 @@ test.each([
         const code: LintCode = "lint.already-set";
         export const found: LintProblem[] = lint(analysis!, { [code]: "off", all: "error" });
         export const text: string = quoteForMessage(LINT_RULES[code].description);
+        const options: FormatOptions = { indent: "tab", splitStatements: "always" };
+        export const formatted: string | undefined = format("a = 1", options);
+        // @ts-expect-error -- there is no such option
+        format("a = 1", { nope: true });
         // @ts-expect-error -- the types are not \`any\`
         workspace.open(1);
         // @ts-expect-error -- there is no such rule
@@ -109,12 +114,13 @@ test.each([
     60_000,
 );
 
-test("browsers can run the service and the linter", async () => {
+test("browsers can run the service, the linter and the formatter", async () => {
     writeFileSync(
         join(project, "browser.js"),
         `
             import { Workspace } from "@bconf/language-service";
             import { lint } from "@bconf/linter";
+            import { format } from "@bconf/formatter";
 
             const files = { "file:///base.bconf": "port = 80" };
             const workspace = new Workspace({
@@ -123,6 +129,7 @@ test("browsers can run the service and the linter", async () => {
             workspace.open("file:///app.bconf", '...@import "./base.bconf"\\nhost = $missing\\n$a = 1');
             export const result = workspace.analyze("file:///app.bconf").then((analysis) =>
                 JSON.stringify({
+                    text: format("a=1"),
                     port: String(analysis.get([{ type: "key", name: "port" }]).value.value),
                     problems: [...analysis.problems, ...lint(analysis)].map(({ code }) => code),
                 }),
@@ -144,6 +151,6 @@ test("browsers can run the service and the linter", async () => {
     const context = { URL, TextDecoder };
     const result: unknown = await runInNewContext(`${output[0].code}; app.result`, context);
     expect(result).toBe(
-        '{"port":"80","problems":["eval.undefined-variable","lint.unused-variable"]}',
+        '{"text":"a = 1\\n","port":"80","problems":["eval.undefined-variable","lint.unused-variable"]}',
     );
 });

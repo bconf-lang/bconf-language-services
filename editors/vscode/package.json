@@ -38,6 +38,7 @@
         "package": "rolldown -c && vsce package --no-dependencies --out bconf.vsix"
     },
     "dependencies": {
+        "@bconf/formatter": "workspace:*",
         "@bconf/language-service": "workspace:*",
         "@bconf/linter": "workspace:*",
         "@bconf/lsp": "workspace:*",
@@ -238,6 +239,124 @@
                     },
                     "default": {},
                     "markdownDescription": "What to report the problems of each lint rule as, or `off` to not look for them. A rule that is not listed has its default, or the level of `all`."
+                },
+                "bconf.format": {
+                    "type": "object",
+                    "scope": "window",
+                    "additionalProperties": false,
+                    "properties": {
+                        "maxConsecutiveBlankLines": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 100,
+                            "default": 1,
+                            "markdownDescription": "How many blank lines in a row are kept. More than that are removed."
+                        },
+                        "splitStatements": {
+                            "type": "string",
+                            "enum": [
+                                "never",
+                                "multiline",
+                                "always"
+                            ],
+                            "default": "never",
+                            "markdownDescription": "`\"never\"` keeps statements such as `host = \"a\"; port = 80` on one line. `\"multiline\"` puts each of them on its own line, unless the whole block is on one line. `\"always\"` also splits a block such as `{ a = 1; b = 2 }`."
+                        },
+                        "splitArrayItems": {
+                            "type": "string",
+                            "enum": [
+                                "never",
+                                "multiline",
+                                "always"
+                            ],
+                            "default": "never",
+                            "markdownDescription": "The same as `splitStatements`, for the items of an array."
+                        },
+                        "splitArguments": {
+                            "type": "string",
+                            "enum": [
+                                "never",
+                                "multiline",
+                                "always"
+                            ],
+                            "default": "never",
+                            "markdownDescription": "The same as `splitStatements`, for the arguments of a modifier."
+                        },
+                        "splitBranches": {
+                            "type": "string",
+                            "enum": [
+                                "never",
+                                "multiline",
+                                "always"
+                            ],
+                            "default": "never",
+                            "markdownDescription": "The same as `splitStatements`, for the branches of a resolver."
+                        },
+                        "semicolons": {
+                            "type": "string",
+                            "enum": [
+                                "never",
+                                "always",
+                                "preserve"
+                            ],
+                            "default": "never",
+                            "markdownDescription": "Whether the last statement of a line ends with a semicolon. `\"preserve\"` keeps what is written. The ones between two statements on a line always stay."
+                        },
+                        "trailingCommas": {
+                            "type": "string",
+                            "enum": [
+                                "never",
+                                "multiline",
+                                "preserve"
+                            ],
+                            "default": "multiline",
+                            "markdownDescription": "Whether there is a comma after the last item or argument. `\"multiline\"` writes one if the closing bracket is on another line, and `\"preserve\"` keeps what is written."
+                        },
+                        "leadingPipes": {
+                            "type": "string",
+                            "enum": [
+                                "never",
+                                "multiline",
+                                "preserve"
+                            ],
+                            "default": "preserve",
+                            "markdownDescription": "Whether there is a `|` before the first branch of a resolver. `\"multiline\"` writes one if there are several branches and the first one starts on its own line, and `\"preserve\"` keeps what is written."
+                        },
+                        "blockSpacing": {
+                            "type": "boolean",
+                            "default": true,
+                            "markdownDescription": "Whether there are spaces inside the brackets of a block, as in `{ a = 1 }`."
+                        },
+                        "arraySpacing": {
+                            "type": "boolean",
+                            "default": false,
+                            "markdownDescription": "Whether there are spaces inside the brackets of an array, as in `[ 1, 2 ]`."
+                        },
+                        "commentSpacing": {
+                            "anyOf": [
+                                {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 100
+                                },
+                                {
+                                    "type": "string",
+                                    "enum": [
+                                        "preserve"
+                                    ]
+                                }
+                            ],
+                            "default": "preserve",
+                            "markdownDescription": "How many spaces are before a comment that follows something on its line. `\"preserve\"` keeps what is written."
+                        },
+                        "alignComments": {
+                            "type": "boolean",
+                            "default": false,
+                            "markdownDescription": "Whether the comments at the end of lines that follow each other start in the same column. The longest line has the `commentSpacing`, or one space if that is preserved."
+                        }
+                    },
+                    "default": {},
+                    "markdownDescription": "How to format documents. An option that is not listed has its default. The indentation comes from `#editor.tabSize#` and `#editor.insertSpaces#`."
                 },
                 "bconf.server.path": {
                     "type": "string",

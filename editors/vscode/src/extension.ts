@@ -49,7 +49,10 @@ export function activate(context: vscode.ExtensionContext): Promise<void> {
             if (event.affectsConfiguration("bconf.server.path")) {
                 await restart();
             }
-            if (event.affectsConfiguration("bconf.lint")) {
+            if (
+                event.affectsConfiguration("bconf.lint") ||
+                event.affectsConfiguration("bconf.format")
+            ) {
                 await sendSettings();
             }
         }),
@@ -70,9 +73,11 @@ function enqueue(task: () => Promise<void>): Promise<void> {
 
 /** What the server is told, when it starts and whenever it changes. */
 function serverSettings(): object {
+    const settings = vscode.workspace.getConfiguration("bconf");
     return {
         allowedImports: allowedImports(vscode),
-        lint: vscode.workspace.getConfiguration("bconf").get("lint"),
+        lint: settings.get("lint"),
+        format: settings.get("format"),
     };
 }
 

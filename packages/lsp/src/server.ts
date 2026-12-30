@@ -19,12 +19,14 @@ import {
     type FileResult,
     type Problem,
 } from "@bconf/language-service";
+import { readFormatOptions } from "@bconf/formatter";
 import { findReferences, findRenameEdits } from "@bconf/language-service/editor";
 import { RemoteFiles } from "@bconf/language-service/remote";
 import { lint, readLintOptions, type LintProblem } from "@bconf/linter";
 import { RELOAD_COMMAND, codeActions, codeLenses, explainProblem } from "./allow.ts";
 import { complete } from "./completion.ts";
 import { DISK, Folders, toFile } from "./files.ts";
+import { formatDocument } from "./formatting.ts";
 import { hover, type Load } from "./hover.ts";
 import { definition, documentLinks, highlights, toRange } from "./navigation.ts";
 import { fixActions, wantsFixes } from "./fixes.ts";
@@ -56,6 +58,7 @@ export function startServer(connection: Connection, { version }: { version: stri
             folders.isEmpty ? findOpen(file) !== undefined : folders.has(file),
     });
     let lintOptions = readLintOptions({});
+    let formatOptions = readFormatOptions({});
     let canChangeFolders = false;
     let hasDocumentChanges = false;
     let canWatchFiles = false;
@@ -70,6 +73,7 @@ export function startServer(connection: Connection, { version }: { version: stri
         const options = params.initializationOptions as InitializationOptions | undefined;
         remote.allow(toStrings(options?.allowedImports));
         lintOptions = readLintOptions(options?.lint);
+        formatOptions = readFormatOptions(options?.format);
         canAllowImports = options?.canAllowImports === true;
         canShowPlaces = options?.canShowPlaces === true;
         canRefreshLenses = capabilities.workspace?.codeLens?.refreshSupport ?? false;
@@ -100,6 +104,8 @@ export function startServer(connection: Connection, { version }: { version: stri
                         : true,
                 documentSymbolProvider: true,
                 foldingRangeProvider: true,
+                documentFormattingProvider: true,
+                documentRangeFormattingProvider: true,
                 documentLinkProvider: {},
                 completionProvider: { triggerCharacters: [".", "$", "@", '"', "'"] },
                 signatureHelpProvider: { triggerCharacters: ["(", ",", " "] },
@@ -188,6 +194,7 @@ export function startServer(connection: Connection, { version }: { version: stri
         if (bconf !== undefined) {
             remote.allow(toStrings(bconf.allowedImports));
             lintOptions = readLintOptions(bconf.lint);
+            formatOptions = readFormatOptions(bconf.format);
             await refresh();
         }
     });
@@ -290,6 +297,17 @@ export function startServer(connection: Connection, { version }: { version: stri
 
     connection.onFoldingRanges(({ textDocument }) => answer(textDocument.uri, foldingRanges));
 
+    // Formatting only needs the text, and what a document imports could take a while.
+    connection.onDocumentFormatting(({ textDocument, options }) => {
+        const document = documents.get(textDocument.uri);
+        return document && formatDocument(document, options, formatOptions);
+    });
+
+    connection.onDocumentRangeFormatting(({ textDocument, options, range }) => {
+        const document = documents.get(textDocument.uri);
+        return document && formatDocument(document, options, formatOptions, range);
+    });
+
     connection.onDocumentLinks(({ textDocument }) =>
         answer(textDocument.uri, (analysis, document) => documentLinks(analysis, document, toUri)),
     );
@@ -358,6 +376,8 @@ type InitializationOptions = {
      * `all` is for the rules that are not listed.
      */
     lint?: unknown;
+    /** How to format documents, other than the indentation, which each request has. */
+    format?: unknown;
     /** Whether the editor runs `bconf.allowImport`, which only its own extension does. */
     canAllowImports?: unknown;
     /** Whether the editor runs `bconf.showPlaces`, which only its own extension does. */
