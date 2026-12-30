@@ -351,7 +351,7 @@ export function startServer(connection: Connection, { version }: { version: stri
 
 /** What an editor can set when it starts the server, and in the settings under `bconf`. */
 type InitializationOptions = {
-    /** The URLs and hosts that may be downloaded, such as `https://example.com/*`. */
+    /** The URLs that may be downloaded. Each one is complete, such as `https://example.com/a.bconf`. */
     allowedImports?: unknown;
     /**
      * What to report the problems of each lint rule as, such as `{ "lint.already-set": "off" }`.

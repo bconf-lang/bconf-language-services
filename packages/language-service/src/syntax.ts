@@ -409,9 +409,14 @@ export function shorten(node: { start: number; end?: number }, source: string): 
     return { from, to: from + line.length };
 }
 
+/** What `JSON.stringify()` leaves as it is, but a string cannot have or would hide. */
+const HIDDEN = /[\u007f-\u009f\u2028\u2029]/g;
+
 /** Writes a string the way it is written in a document, with double quotes. */
 export function writeString(text: string): string {
-    return JSON.stringify(text).replaceAll("${", "\\${");
+    return JSON.stringify(text)
+        .replaceAll("${", "\\${")
+        .replaceAll(HIDDEN, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
 }
 
 /** Writes a path the way it is written in a document, such as `servers[0].$port`. */

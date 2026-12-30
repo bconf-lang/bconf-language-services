@@ -187,6 +187,46 @@ describe("functions", () => {
     });
 });
 
+describe("the path of `ref()`", () => {
+    const KEYS = '"a b" = { c = 1 }\n"a\\tb" = { d = 1 }\n"it\'s" = { e = 1 }\n';
+
+    test.each([
+        [`x = ref('"a b".‸')`, ["c"]],
+        [`x = ref("'a b'.‸")`, ["c"]],
+        [`x = ref("\\"a b\\".‸")`, ["c"]],
+        [`x = ref('"a\\tb".‸')`, ["d"]],
+        [`x = ref("\\"a\\\\tb\\".‸")`, ["d"]],
+        ['x = ref("\\"it\'s\\".‸")', ["e"]],
+        [`x = ref("\${1}.‸")`, []],
+    ])("has the keys after a name in quotes in %s", async (source, expected) => {
+        const items = await complete(KEYS + source);
+        expect(items.map(({ name }) => name)).toEqual(expected);
+    });
+
+    test("can go on after a key that was completed", async () => {
+        const keys = `${KEYS}"f\\\${" = { g = 1 }\n`;
+        const items = await complete(`${keys}x = ref("‸")`);
+        for (const { insert } of items.slice(0, 4)) {
+            // oxlint-disable-next-line no-await-in-loop
+            expect(await complete(`${keys}x = ref("${insert}.‸")`), insert).toHaveLength(1);
+        }
+    });
+});
+
+test.each(["\u007F", "\u0085", "\u2028", "\n", "\t", '"', "${"])(
+    "a key with %j can be read again after it was completed",
+    async (char) => {
+        const name = `a${char}b`;
+        const escaped = Array.from(name, (letter) =>
+            /\w/.test(letter) ? letter : `\\u${letter.charCodeAt(0).toString(16).padStart(4, "0")}`,
+        ).join("");
+        const [item] = await complete(`@schema { "${escaped}" = @type int }\n‸`);
+        const { problems, root } = await analyze(`${item!.insert} = 1`);
+        expect(problems).toEqual([]);
+        expect(root.keys()).toEqual([name]);
+    },
+);
+
 test("writes values and types", async () => {
     const analysis = await analyze('a = { b = [1, 2.0]; c = env("X") }\nt = @type array :: string');
     expect(writeValue(analysis.root)).toBe(

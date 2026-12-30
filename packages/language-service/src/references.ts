@@ -2,7 +2,7 @@
 // is left alone, such as a name that is read from an import with an unknown path.
 
 import { NameGroups, idOf, isNamed, type Name } from "./names.ts";
-import { parseKeyPath, quoteForMessage, toSegment } from "./syntax.ts";
+import { parseKeyPath, quoteForMessage, toSegment, writeString } from "./syntax.ts";
 import type { Analysis, Location, Occurrence, Range, TextEdit } from "./types.ts";
 import type { Snapshot, Workspace } from "./workspace.ts";
 
@@ -319,26 +319,14 @@ function writeKey(name: string, style: Style): string {
     }
     const isRaw = !name.includes("'") && !CONTROL.test(name);
     if (style.outer === undefined) {
-        return isRaw && style.quote === "'" ? `'${name}'` : escape(name);
+        return isRaw && style.quote === "'" ? `'${name}'` : writeString(name);
     }
     if (style.outer === "'") {
         // Nothing can be escaped in a raw string, but the path in it can have escapes.
-        return escape(name).replaceAll("'", "\\u0027");
+        return writeString(name).replaceAll("'", "\\u0027");
     }
-    const text = isRaw ? `'${name}'` : escape(name);
-    return text.replaceAll(/["\\]/g, "\\$&").replaceAll("${", "\\${");
-}
-
-/** Writes a string with double quotes. */
-function escape(text: string): string {
-    const escaped = text
-        .replaceAll(/["\\]/g, "\\$&")
-        .replaceAll("${", "\\${")
-        .replaceAll(
-            new RegExp(CONTROL, "g"),
-            (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
-        );
-    return `"${escaped}"`;
+    const text = isRaw ? `'${name}'` : writeString(name);
+    return writeString(text).slice(1, -1);
 }
 
 // --- Checking the result

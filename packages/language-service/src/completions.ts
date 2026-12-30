@@ -5,7 +5,7 @@ import type { Token, TokenType } from "bconfjs/tooling";
 import { isString, scan, type Open } from "./brackets.ts";
 import { BUILTIN_MODIFIERS, findParameter } from "./builtins.ts";
 import { BUILTIN_DIRECTIVES } from "./directives.ts";
-import { writeKeyPath, parseKeyPath, rangeOf, writeString } from "./syntax.ts";
+import { writeKeyPath, parseKeyPath, rangeOf, writeString, toSegment } from "./syntax.ts";
 import { BUILTIN_TYPES, alternatives } from "./type-info.ts";
 import type {
     Analysis,
@@ -365,13 +365,15 @@ class Completer {
         }
         // The path starts at the root of the document.
         const root = this.#analysis.rootAt(this.#offset);
-        const block = dot === -1 ? root : blockAt(root, text.slice(0, dot));
+        const isRaw = isRawString(open);
+        // The path can have strings with escapes of their own.
+        const path = isRaw ? text.slice(0, dot) : readEscapes(text.slice(0, dot));
+        const block = dot === -1 ? root : blockAt(root, path);
         if (block === undefined) {
             return [];
         }
-        const isRaw = isRawString(open);
         return listNames(block, { from: this.#offset - word.length, to: this.#offset }, (key) =>
-            isRaw ? key : key.replaceAll(/[\\"]/g, "\\$&"),
+            isRaw ? key : writeString(key).slice(1, -1),
         );
     }
 }
@@ -475,30 +477,29 @@ function arrayOf(value: Value): ArrayInfo | undefined {
 }
 
 /** @returns The block at a key path, if there certainly is or may be one */
-function blockAt(root: BlockInfo, path: string): BlockInfo | undefined {
+function blockAt(root: BlockInfo, path: string | undefined): BlockInfo | undefined {
+    const nodes = path === undefined ? undefined : parseKeyPath(path, 0);
+    if (nodes === undefined) {
+        return undefined;
+    }
     let value: Value | undefined = root;
-    for (const node of parseKeyPath(path, 0) ?? [undefined]) {
-        if (value === undefined) {
+    for (const segment of nodes.map(toSegment)) {
+        if (value === undefined || segment === undefined) {
             return undefined;
         }
-        if (node?.type === "indexKey") {
-            value = arrayOf(value)?.get(node.index).value;
-            continue;
-        }
-        let segment: Segment | undefined;
-        if (node?.type === "identifier") {
-            segment = { type: "key", name: node.name };
-        } else if (node?.type === "variableKey") {
-            segment = { type: "variable", name: node.name };
-        } else if (node?.type === "string" && node.chunks.length === 1) {
-            const [chunk] = node.chunks;
-            if (chunk?.type === "textChunk") {
-                segment = { type: "key", name: chunk.text };
-            }
-        }
-        value = segment && blockOf(value)?.get(segment).value;
+        value =
+            segment.type === "index"
+                ? arrayOf(value)?.get(segment.index).value
+                : blockOf(value)?.get(segment).value;
     }
     return value && blockOf(value);
+}
+
+/** @returns What the text in a string with double quotes stands for, if no value is in it */
+function readEscapes(text: string): string | undefined {
+    const [node] = parseKeyPath(`"${text}"`, 0) ?? [];
+    const segment = toSegment(node);
+    return segment?.type === "key" ? segment.name : undefined;
 }
 
 function isRawString({ token: { type } }: Open): boolean {
