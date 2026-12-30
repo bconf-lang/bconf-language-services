@@ -242,9 +242,7 @@ export class Evaluation {
         const { value, place } = this.evaluate(node.source, frame);
         this.state.time += 1;
 
-        if (!shouldBe(value, ["block"])) {
-            this.reporter.wrongType(node.source, ["block"], value, frame);
-        }
+        this.reporter.checkKinds(node.source, ["block"], value, frame);
         if (!canBe(value, ["block"])) {
             return;
         }
@@ -362,9 +360,7 @@ export class Evaluation {
             }
 
             const { value, place } = this.evaluate(node.source, frame);
-            if (!shouldBe(value, ["array"])) {
-                this.reporter.wrongType(node.source, ["array"], value, frame);
-            }
+            this.reporter.checkKinds(node.source, ["array"], value, frame);
             const view = value instanceof Container ? this.state.view(value) : value;
             if (!(view instanceof View && view.kind === "array")) {
                 isKnown = false;
@@ -405,9 +401,7 @@ export class Evaluation {
                     break;
                 case "embeddedValueChunk": {
                     const { value } = this.evaluate(chunk.value, frame);
-                    if (!shouldBe(value, PRIMITIVES)) {
-                        this.reporter.wrongType(chunk, PRIMITIVES, value, frame);
-                    }
+                    this.reporter.checkKinds(chunk, PRIMITIVES, value, frame);
                     part = isPrimitive(value) ? String(value) : undefined;
                     break;
                 }
@@ -429,9 +423,6 @@ export class Evaluation {
         frame: Frame,
         path: readonly Segment[] | undefined,
     ): Result {
-        if (!frame.isType) {
-            this.module.resolvers.push({ node, isReached: frame.isReached });
-        }
         const candidates: Alternative[] = [];
         // Whether the next branch is reached, if the resolver is, and what is the case then.
         let isNext: Existence = "yes";
@@ -445,9 +436,7 @@ export class Evaluation {
             if (condition !== undefined) {
                 const inner = { ...frame, facts, isReached: both(frame.isReached, isNext) };
                 const { value } = this.evaluate(condition, inner);
-                if (!shouldBe(value, ["boolean"])) {
-                    this.reporter.wrongType(condition, ["boolean"], value, inner);
-                }
+                this.reporter.checkKinds(condition, ["boolean"], value, inner);
                 when = conditionOf(value) ?? createCondition();
                 isMet = facts?.decide(when) ?? decideAlone(when);
                 canFail ||= isMet === "maybe";
@@ -473,6 +462,10 @@ export class Evaluation {
             isNext = both(isNext, isMet === "yes" ? "no" : isMet === "no" ? "yes" : "maybe");
         }
 
+        if (!frame.isType) {
+            const { isReached } = frame;
+            this.module.resolvers.push({ node, isReached, isUnmatched: isNext });
+        }
         if (candidates.length === 0) {
             if (!canFail) {
                 const reason = "Every condition is `false`";

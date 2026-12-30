@@ -451,6 +451,11 @@ export interface Resolver {
     readonly node: ResolverNode;
     /** Whether it is evaluated. */
     readonly isReached: Existence;
+    /**
+     * Whether none of its branches is used, so that it fails. It is `no` for `($a => 1 | not($a) =>
+     * 2)`, because one of the conditions is always met.
+     */
+    readonly isUnmatched: Existence;
 }
 
 /**

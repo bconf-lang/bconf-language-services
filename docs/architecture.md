@@ -121,8 +121,8 @@ others while one of them is analyzed is only used for that one, so that the resu
 which file was opened first.
 
 A mistake in a part that may be evaluated, such as a branch of a resolver, is an error like any other. It has
-`isConditional`, because the document can still be valid, so that a file with one can be imported. A part that is
-never evaluated has no errors. An error leaves an unknown value
+`isConditional`, because the document can still be valid, so that a file with one can be imported. So does a value that is wrong in one case, such as `lower($name)` if
+`$name` can be `null`, unless the facts say that it is not. A part that is never evaluated has no errors. An error leaves an unknown value
 behind, so that one mistake is one problem. For the same reason, `syntax.ts` parses a document with a
 missing quote again as if it were there, because everything after it would be inside out otherwise.
 

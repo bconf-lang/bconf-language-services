@@ -274,6 +274,84 @@ $maybe = ($prod => null | { p = 1 })
     });
 });
 
+test("knows whether one of the branches is always used", async () => {
+    const analysis = await analyze(
+        `$a = ${A}\nb = ($a => 1 | not($a) => 2)\nc = ($a => 1 | ${B} => 2)\nd = ($a => 1 | 2)`,
+    );
+    expect(analysis.resolvers.map(({ isUnmatched }) => isUnmatched)).toEqual(["no", "maybe", "no"]);
+    const found = analysis.problems.filter(({ code }) => code === "lint.no-fallback");
+    expect(found).toHaveLength(1);
+});
+
+describe("a value that is wrong in one case", () => {
+    const MAYBE = `$prod = ${A}
+$name = ($prod => "a" | null)
+`;
+
+    test.each([
+        ["an argument", "a = lower($name)", "$name", "Expected `string`, but this can be `null`"],
+        [
+            "an argument that is a resolver",
+            'a = lower(($prod => 1 | "a"))',
+            "1",
+            "Expected `string`, found `1`",
+        ],
+        [
+            "a spread",
+            "a = { ...($prod => { b = 1 } | null) }",
+            "null",
+            "Expected `block`, found `null`",
+        ],
+        ["a spread in an array", "a = [...($prod => [1] | 2)]", "2", "Expected `array`, found `2`"],
+        [
+            "a condition",
+            "$c = ($prod => 1 | true)\na = ($c => 1 | 2)",
+            "$c",
+            "Expected `boolean`, but this can be `1`",
+        ],
+        ["a value in a string", 'a = "${($prod => 1 | {})}"', "{}", "found `block`"],
+        [
+            "a key that is set",
+            "$b = ($prod => {} | null)\n$b.c = 1",
+            "c",
+            "Cannot read key `c` of `null`",
+        ],
+    ])("reports %s", async (_, statements, marked, reason) => {
+        const source = MAYBE + statements;
+        const analysis = await analyze(source);
+        const [problem, ...others] = analysis.problems.filter(
+            ({ severity }) => severity === "error",
+        );
+        expect(others).toEqual([]);
+        expect(problem?.reason).toContain(reason);
+        expect(problem?.isConditional).toBe(true);
+        expect(source.slice(problem!.range.from, problem!.range.to)).toBe(marked);
+        expect(await countValid(source, analysis)).toBe(2);
+    });
+
+    test("says where the value is from", async () => {
+        const source = `${MAYBE}a = lower($name)`;
+        const [problem] = (await analyze(source)).problems;
+        expect(problem?.related).toEqual([
+            {
+                reason: "The value is from here",
+                range: { from: source.indexOf("null"), to: source.indexOf("null") + 4 },
+            },
+        ]);
+    });
+
+    test.each([
+        ["in the same condition", 'a = ($prod => lower($name) | "")'],
+        ["after comparing it", 'a = (eq($name, null) => "" | lower($name))'],
+        ["after coalesce()", 'a = lower(coalesce($name, "b"))'],
+        ["if only the kind is known", 'a = lower(env("A"))'],
+    ])("does not report it %s", async (_, statements) => {
+        const analysis = await analyze(MAYBE + statements);
+        expect(analysis.problems.filter(({ severity }) => severity === "error")).toEqual([]);
+        expect(await countValid(MAYBE + statements, analysis)).toBe(4);
+    });
+});
+
 describe("mistakes in a branch", () => {
     test.each([
         ["a name", `a = (${A} => $nope | 1)`, "eval.undefined-variable $nope"],

@@ -246,6 +246,21 @@ export function shouldBe(value: StoredValue, kinds: readonly Kind[]): boolean {
         : kinds.includes(kindOf(value));
 }
 
+/** @returns The values that something can be in some cases, but which are of none of the kinds */
+export function partsOutside(
+    value: StoredValue,
+    kinds: readonly Kind[],
+    facts: Facts | undefined,
+): readonly Part[] {
+    const parts = value instanceof Unknown ? (value.choice?.parts ?? []) : [];
+    return parts.filter(
+        (part) =>
+            !shouldBe(part.value, kinds) &&
+            part.when !== NEVER &&
+            (facts === undefined || facts.decide(part.when) !== "no"),
+    );
+}
+
 /**
  * @param results At least one
  * @param origin What makes it one of them

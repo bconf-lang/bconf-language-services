@@ -191,7 +191,7 @@ export const LINT_RULES: Readonly<Record<LintCode, LintRule>> = {
                 return [];
             }
             const seen = new Set<ResolverNode>();
-            return analysis.resolvers.flatMap(({ node, isReached }) => {
+            return analysis.resolvers.flatMap(({ node, isReached, isUnmatched }) => {
                 const { branches } = node;
                 const last = branches.at(-1);
                 if (
@@ -203,18 +203,8 @@ export const LINT_RULES: Readonly<Record<LintCode, LintRule>> = {
                     return [];
                 }
                 seen.add(node);
-                const values = branches.map(({ condition }) => analysis.valueOf(condition as Node));
-                const isAlwaysMet = values.some(
-                    (value) => value?.kind === "boolean" && value.value,
-                );
                 // One that certainly fails is an error already.
-                const isNeverMet =
-                    values.every((value) => value?.kind === "boolean" && !value.value) ||
-                    analysis.documentProblems.some(
-                        ({ code, range }) =>
-                            code === "eval.resolver-no-match" && range.from === node.start,
-                    );
-                return isAlwaysMet || isNeverMet
+                return isUnmatched !== "maybe"
                     ? []
                     : {
                           reason: "No branch is used if every condition is false",

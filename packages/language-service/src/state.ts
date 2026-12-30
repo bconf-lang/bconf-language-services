@@ -13,6 +13,7 @@ import type { Reporter } from "./problems.ts";
 import type { SchemaRecord } from "./schema.ts";
 import { all, createCondition, not, type Condition, type Facts } from "./conditions.ts";
 import { rangeOf, type Syntax } from "./syntax.ts";
+import { KINDS } from "./type-info.ts";
 import type {
     Assignment,
     Block,
@@ -38,6 +39,7 @@ import {
     join,
     lookup,
     namesIn,
+    partsOutside,
     normalizeIndex,
     placeIn,
     resolvePlace,
@@ -294,6 +296,14 @@ export class State {
         const value = latest(view.container, segment, before);
         if (before.exists === "yes" && !shouldBe(value, [kind])) {
             this.#reporter.mismatch(value, next, frame);
+        } else if (before.exists === "yes") {
+            const wrong = partsOutside(value, [kind], frame.facts).map((part) => part.value);
+            if (wrong.length > 0) {
+                const kinds = KINDS.filter((other) =>
+                    wrong.some((part) => shouldBe(part, [other])),
+                );
+                this.#reporter.mismatch(value, next, frame, kinds, true);
+            }
         }
         let child: Container;
         if (before.exists === "no") {

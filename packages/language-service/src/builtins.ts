@@ -335,6 +335,12 @@ export function callModifier(
                 throw FAILED;
             }
         }
+        const { parameters } = signature;
+        for (const [index, value] of values.entries()) {
+            const { kinds } = (parameters[index] ?? parameters.at(-1)) as Parameter;
+            const argument = partAt<Expression | SpreadNode>(module, node.args, index);
+            reporter.wrongCases(argument ?? node, kinds, value, frame);
+        }
         if (args.isComplete) {
             const { statement } = frame;
             const call = { name, args: args.results, values, ctx, statement, time: state.time };

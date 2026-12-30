@@ -18,6 +18,7 @@ import type {
     Problem,
     ProblemCode,
     Range,
+    RelatedPlace,
     Segment,
     TypeInfo,
 } from "./types.ts";
@@ -28,6 +29,9 @@ import {
     isDeclared,
     isPrimitive,
     kindsOf,
+    partsOutside,
+    shouldBe,
+    type Part,
     type Budget,
     type PathPart,
     type StoredValue,
@@ -127,7 +131,13 @@ export class Reporter {
     }
 
     /** Reports that something cannot be read from a value. */
-    mismatch(value: StoredValue, { segment, node }: PathPart, frame: Frame): void {
+    mismatch(
+        value: StoredValue,
+        { segment, node }: PathPart,
+        frame: Frame,
+        kinds = kindsOf(value),
+        isAssumed = isDeclared(value),
+    ): void {
         let part = "a key";
         if (segment !== undefined) {
             part =
@@ -135,8 +145,65 @@ export class Reporter {
                     ? `item ${quote(segment.index)}`
                     : `${segment.type} ${quote(segment.name)}`;
         }
-        const reason = `Cannot read ${part} of ${quote(writeKinds(kindsOf(value)))}`;
-        this.report(frame, "eval.type-mismatch", reason, node, "error", isDeclared(value));
+        const reason = `Cannot read ${part} of ${quote(writeKinds(kinds))}`;
+        this.report(frame, "eval.type-mismatch", reason, node, "error", isAssumed);
+    }
+
+    /** Reports a value that is not of one of the kinds, or that is not in every case. */
+    checkKinds(
+        node: { start: number; end?: number },
+        kinds: readonly Kind[],
+        value: StoredValue,
+        frame: Frame,
+    ): void {
+        if (shouldBe(value, kinds)) {
+            this.wrongCases(node, kinds, value, frame);
+        } else {
+            this.wrongType(node, kinds, value, frame);
+        }
+    }
+
+    /**
+     * Reports the values that something can be, but should not. Each one that is written in the
+     * expression itself is marked there.
+     */
+    wrongCases(
+        node: { start: number; end?: number },
+        kinds: readonly Kind[],
+        value: StoredValue,
+        frame: Frame,
+    ): void {
+        const elsewhere: Part[] = [];
+        for (const part of partsOutside(value, kinds, frame.facts)) {
+            const branch = part.branches.at(-1);
+            const { start, end = start } = branch?.value ?? { start: -1 };
+            const isInside =
+                branch?.module === this.#module && start >= node.start && end <= (node.end ?? 0);
+            if (isInside) {
+                const reason = expected(quote(writeKinds(kinds)), writeFound(part.value));
+                this.report(frame, "eval.type-mismatch", reason, branch.value, "error", true);
+            } else {
+                elsewhere.push(part);
+            }
+        }
+        if (elsewhere.length === 0) {
+            return;
+        }
+        const found = [...new Set(elsewhere.map((part) => writeFound(part.value)))].join(" or ");
+        const reason = `Expected ${quote(writeKinds(kinds))}, but this can be ${found}`;
+        const problem = this.report(frame, "eval.type-mismatch", reason, node, "error", true);
+        problem?.related.push(...elsewhere.flatMap((part) => this.#relatedTo(part)));
+    }
+
+    #relatedTo({ branches }: Part): RelatedPlace[] {
+        const branch = branches.at(-1);
+        if (branch === undefined) {
+            return [];
+        }
+        const { module, value } = branch;
+        const range = shorten(value, module.syntax.source);
+        const file = module === this.#module ? {} : { file: module.file };
+        return [{ reason: "The value is from here", range, ...file }];
     }
 
     wrongType(
