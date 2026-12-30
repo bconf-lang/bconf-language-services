@@ -7,12 +7,13 @@ bconfjs           lexer, parser, built-in functions, types
             ├─ server  translates between the two and the Language Server Protocol
             │    └─ editors
             └─ other tools and web pages, which can also use only the service
+  └─ formatter    how a document is written, for the server and other tools
 ```
 
 ## The service
 
-The service is the package `@bconf/language-service`, the linter is `@bconf/linter`, and the server is
-`@bconf/lsp`. The first two have everything that is about bconf. The server only translates, so that every
+The service is the package `@bconf/language-service`, the linter is `@bconf/linter`, the formatter is
+`@bconf/formatter`, and the server is `@bconf/lsp`. The first three have everything that is about bconf. The server only translates, so that every
 other tool gets the same features.
 
 - **It runs in browsers.** It only imports `bconfjs`. Files are given to it, and it never reads them
@@ -238,6 +239,27 @@ follow from that, and `pnpm test -u` adds it to the READMEs and to the `bconf.li
 Every rule goes through all assignments or blocks each time that somebody types, so look at what is cheap
 first, and only read `occurrences` or `nodesAt()` for what is left. `pnpm bench` shows how long each one takes.
 
+## The formatter
+
+The formatter only needs the syntax of a document, so it uses `bconfjs` and not the service. It works on the
+tokens instead of writing the syntax tree again, because the tree has no comments or line breaks, and the writer
+decides about both.
+
+- **It decides about gaps.** `readPieces()` puts the tokens of a string together, because nothing in a string can
+  change, and finds out what each bracket is for. `plan()` then decides for each bracket which separators it
+  has and what in it goes on a new line. `writeGaps()` writes what is between every two pieces, and each gap
+  that is different is an edit.
+- **Each edit is valid by itself**, so that an editor can format only some lines. A change that would need two
+  edits is not made, such as moving a comma to before a comment.
+- **Formatting twice is the same as once**, for every combination of options. What an option looks at can't
+  be something that the same option changes, unless the result says the same.
+- **Preferences are options.** Something that people would want in different ways gets an option in
+  `options.ts`, and lines are never wrapped. `pnpm test -u` adds an option to the README and to the
+  `bconf.format` setting of the extension.
+
+`random.test.ts` checks this with documents that have white space, comments and separators everywhere. After a
+change, run it once with a much higher `COUNT`.
+
 ## The server
 
 The server holds a `Workspace` and publishes the problems of open documents, with what the linter finds in
@@ -245,7 +267,7 @@ them. A document that is open is used instead of the file on the disk. When a fi
 checked again. Editors that can watch files say when one changes on the disk, and saving a document
 also reads the others again. What was found out about them is only thrown away if they are different.
 
-For everything else, such as hover and completion, it asks the `Analysis` of the text that the
+Formatting only needs the text of the document. For everything else, such as hover and completion, it asks the `Analysis` of the text that the
 document has at that moment. If the text changes before the answer is ready, there is none, because the
 positions would not fit anymore. What the server shows of a document is in code or
 escaped, so that a viewer of Markdown does not load an image that a file names.

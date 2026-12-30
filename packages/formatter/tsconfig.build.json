@@ -1,0 +1,15 @@
+{
+    // Only for publishing. Everything in this repository uses the TypeScript files as they are.
+    "extends": "../../tsconfig.json",
+    "compilerOptions": {
+        "noEmit": false,
+        "rootDir": "src",
+        "outDir": "dist",
+        "declaration": true,
+        "declarationMap": true,
+        "sourceMap": true,
+        "rewriteRelativeImportExtensions": true
+    },
+    "include": ["src"],
+    "exclude": ["**/*.test.ts"]
+}

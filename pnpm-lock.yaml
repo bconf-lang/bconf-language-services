@@ -206,6 +206,9 @@ importers:
 
   editors/vscode:
     dependencies:
+      '@bconf/formatter':
+        specifier: workspace:*
+        version: link:../../packages/formatter
       '@bconf/language-service':
         specifier: workspace:*
         version: link:../../packages/language-service
@@ -229,6 +232,12 @@ importers:
         specifier: ^1.6.0
         version: 1.6.0
 
+  packages/formatter:
+    dependencies:
+      bconfjs:
+        specifier: ^0.4.0
+        version: 0.4.0
+
   packages/language-service:
     dependencies:
       bconfjs:
@@ -246,6 +255,9 @@ importers:
 
   packages/lsp:
     dependencies:
+      '@bconf/formatter':
+        specifier: workspace:^
+        version: link:../formatter
       '@bconf/language-service':
         specifier: workspace:^
         version: link:../language-service
