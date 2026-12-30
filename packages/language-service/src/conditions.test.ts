@@ -200,7 +200,7 @@ describe("mistakes in a branch", () => {
             `a = (${A} => 1 | $nope => 2 | 3)`,
             "eval.undefined-variable $nope",
         ],
-        ["a wrong argument", `a = (${A} => lower(1) | 1)`, "eval.type-mismatch lower"],
+        ["a wrong argument", `a = (${A} => lower(1) | 1)`, "eval.type-mismatch 1"],
         ["a wrong value", `$x = 1\na = (${A} => $x.y | 1)`, "eval.type-mismatch y"],
         ["ref()", `x = 1\na = (${A} => ref("y") | 1)`, "eval.undefined-key y"],
         ["a file", `a = (${A} => @import "./no.bconf" | {})`, 'eval.file-load-failed "./no.bconf"'],

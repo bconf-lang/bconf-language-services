@@ -28,6 +28,8 @@ export type Spot = Origin & {
     key: Range | undefined;
     /** Where another file sets it. */
     elsewhere: Location | undefined;
+    /** Whether `expression` is not the value itself, but has it in it. */
+    isPart?: boolean;
 };
 
 /** Finds what in a file sets a part of a value, or the statement that brings it from another file. */
@@ -91,7 +93,9 @@ function locatePart(
     const { own, elsewhere } = followWrite(module, write, item?.type === "spread");
     if (own === undefined || own.statement === outer.statement) {
         const expression = item?.type === "spread" ? item : (item ?? outer.expression);
-        return { ...outer, expression, key: item === undefined ? outer.key : undefined, elsewhere };
+        const isPart = item === undefined || item.type === "spread";
+        const key = item === undefined ? outer.key : undefined;
+        return { ...outer, expression, key, elsewhere, isPart };
     }
     const { node } = own.statement;
     const isAssigned = node.type === "keyValue";
@@ -105,6 +109,7 @@ function locatePart(
         statement: own.statement,
         key: key && rangeOf(key),
         elsewhere,
+        isPart: node.type === "spread",
     };
 }
 

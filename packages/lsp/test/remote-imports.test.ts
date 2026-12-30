@@ -156,7 +156,7 @@ describe("with the extension", () => {
         await expectProblems(opened, [
             {
                 ...NOT_LOADED,
-                message: expect.stringContaining(`It redirects to \`${target}\``) as unknown,
+                message: expect.stringContaining(`it redirects to \`${target}\``) as unknown,
             },
         ]);
         await expect.poll(() => titles(opened)).toContain(`Allow ${target}`);

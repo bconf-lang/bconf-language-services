@@ -446,8 +446,11 @@ function sizeOf(type: BlockValue): number {
     return size;
 }
 
+/** What is wrong with a type, and the data of all of it. */
+export type InvalidType = Mismatch & { data: BconfValue };
+
 /** Reads the type that a block describes, or finds what is wrong with it. */
-export function toType(value: ReadValue, budget: Budget): Type | Mismatch {
+export function toType(value: ReadValue, budget: Budget): Type | InvalidType {
     const { data, isComplete: isKnown } = new TypeReader(budget).read(value);
     try {
         const type = createType(data as BlockValue);
@@ -457,8 +460,17 @@ export function toType(value: ReadValue, budget: Budget): Type | Mismatch {
         if (mismatch === undefined) {
             throw error;
         }
-        return mismatch;
+        return { ...mismatch, data };
     }
+}
+
+export function isKind(kind: string): boolean {
+    return Object.hasOwn(ENTRIES, kind);
+}
+
+/** @returns Whether a kind of type can have an entry with a name */
+export function hasEntry(kind: unknown, name: string): boolean {
+    return typeof kind !== "string" || !(kind in ENTRIES) || ENTRIES[kind as TypeKind].has(name);
 }
 
 /** @returns Whether an entry of a type means the same as if it was left out */

@@ -94,6 +94,8 @@ type OpenString = {
     quote: string;
     /** The line breaks that are in it. */
     breaks: number[];
+    /** Where its closing quote is, if it has one in a later line. */
+    closedAt?: number;
 };
 
 /** How many quotes that are missing are added. */
@@ -183,19 +185,30 @@ function withoutLineBreaks(parsed: Parsed, strings: readonly OpenString[]): Pars
     const breaks = new Set(strings.flatMap(({ breaks: offsets }) => offsets));
     const problems = [
         ...parsed.problems.filter(({ range }) => !breaks.has(range.from)),
-        ...strings.map(({ from, to, quote: mark }): Problem => ({
+        ...strings.map((string): Problem => ({
             severity: "error",
             code: "syntax.unexpected",
             reason: "This string has several lines, but only one quote on each side",
-            advice: `Use three quotes, as in \`${mark.repeat(3)}\``,
-            range: { from, to },
+            range: { from: string.from, to: string.to },
             related: [],
+            ...threeQuotes(string),
         })),
     ];
     return {
         ...parsed,
         problems: problems.toSorted((left, right) => left.range.from - right.range.from),
     };
+}
+
+function threeQuotes({ from, quote: mark, closedAt }: OpenString): Pick<Problem, "fixes"> {
+    if (closedAt === undefined) {
+        return {};
+    }
+    const edits = [from, closedAt].map((at) => ({
+        range: { from: at, to: at + 1 },
+        text: mark.repeat(3),
+    }));
+    return { fixes: [{ title: "Use three quotes", edits }] };
 }
 
 /**
@@ -251,6 +264,10 @@ function findOpenStrings({ tokens, diagnostics }: Lexed, source: string): OpenSt
             }
         } else if (QUOTES.has(type) && top?.type === type) {
             stack.pop();
+            const known = strings.at(-1);
+            if (known?.from === top.offset) {
+                known.closedAt = offset;
+            }
         } else if (QUOTES.has(type) || type in CLOSING) {
             stack.push(token);
         } else if (literal === CLOSING[top?.type as Token["type"]]) {

@@ -20,7 +20,7 @@ import { BUILTIN_MODIFIERS, callModifier, type Arguments } from "./builtins.ts";
 import { resolveCalls, setResult } from "./declarations.ts";
 import { DIRECTIVES } from "./directives.ts";
 import { OccurrenceRecord } from "./present.ts";
-import { Reporter, describe, findProblems } from "./problems.ts";
+import { Reporter, findProblems } from "./problems.ts";
 import { State, type Frame, type Module, type Scope, type VariableRecord } from "./state.ts";
 import { formatPath, parseKeyPath, quote, rangeOf, type Syntax } from "./syntax.ts";
 import { KINDS } from "./type-info.ts";
@@ -211,7 +211,7 @@ export class Evaluation {
         this.state.time += 1;
 
         if (!shouldBe(value, ["block"])) {
-            this.reporter.wrongType(node.source, "Spread source", "a block", value, frame);
+            this.reporter.wrongType(node.source, ["block"], value, frame);
         }
         if (!canBe(value, ["block"])) {
             return;
@@ -331,7 +331,7 @@ export class Evaluation {
 
             const { value, place } = this.evaluate(node.source, frame);
             if (!shouldBe(value, ["array"])) {
-                this.reporter.wrongType(node.source, "Spread source", "an array", value, frame);
+                this.reporter.wrongType(node.source, ["array"], value, frame);
             }
             const view = value instanceof Container ? this.state.view(value) : value;
             if (!(view instanceof View && view.kind === "array")) {
@@ -374,8 +374,7 @@ export class Evaluation {
                 case "embeddedValueChunk": {
                     const { value } = this.evaluate(chunk.value, frame);
                     if (!shouldBe(value, PRIMITIVES)) {
-                        const expected = "a primitive value";
-                        this.reporter.wrongType(chunk, "Embedded value", expected, value, frame);
+                        this.reporter.wrongType(chunk, PRIMITIVES, value, frame);
                     }
                     part = isPrimitive(value) ? String(value) : undefined;
                     break;
@@ -411,8 +410,7 @@ export class Evaluation {
                 const inner = { ...frame, isReached: both(frame.isReached, isNext) };
                 const { value } = this.evaluate(condition, inner);
                 if (!shouldBe(value, ["boolean"])) {
-                    const subject = "Resolver condition";
-                    this.reporter.wrongType(condition, subject, "a boolean", value, inner);
+                    this.reporter.wrongType(condition, ["boolean"], value, inner);
                 }
                 isMet = value === true ? "yes" : value === false ? "no" : "maybe";
                 canFail ||= isMet === "maybe";
@@ -432,7 +430,7 @@ export class Evaluation {
 
         if (candidates.length === 0) {
             if (!canFail) {
-                const reason = "Resolver did not match any branch";
+                const reason = "Every condition is `false`";
                 this.reporter.report(frame, "eval.resolver-no-match", reason, node);
             }
             return { value: ANYTHING };
@@ -458,7 +456,7 @@ export class Evaluation {
             case "string": {
                 const { value } = this.evaluate(node, frame);
                 if (value === "") {
-                    const reason = "Quoted key cannot resolve to an empty string";
+                    const reason = "A key cannot be an empty string";
                     this.reporter.report(frame, "eval.invalid-key", reason, node);
                     return undefined;
                 }
@@ -595,7 +593,7 @@ export class Evaluation {
         const nodes = parseKeyPath(text, hasPlace ? chunk.start : 0);
         if (nodes === undefined) {
             const reason = `Invalid key path ${quote(text)}`;
-            this.reporter.report(frame, "eval.invalid-key", reason, node);
+            this.reporter.report(frame, "eval.invalid-key", reason, arg ?? node);
             return { value: ANYTHING };
         }
 
@@ -677,12 +675,11 @@ export class Evaluation {
         }
 
         const result = directive(this, node, inner);
-        if (isStatement && result !== undefined) {
-            const produced = describe(result.value);
-            const reason = `Directive ${quote(node.name)} must produce no result as a statement but produced ${produced}`;
+        // Without arguments, that is already the mistake.
+        if (isStatement && result !== undefined && node.args.length > 0) {
+            const reason = `The result of ${quote(node.name)} is not used`;
             const problem = this.reporter.report(frame, "eval.function-failed", reason, node);
             if (problem !== undefined && node.name === "@import") {
-                problem.advice = "Write `...@import` to add the keys of the file to this block";
                 const range = { from: node.start, to: node.start };
                 problem.fixes = [
                     { title: "Change to ...@import", edits: [{ range, text: "..." }] },

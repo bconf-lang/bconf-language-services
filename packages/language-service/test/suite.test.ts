@@ -25,14 +25,6 @@ const NOT_REPORTED = new Set([
     "Declaring a modifier does not create it",
 ]);
 
-/** Says what is wrong with the only type of a union that a block is meant for. */
-const REPORTED_DIFFERENTLY: Record<string, string> = {
-    "A nested value that does not match a union with `self`":
-        "Expected a value that matches one of the types at `node.next.next` but found int (1)",
-    "A block with keys from two branches of a union":
-        "Expected a value at `address.port` but found nothing",
-};
-
 /** Every type in the variables and keys of a value. */
 function typesIn(value: Value): TypeInfo[] {
     if (value.kind === "array") {
@@ -91,18 +83,18 @@ describe.each(FILES)("%s", (file) => {
     test.each(cases)("$name", async ({ name, input, expected, setup = {} }) => {
         const { checkSchemas, files = {} } = setup;
         const analysis = await analyze(input, files);
-        const reasons = analysis.problems
+        // The messages are our own, so only what kind of error it is can be compared.
+        const codes: string[] = analysis.problems
             .filter(({ code }) => !code.startsWith("lint."))
-            .map(({ reason }) => reason);
+            .map(({ code }) => code);
         const actual = await evaluate(input, files);
         if (NOT_REPORTED.has(name)) {
             expect(actual).toBeInstanceOf(BconfError);
-            expect(reasons).toEqual([]);
+            expect(codes).toEqual([]);
         } else if (actual instanceof BconfError) {
             // The service and `evaluate` always check schemas.
             expect(expected.error !== undefined || checkSchemas !== true).toBe(true);
-            const reason = REPORTED_DIFFERENTLY[name] ?? actual.reason;
-            expect(reasons).toContain(reason);
+            expect(codes).toContain(actual.code);
         } else {
             expect(listProblems(analysis).filter((text) => text.startsWith("error "))).toEqual([]);
             const { wrong, unknown } = compare(analysis, actual);

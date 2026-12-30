@@ -2,8 +2,8 @@
 // that anyone can write one like them.
 
 import type { KeyValueNode, Node } from "bconfjs/tooling";
-import { describeKinds } from "./problems.ts";
 import { quote, rangeOf } from "./syntax.ts";
+import { KINDS } from "./type-info.ts";
 import type {
     Analysis,
     Assignment,
@@ -22,6 +22,29 @@ import type {
     Value,
     Variable,
 } from "./types.ts";
+
+const KIND_NAMES: Record<Kind, string> = {
+    string: "a string",
+    int: "an int",
+    float: "a float",
+    boolean: "a boolean",
+    null: "null",
+    array: "an array",
+    block: "a block",
+};
+
+/** Describes what a value can be, such as `a string or a number`. */
+function describeKinds(kinds: readonly Kind[]): string {
+    if (kinds.length === KINDS.length) {
+        return "a value";
+    }
+    const isNumber = kinds.includes("int") && kinds.includes("float");
+    const names = kinds
+        .filter((kind) => !(isNumber && kind === "float"))
+        .map((kind) => (isNumber && kind === "int" ? "a number" : KIND_NAMES[kind]));
+    const last = names.pop() ?? "nothing";
+    return names.length === 0 ? last : `${names.join(", ")} or ${last}`;
+}
 
 /** Checks a file with every rule that is not off, except where a comment says to ignore it. */
 export function lint(analysis: Analysis, options: LintOptions = {}): Problem[] {

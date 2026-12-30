@@ -44,15 +44,18 @@ export type Problem = {
     /** Says what is wrong, but neither where it is nor what to do about it. */
     reason: string;
     /**
-     * What somebody could do about it, or what they probably meant. It is written like `reason`, so
-     * that `${reason}. ${advice}` is a message with both.
+     * What was probably meant, such as ``Did you mean `port`?``. It is written like `reason`, so
+     * that `${reason}. ${advice}` is a message with both. What somebody could do about a problem is
+     * in `fixes`.
      */
     advice?: string;
     /** Empty if there is no text to point at, such as at the end of the source. */
     range: Range;
     related: RelatedPlace[];
-    /** What could be written instead, with the most likely one first. */
+    /** What would solve it, with the most likely one first. */
     fixes?: Fix[];
+    /** Set if the marked text is for something that should no longer be used. */
+    isDeprecated?: true;
 };
 
 /** A change that would solve a problem. It is a guess, so a person has to choose it. */
@@ -94,7 +97,7 @@ export type LintCode =
 export type LintOptions = Partial<Record<LintCode | "all", Severity | "off">>;
 
 /** What a rule reports, without what the options decide. */
-export type Finding = Pick<Problem, "reason" | "advice" | "range" | "related">;
+export type Finding = Pick<Problem, "reason" | "advice" | "range" | "related" | "isDeprecated">;
 
 export type LintRule = {
     /** What its problems are reported as by default. */

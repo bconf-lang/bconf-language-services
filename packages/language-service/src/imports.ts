@@ -25,7 +25,7 @@ export function checkImport(path: string, from: string): { specifier?: string; r
     // A two-character protocol is a Windows drive letter, such as `c:`.
     const isLocal = url?.host === "" && (url.protocol === "file:" || url.protocol.length === 2);
     if (!isLocal) {
-        return { reason: "only paths and file:, http: and https: URLs can be imported" };
+        return { reason: "only paths and `file:`, `http:` and `https:` URLs can be imported" };
     }
     return isFromRemote
         ? { reason: "a remote file cannot import local files" }

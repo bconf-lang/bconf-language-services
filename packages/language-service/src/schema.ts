@@ -1,9 +1,20 @@
 // Compares values with types: a block with its `@schema`, and the arguments of declared functions.
-// `bconfjs` does the comparing, and this finds what in the document each mismatch is about.
+// `bconfjs` does the comparing, and this finds what in the document each mismatch is about. The
+// messages are written from the type and the value, and not from the words of `bconfjs`.
 
-import { FloatValue, type BlockValue, type Value as BconfValue } from "bconfjs";
-import { describeMismatch, findMismatches, type Mismatch } from "bconfjs/tooling";
-import { describeKinds } from "./problems.ts";
+import { BlockValue, FloatValue, typeOf, type Value as BconfValue } from "bconfjs";
+import { findMismatches, type Mismatch } from "bconfjs/tooling";
+import { insertStatements, removeFix, writePlaceholder } from "./fixes.ts";
+import {
+    expected,
+    listNames,
+    quoteWritten,
+    writeCounts,
+    writeExpected,
+    writeFoundData,
+    writeKinds,
+    writeOptions,
+} from "./problems.ts";
 import {
     locateValue,
     rangeOfSpot,
@@ -15,10 +26,10 @@ import {
 } from "./locate.ts";
 import type { Module } from "./state.ts";
 import { MAX_SUGGESTIONS, closest, isPlain, suggest } from "./suggest.ts";
-import { quote, rangeOf } from "./syntax.ts";
-import { DataReader } from "./type-data.ts";
-import { TypeData, alternatives, typesInside } from "./type-info.ts";
-import type { Existence, Kind, Problem, Range, TypeInfo } from "./types.ts";
+import { formatPath, quote, rangeOf } from "./syntax.ts";
+import { DataReader, hasEntry, isKind } from "./type-data.ts";
+import { TypeData, alternatives, detailsOf, typesInside, writeData } from "./type-info.ts";
+import type { Existence, Fix, Kind, Problem, Range, TypeInfo, TypeKind } from "./types.ts";
 import {
     ChoiceContainer,
     Container,
@@ -50,6 +61,24 @@ export type Finding = Mismatch & {
     isAssumed: boolean;
     /** What was compared, which is only a part of the value if that is one of a few. */
     compared: Compared;
+    /** The type that the path from `from` on is in. */
+    scope: { type: BlockValue; from: number };
+    /** What `compared` has as data. */
+    data: BconfValue;
+    /** What `findMismatches` needs to leave out what is not known. */
+    reader: DataReader;
+    /** The kinds of the value, if only those are known. */
+    kinds?: readonly Kind[];
+    /** For a key which says what branch of a union a block is, the values that one has. */
+    allowed?: readonly BconfValue[];
+};
+
+/** A mismatch of `bconfjs`, and what is known about it in addition. */
+type Refined = Mismatch & {
+    /** The type that the path from `depth` on is in, if it is not the whole type. */
+    scope?: { type: BlockValue; depth: number };
+    kinds?: readonly Kind[];
+    allowed?: readonly BconfValue[];
 };
 
 /** A value and what it has to match. `path` is where it is in the whole value. */
@@ -77,6 +106,8 @@ export function check(
     return [...certain, ...possible];
 }
 
+type Known = Pick<Finding, "data" | "reader">;
+
 /** What does not match, and what may not. */
 type Findings = { certain: Finding[]; possible: Finding[] };
 
@@ -95,15 +126,16 @@ class Checker {
         const { value, type } = compared;
         const reader = new DataReader(this.#budget);
         const data = reader.read(value);
+        const known = { data, reader };
         const certain = findMismatches(data, type, reader)
             .flatMap((found) => refine(found, data, type, reader))
-            .map((mismatch) => this.#locate(mismatch, compared, false));
+            .map((mismatch) => this.#locate(mismatch, compared, known, false));
         const possible: Finding[] = [];
         for (const { path, block } of reader.partial) {
-            certain.push(...this.#findMissing(path, block, compared));
+            certain.push(...this.#findMissing(path, block, compared, known));
         }
         for (const { path, value: unknown } of reader.unknown) {
-            const found = this.#checkUnknown(path, unknown, compared);
+            const found = this.#checkUnknown(path, unknown, compared, known);
             certain.push(...found.certain);
             possible.push(...found.possible);
         }
@@ -123,14 +155,14 @@ class Checker {
     }
 
     /** Checks a value that is one of a few, or of which only the kind is known. */
-    #checkUnknown(path: Path, value: Unknown | View, compared: Compared): Findings {
+    #checkUnknown(path: Path, value: Unknown | View, compared: Compared, known: Known): Findings {
         const types = typesAlong(compared.type, path);
         if (value instanceof Unknown) {
             const wrong = checkKinds(types, path, value.kinds);
             if (wrong.length > 0) {
                 return {
                     certain: wrong.map((mismatch) =>
-                        this.#locate(mismatch, compared, isDeclared(value)),
+                        this.#locate(mismatch, compared, known, isDeclared(value)),
                     ),
                     possible: [],
                 };
@@ -188,7 +220,7 @@ class Checker {
     }
 
     /** Finds the keys that a block certainly does not have, although it may have others. */
-    #findMissing(path: Path, block: View, compared: Compared): Finding[] {
+    #findMissing(path: Path, block: View, compared: Compared, known: Known): Finding[] {
         return typesAlong(compared.type, path).flatMap((type) =>
             type.kind !== "block"
                 ? []
@@ -201,6 +233,7 @@ class Checker {
                           this.#locate(
                               { path: [...path, name], expected: "a value", found: "nothing" },
                               compared,
+                              known,
                               false,
                           ),
                       ),
@@ -215,14 +248,18 @@ class Checker {
         };
     }
 
-    #locate(mismatch: Mismatch, compared: Compared, isAssumed: boolean): Finding {
-        const { path, expected, found } = mismatch;
-        const isMissing = expected === "a value" && found === "nothing" && path.length > 0;
+    #locate(mismatch: Refined, compared: Compared, known: Known, isAssumed: boolean): Finding {
+        const { path, expected: wanted, found, scope } = mismatch;
+        const isMissing = wanted === "a value" && found === "nothing" && path.length > 0;
         const place = isMissing ? path.slice(0, -1) : path;
-        return Object.assign(mismatch, {
+        return Object.assign(mismatch, known, {
             path: [...compared.path, ...path],
+            scope: {
+                type: scope?.type ?? compared.type,
+                from: compared.path.length + (scope?.depth ?? 0),
+            },
             spot: spotOf(this.#module, compared.value, place, compared.start),
-            isAboutKey: isMissing || expected === "nothing",
+            isAboutKey: isMissing || wanted === "nothing",
             isMissing,
             isAssumed,
             compared,
@@ -308,33 +345,32 @@ function findBranch(
 
 /**
  * Finds out more about a value that matches no branch of a union, if everything else in it says
- * which branch it is meant for, such as a `kind`.
+ * which branch it is meant for, such as a `kind`, or if it has a value for that which none has.
  */
 function refine(
     mismatch: Mismatch,
     data: BconfValue,
     type: BlockValue,
     reader: DataReader,
-): readonly Mismatch[] {
-    const { path, expected } = mismatch;
-    if (expected !== "a value that matches one of the types") {
+): readonly Refined[] {
+    const { path, expected: wanted } = mismatch;
+    if (wanted !== "a value that matches one of the types") {
         return [mismatch];
     }
     const [union, ...others] = typesAlong(type, path);
-    const value = path.reduce<BconfValue | undefined>(
-        (inner, part) =>
-            typeof part === "number"
-                ? (inner as BconfValue[])[part]
-                : (inner as BlockValue).get(part),
-        data,
-    );
+    const value = dataAt(data, path);
     if (union?.kind !== "union" || others.length > 0 || value === undefined) {
         return [mismatch];
     }
-    const [branch, ...rest] = alternatives(union).filter((other) =>
-        isMeantFor(value, other, reader),
-    );
-    if (branch === undefined || rest.length > 0) {
+    const branches = alternatives(union);
+    const [branch, ...rest] = branches.filter((other) => isMeantFor(value, other, reader));
+    if (branch === undefined) {
+        const key = findDiscriminant(value, branches, reader);
+        return key === undefined
+            ? [mismatch]
+            : [{ ...mismatch, ...key, path: [...path, key.name] }];
+    }
+    if (rest.length > 0) {
         return [mismatch];
     }
     const found = findMismatches(value, branch.data, reader).flatMap((inner) =>
@@ -342,7 +378,48 @@ function refine(
     );
     return found.length === 0
         ? [mismatch]
-        : found.map((inner) => Object.assign(inner, { path: [...path, ...inner.path] }));
+        : found.map((inner: Refined) =>
+              Object.assign(inner, {
+                  path: [...path, ...inner.path],
+                  scope: {
+                      type: inner.scope?.type ?? branch.data,
+                      depth: path.length + (inner.scope?.depth ?? 0),
+                  },
+              }),
+          );
+}
+
+/** @returns The key whose value no branch of a union has, and the values that they have for it */
+function findDiscriminant(
+    value: BconfValue,
+    branches: readonly TypeInfo[],
+    options: Pick<DataReader, "isUnknown" | "isPartial">,
+): { name: string; allowed: readonly BconfValue[] } | undefined {
+    const blocks = branches.filter(({ kind }) => kind === "block");
+    if (!(value instanceof Map) || blocks.length === 0) {
+        return undefined;
+    }
+    for (const [name, found] of value) {
+        const types = blocks.map((block) => block.keys.find((key) => key.name === name)?.type);
+        const isMismatch = types.every(
+            (type) =>
+                type?.values !== undefined && findMismatches(found, type.data, options).length > 0,
+        );
+        if (isMismatch) {
+            return { name, allowed: types.flatMap((type) => type?.values ?? []) };
+        }
+    }
+    return undefined;
+}
+
+function dataAt(data: BconfValue, path: Path): BconfValue | undefined {
+    return path.reduce<BconfValue | undefined>(
+        (inner, part) =>
+            typeof part === "number"
+                ? (inner as BconfValue[] | undefined)?.[part]
+                : (inner as BlockValue | undefined)?.get?.(part),
+        data,
+    );
 }
 
 /** @returns Whether no key which has only a few allowed values has another one */
@@ -379,12 +456,306 @@ export function checkKinds(
     types: readonly TypeInfo[],
     path: Path,
     kinds: readonly Kind[],
-): Mismatch[] {
+): Refined[] {
     const [first = "null"] = kinds;
     return types
         .filter((inner) => !inner.kinds.some((kind) => kinds.includes(kind)))
         .flatMap(({ data }) => findMismatches(KIND_SAMPLES[first], data).slice(0, 1))
-        .map(({ expected }) => ({ path: [...path], expected, found: describeKinds(kinds) }));
+        .map((mismatch) => Object.assign(mismatch, { path: [...path], kinds }));
+}
+
+// --- Messages
+
+/** @returns What the path of a finding has to match */
+function typesOfFinding({ scope, path }: Finding): readonly TypeInfo[] {
+    return typesAlong(scope.type, path.slice(scope.from));
+}
+
+/** Whether it is about a key that a strict block type does not have. */
+export function isUnknownKey(finding: Finding): boolean {
+    const { expected: wanted, scope, path } = finding;
+    return (
+        wanted === "nothing" &&
+        typesOfFinding(finding).length === 0 &&
+        typesAlong(scope.type, path.slice(scope.from, -1)).some(({ kind }) => kind === "block")
+    );
+}
+
+/** @returns The message for a value of which only the kinds are known */
+export function describeWrongKind(types: readonly TypeInfo[], kinds: readonly Kind[]): string {
+    const type = types.find((inner) => !inner.kinds.some((kind) => kinds.includes(kind)));
+    return expected(quote(writeExpected(type ?? (types[0] as TypeInfo))), quote(writeKinds(kinds)));
+}
+
+/** @returns Why data does not match a type, which it is certain that it does not */
+function describeData(type: TypeInfo, value: BconfValue, subject: string): string {
+    const found = writeFoundData(value);
+    const wrong = (what: string, instead = found): string => expected(`${what}${subject}`, instead);
+    const { data, kind } = type;
+    const values = data.get("values");
+    if (Array.isArray(values) && values.length > 0) {
+        return wrong(quoteWritten(writeOptions(values)));
+    }
+    const isOfKind = type.kinds.includes(typeOf(value));
+    const min = data.get("min");
+    const max = data.get("max");
+    if (isOfKind && typeof value === "string" && kind === "string") {
+        return wrong(writeCounts(min, max, "character"), String(Array.from(value).length));
+    }
+    if (isOfKind && (kind === "int" || kind === "float" || kind === "number")) {
+        const [low, high] = [min, max].map((limit) =>
+            limit === undefined || limit === null ? undefined : writeData(limit),
+        );
+        if (low !== undefined && high !== undefined) {
+            return wrong(low === high ? quote(low) : `a number from ${low} to ${high}`);
+        }
+        return wrong(`a number of ${low === undefined ? `at most ${high}` : `at least ${low}`}`);
+    }
+    if (Array.isArray(value) && kind === "array") {
+        const items = (data.get("items") ?? []) as BconfValue[];
+        const low = Math.max(Number(min ?? 0), items.length);
+        const high = data.get("contents") === null ? items.length : max;
+        return wrong(writeCounts(low === 0 ? undefined : low, high, "item"), String(value.length));
+    }
+    if (value instanceof Map && kind === "block") {
+        return wrong(writeCounts(min, max, "key"), String(value.size));
+    }
+    return wrong(quote(writeExpected(type)));
+}
+
+/**
+ * @param type The data of something that is meant to be a type
+ * @returns Why it is not a valid one. What `bconfjs` says is only used for what has no message
+ *   here.
+ */
+export function describeInvalid(
+    type: BconfValue,
+    { path, expected: wanted }: Pick<Mismatch, "path" | "expected">,
+): string {
+    const value = dataAt(type, path);
+    const parent = dataAt(type, path.slice(0, -1));
+    const name = path.at(-1);
+    const kind = parent instanceof Map ? parent.get("kind") : undefined;
+    if (typeof name === "string" && kind !== undefined && !hasEntry(kind, name)) {
+        return `Unknown detail ${quote(name)} of ${writeFoundData(kind).replaceAll('"', "")}`;
+    }
+    if (value === undefined) {
+        return `Missing key ${quote(name ?? "kind")}`;
+    }
+    const inStructure = describeStructure(value, parent, path);
+    if (inStructure !== undefined) {
+        return inStructure;
+    }
+    if (typeof name === "string" && typeof kind === "string") {
+        const wrong = detailsOf(kind as TypeKind)
+            .typesOf(name)
+            .find((detail) => findMismatches(value, detail.data).length > 0);
+        if (wrong !== undefined) {
+            return describeData(wrong, value, "");
+        }
+    }
+    // A `default`, an example or an allowed value has to match the type that it is in.
+    for (const [detail, skipped] of [
+        ["default", 1],
+        ["examples", 2],
+        ["values", 2],
+    ] as const) {
+        const at = path.lastIndexOf(detail);
+        const outer = at === -1 ? undefined : dataAt(type, path.slice(0, at));
+        // Without them, because the type is not valid with them.
+        const bare =
+            outer instanceof BlockValue
+                ? new BlockValue(
+                      Array.from(outer).filter(
+                          ([entry]) => !["default", "examples", "values"].includes(entry),
+                      ),
+                  )
+                : undefined;
+        const [inner] = bare ? typesAlong(bare, path.slice(at + skipped)) : [];
+        if (inner !== undefined) {
+            return describeData(inner, value, "");
+        }
+    }
+    return expected(wanted, writeFoundData(value));
+}
+
+/** @returns Why a part of the data of a type is wrong that no type describes */
+function describeStructure(
+    value: BconfValue,
+    parent: BconfValue | undefined,
+    path: Path,
+): string | undefined {
+    const [name, list] = [path.at(-1), path.at(-2)];
+    if (name === "kind" && !(typeof value === "string" && isKind(value))) {
+        const found = writeFoundData(value);
+        return typeof value === "string"
+            ? `Unknown kind of type ${found}`
+            : expected("`string`", found);
+    }
+    if (name === "optional" && Array.isArray(value) && parent instanceof Map) {
+        const keys = parent.get("keys");
+        const unlisted = value.find((key) => !(keys instanceof Map && keys.has(key as string)));
+        const repeated = value.find((key, index) => value.indexOf(key) !== index);
+        if (unlisted !== undefined) {
+            return `Unknown key ${quote(unlisted)}`;
+        }
+        return repeated === undefined ? undefined : `Duplicate item ${writeFoundData(repeated)}`;
+    }
+    if (list === "patterns" && value instanceof Map && value.has("key")) {
+        return "Duplicate pattern";
+    }
+    const isText = Array.isArray(value) && value.every((part) => typeof part === "string");
+    return name === "key" && path.at(-3) === "patterns" && isText
+        ? "A pattern needs a type"
+        : undefined;
+}
+
+/**
+ * @param subject What the value is for, if the marked text does not say it
+ * @returns The message for anything but a missing key
+ */
+function describeFinding(finding: Finding, subject: string): string {
+    const { path, compared, kinds, allowed, reader, scope } = finding;
+    const inner = path.slice(compared.path.length);
+    const value = dataAt(finding.data, inner);
+    if (isUnknownKey(finding)) {
+        const name = subject === "" ? String(path.at(-1)) : writePath(path);
+        return `Unknown key ${quote(name)}`;
+    }
+    const types = typesOfFinding(finding);
+    if (allowed !== undefined && value !== undefined) {
+        const what = quoteWritten(writeOptions(allowed));
+        return expected(`${what}${subject}`, writeFoundData(value));
+    }
+    if (kinds !== undefined) {
+        return describeWrongKind(types, kinds).replace(", found", `${subject}, found`);
+    }
+    const wrong =
+        value === undefined
+            ? undefined
+            : types.find((type) => findMismatches(value, type.data, reader).length > 0);
+    if (wrong !== undefined && value !== undefined) {
+        return describeData(wrong, value, subject);
+    }
+    // It matches its own type, so that it is something that the array around it does not allow.
+    if (types.length > 0 && value !== undefined) {
+        const isItem =
+            typeof path.at(-1) === "number" &&
+            typesAlong(scope.type, path.slice(scope.from, -1)).some(
+                ({ data }) => data.get("unique") === true,
+            );
+        return isItem
+            ? `Duplicate item ${writeFoundData(value)}`
+            : expected(
+                  `${quoteWritten(writeExpected(types[0] as TypeInfo))}${subject}`,
+                  writeFoundData(value),
+              );
+    }
+    // Something in a value that has to be a type is not right.
+    for (let length = inner.length - 1; length >= 0; length -= 1) {
+        const end = compared.path.length + length;
+        const isType = typesAlong(scope.type, path.slice(scope.from, end)).some(
+            ({ kind }) => kind === "type",
+        );
+        const type = isType ? dataAt(finding.data, inner.slice(0, length)) : undefined;
+        if (type !== undefined) {
+            return describeInvalid(type, { ...finding, path: inner.slice(length) });
+        }
+    }
+    return expected(finding.expected, value === undefined ? "nothing" : writeFoundData(value));
+}
+
+function writePath(path: Path): string {
+    return formatPath(path.map(toSegment));
+}
+
+/** What is reported for one or more findings. */
+export type Report = Pick<Problem, "reason" | "advice" | "range" | "related" | "fixes"> & {
+    isAssumed: boolean;
+};
+
+/**
+ * Turns findings into what is reported. The keys that one block is missing are one problem.
+ *
+ * @param fallback What to mark if there is nothing better
+ * @param fixable How many of them can get a fix, because creating them takes a while
+ */
+export function reportFindings(
+    module: Module,
+    findings: readonly Finding[],
+    fallback: Range,
+    fixable: number,
+): Report[] {
+    const groups: Finding[][] = [];
+    /** The missing keys of each block, by what was compared and where the block is in it. */
+    const missing = new Map<ReadValue, Map<string, Finding[]>>();
+    for (const finding of findings) {
+        if (!finding.isMissing) {
+            groups.push([finding]);
+            continue;
+        }
+        const { compared, path, isAssumed } = finding;
+        const blocks = missing.get(compared.value) ?? new Map<string, Finding[]>();
+        missing.set(compared.value, blocks);
+        const block = JSON.stringify([isAssumed, path.slice(0, -1)]);
+        const group = blocks.get(block);
+        if (group === undefined) {
+            const created = [finding];
+            blocks.set(block, created);
+            groups.push(created);
+        } else {
+            group.push(finding);
+        }
+    }
+    return groups.map((group, index) => toReport(module, group, fallback, index < fixable));
+}
+
+function toReport(
+    module: Module,
+    group: readonly Finding[],
+    fallback: Range,
+    isFixable: boolean,
+): Report {
+    const first = group[0] as Finding;
+    const { spot, isAboutKey, isMissing, path } = first;
+    const found = rangeOfSpot(module, spot, isAboutKey ? "key" : "value");
+    // Whether the marked text is what the message is about.
+    const isMarked =
+        found !== undefined &&
+        spot.elsewhere === undefined &&
+        (isAboutKey || (spot.expression !== undefined && spot.isPart !== true));
+    const result: Report = {
+        reason: "",
+        range: found ?? fallback,
+        related: relatedTo(spot),
+        isAssumed: group.some(({ isAssumed }) => isAssumed),
+    };
+    if (isMissing) {
+        const keys = new Map(group.map((finding) => [String(finding.path.at(-1)), finding]));
+        const names = [...keys.keys()].map((name) =>
+            isMarked || path.length === 1 ? name : writePath([...path.slice(0, -1), name]),
+        );
+        const [type] = typesOfFinding(first);
+        const written =
+            type === undefined || names.length > 1
+                ? ""
+                : ` of type ${quoteWritten(writeExpected(type))}`;
+        result.reason = `Missing key${names.length > 1 ? "s" : ""} ${listNames(names)}${written}`;
+        if (isFixable) {
+            fixMissing(result, [...keys.values()], module);
+        }
+        return result;
+    }
+    const subject = isMarked || path.length === 0 ? "" : ` for ${quote(writePath(path))}`;
+    result.reason = describeFinding(first, subject);
+    if (isFixable) {
+        if (isUnknownKey(first)) {
+            fixUnknownKey(result, first, module);
+        } else {
+            suggestValue(result, first, module);
+        }
+    }
+    return result;
 }
 
 // --- Schemas
@@ -410,32 +781,24 @@ export function checkSchemas(
     mayExist: (name: string) => boolean,
 ): Problem[] {
     const problems: Problem[] = [];
+    let count = 0;
     for (const { container, type, range: directive, isReached } of module.schemas) {
         if (isReached === "no") {
             continue;
         }
         const view = new View(container, module.end);
-        for (const finding of check(module, view, type, budget)) {
-            const { spot, isAboutKey, isMissing, isAssumed, path } = finding;
-            if (isMissing && mayExist(String(path.at(-1)))) {
-                continue;
-            }
-            const problem: Problem = {
+        const findings = check(module, view, type, budget).filter(
+            ({ isMissing, path }) => !isMissing || !mayExist(String(path.at(-1))),
+        );
+        const reports = reportFindings(module, findings, directive, MAX_SUGGESTIONS - count);
+        count += reports.length;
+        for (const { isAssumed, ...found } of reports) {
+            problems.push({
                 severity: "error",
                 ...((isAssumed || isReached === "maybe") && { isConditional: true }),
                 code: "eval.schema-mismatch",
-                reason: describeMismatch(finding),
-                range: rangeOfSpot(module, spot, isAboutKey ? "key" : "value") ?? directive,
-                related: relatedTo(spot),
-            };
-            if (problems.length < MAX_SUGGESTIONS) {
-                if (isMissing) {
-                    suggestKey(problem, finding, module);
-                } else {
-                    suggestValue(problem, finding, module);
-                }
-            }
-            problems.push(problem);
+                ...found,
+            });
         }
         problems.push(...findDeprecated(module, view, type.data, budget));
     }
@@ -449,63 +812,134 @@ export function checkSchemas(
     });
 }
 
-/** Adds the key that a missing one may be written as by mistake. */
-function suggestKey(
-    problem: Problem,
-    { path, compared: { value: view, type, path: start } }: Finding,
-    module: Module,
-): void {
-    const place = path.slice(start.length, -1);
-    const name = path.at(-1);
-    let block: ReadValue = view;
-    for (const part of place) {
+// --- Fixes
+
+/** @returns The block that has a path, if a part of what was compared */
+function blockAt(value: ReadValue, path: Path): View | undefined {
+    let block: ReadValue = value;
+    for (const part of path) {
         const segment = toSegment(part);
         if (!(block instanceof View) || !fits(segment, block)) {
-            return;
+            return undefined;
         }
         block = lookup(block, segment).value;
     }
-    if (
-        !(block instanceof View && view instanceof View) ||
-        typeof name !== "string" ||
-        !isPlain(name)
-    ) {
+    return block instanceof View ? block : undefined;
+}
+
+/** @returns The keys that the types of a block at a path list */
+function listedKeys({ scope, path }: Finding): Set<string> {
+    const types = typesAlong(scope.type, path.slice(scope.from, -1)).flatMap(alternatives);
+    return new Set(types.flatMap(({ keys }) => keys.map((key) => key.name)));
+}
+
+/** Offers to rename a key that a missing one may be written as, and to add the missing ones. */
+function fixMissing(result: Report, group: readonly Finding[], module: Module): void {
+    const first = group[0] as Finding;
+    const { compared, path, spot } = first;
+    const { source, isUnclosed } = module.syntax;
+    const place = path.slice(compared.path.length, -1);
+    const block = blockAt(compared.value, place);
+    if (block === undefined || isUnclosed) {
         return;
     }
-    const types = typesAlong(type, place).flatMap(alternatives);
-    const known = new Set(types.flatMap(({ keys }) => keys.map((key) => key.name)));
+    const fixes: Fix[] = [];
+    const known = listedKeys(first);
+    const others = namesIn(block, "key").filter((other) => !known.has(other));
+    for (const finding of group) {
+        const name = String(finding.path.at(-1));
+        const similar = isPlain(name) ? closest(name, others) : undefined;
+        if (similar === undefined || !(compared.value instanceof View)) {
+            continue;
+        }
+        const found = locateValue(module, compared.value, [...place, similar]);
+        const range = found.elsewhere === undefined ? found.key : undefined;
+        if (range !== undefined && source.slice(range.from, range.to) === similar) {
+            result.related.push({ reason: `${quote(similar)} is here`, range });
+            fixes.push({ title: `Rename ${similar} to ${name}`, edits: [{ range, text: name }] });
+        }
+    }
+
+    // Only a block that is written here can be added to.
+    const scope = [...module.scopes.values()].find(
+        ({ container }) => container === block.container,
+    );
+    const isWritten =
+        scope !== undefined &&
+        spot.elsewhere === undefined &&
+        (spot.expression === scope.node || (spot.expression === undefined && path.length === 1));
+    if (isWritten) {
+        const statements = group.flatMap((finding) => {
+            const [type] = typesOfFinding(finding);
+            const value = type && writePlaceholder(type);
+            const name = formatPath([{ type: "key", name: String(finding.path.at(-1)) }]);
+            return value === undefined ? [] : `${name} = ${value}`;
+        });
+        const edit =
+            statements.length === group.length
+                ? insertStatements(source, scope.node, statements)
+                : undefined;
+        if (edit !== undefined) {
+            const name = String(path.at(-1));
+            const title = group.length === 1 ? `Add ${name}` : `Add ${group.length} missing keys`;
+            fixes.push({ title, edits: [edit] });
+        }
+    }
+    if (fixes.length > 0) {
+        result.fixes = fixes;
+    }
+}
+
+/** Offers the key that was probably meant, and to remove the one that should not be there. */
+function fixUnknownKey(result: Report, finding: Finding, module: Module): void {
+    const { compared, path, spot } = finding;
+    const { source } = module.syntax;
+    const { range } = result;
+    const name = String(path.at(-1));
+    const block = blockAt(compared.value, path.slice(compared.path.length, -1));
+    if (spot.elsewhere !== undefined || block === undefined) {
+        return;
+    }
+    const isHere = source.slice(range.from, range.to) === name;
+    const names = new Set(namesIn(block, "key"));
     const similar = closest(
         name,
-        namesIn(block, "key").filter((other) => !known.has(other)),
+        [...listedKeys(finding)].filter((key) => !names.has(key)),
     );
-    if (similar === undefined) {
-        return;
+    if (isHere && similar !== undefined && isPlain(similar)) {
+        suggest(result, similar);
     }
-    const spot = locateValue(module, view, [...place, similar]);
-    const range = spot.elsewhere === undefined ? spot.key : undefined;
-    if (range !== undefined && module.syntax.source.slice(range.from, range.to) === similar) {
-        problem.advice = `Is ${quote(similar)} a typing mistake?`;
-        problem.related.push({ reason: `${quote(similar)} is here`, range });
-        problem.fixes = [{ title: `Rename ${similar} to ${name}`, edits: [{ range, text: name }] }];
+
+    // Removing it is only right if this is all that there is of the key.
+    const uses = module.occurrences.filter(
+        ({ segment }) => segment.type === "key" && segment.name === name,
+    );
+    const written = uses.find((use) => use.range.from === range.from);
+    const id = written?.definition;
+    const same = uses.filter(({ definition }) => definition?.range.from === id?.range.from);
+    const assignment = module.assignments.find(({ node }) =>
+        node.path.segments.some(({ start }) => start === range.from),
+    );
+    if (id !== undefined && same.length === 1 && assignment && !module.hasUnknownReads) {
+        const statement = rangeOf(assignment.node);
+        result.fixes = [...(result.fixes ?? []), removeFix(`Remove ${name}`, source, [statement])];
     }
 }
 
 /** Adds the string that was probably meant, if only a few are allowed. */
-function suggestValue(
-    problem: Problem,
-    { path, spot: { expression, elsewhere }, compared }: Finding,
-    { syntax: { source } }: Module,
-): void {
+function suggestValue(result: Report, finding: Finding, { syntax: { source } }: Module): void {
+    const { expression, elsewhere } = finding.spot;
     const [chunk, ...others] = expression?.type === "string" ? expression.chunks : [];
     if (chunk?.type !== "textChunk" || others.length > 0 || elsewhere !== undefined) {
         return;
     }
-    const allowed = typesAlong(compared.type, path.slice(compared.path.length))
-        .flatMap(({ values = [] }) => values)
-        .filter((value) => typeof value === "string");
-    const similar = closest(source.slice(chunk.start, chunk.end), allowed);
+    const values = finding.allowed ?? typesOfFinding(finding).flatMap((type) => type.values ?? []);
+    const similar = closest(
+        source.slice(chunk.start, chunk.end),
+        values.filter((value) => typeof value === "string"),
+    );
     if (similar !== undefined && isPlain(similar)) {
-        suggest(problem, similar, rangeOf(chunk));
+        suggest(result, similar, rangeOf(chunk));
     }
 }
 
@@ -531,6 +965,11 @@ function mentionsDeprecated(data: BconfValue): boolean {
     return found;
 }
 
+export function describeDeprecated(name: string, description: string | undefined): string {
+    const why = description?.replace(/\.\s*$/, "") ?? "";
+    return `${name} is deprecated${why === "" ? "" : `: ${why}`}`;
+}
+
 function findDeprecated(
     module: Module,
     whole: ReadValue,
@@ -548,11 +987,11 @@ function findDeprecated(
         const range = rangeOfSpot(module, spot, value === undefined ? "key" : "value");
         if (range !== undefined && spot.elsewhere === undefined) {
             const name = quote(value === undefined ? path.at(-1) : value);
-            const reason = `${name} is deprecated${description === undefined ? "" : `: ${description}`}`;
             problems.push({
                 severity: "hint",
                 code: "lint.deprecated",
-                reason,
+                reason: describeDeprecated(name, description),
+                isDeprecated: true,
                 range,
                 related: [],
             });

@@ -29,8 +29,8 @@ features.
   fails as soon as it is.
 - **It reuses `bconfjs`** for everything that does not depend on this: the parser, the built-in
   modifiers, and comparing values with types. The built-in directives are written again, because the
-  ones in `bconfjs` are asynchronous and need values that are completely known. Tests compare what both
-  say about wrong arguments and types.
+  ones in `bconfjs` are asynchronous and need values that are completely known. Tests compare which
+  kind of error both find for wrong arguments and types. The messages are our own.
 
 What the service says a value is has to be what `bconfjs` evaluates it to. A test compares both for
 every example in the spec, wherever the service claims to know the value, and checks that there is no
@@ -64,6 +64,7 @@ references.ts finds every use of a name, in one file or in the whole project
 rename.ts     what to change for a new name, and whether that would change what a file means
 
 suggest.ts    what somebody may have meant with a name that does not exist
+fixes.ts      the changes to the text that quick fixes make
 
 completions.ts  what can be written at a position
 functions.ts    which function a position is at, and which argument it is in
@@ -201,9 +202,11 @@ all assignments or blocks each time that somebody types, so look at what is chea
 - The details of the built-in types and of `@declare`, and the options of directives, are types
   themselves, in `type-info.ts`. Completion and hover read them like any other type.
 - A problem goes through `Reporter`, which knows whether the statement is evaluated at all.
-- The `reason` of a problem only says what is wrong, with the same words as `bconfjs`. What to do about it,
-  or what was probably meant, is in `advice`, and a fix is in `fixes`, as text to change. Each tool
-  decides whether it shows them. The server does, after the reason.
+- The `reason` of a problem is short and says one thing: what is wrong, not where it is or what to do.
+  It is in sentence case without a full stop, with names, types and values in backticks, such as
+  ``Expected `int`, found `"x"` ``. The helpers for that are in `problems.ts`. What somebody could do is
+  in `fixes`, as text to change, and `advice` is only for what was probably meant. Each tool decides
+  whether it shows them. The server does, after the reason.
 - Names are only compared for the document that somebody asks for, and not for its imports. A test
   applies each kind of fix and checks that the document is valid.
 
