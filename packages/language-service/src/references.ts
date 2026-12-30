@@ -225,7 +225,8 @@ export async function findRenameEdits(
     for (const [id, occurrences] of uses.occurrences) {
         const analysis = uses.analyses.get(id) as Analysis;
         const edits =
-            id === start.file || snapshot.isEditable(id)
+            // oxlint-disable-next-line no-await-in-loop -- the list of files is only read once
+            id === start.file || (await snapshot.isEditable(id))
                 ? editsFor(analysis, occurrences, name)
                 : [];
         if (edits.length > 0) {

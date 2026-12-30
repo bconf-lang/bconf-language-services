@@ -373,7 +373,10 @@ class Completer {
             return [];
         }
         return listNames(block, { from: this.#offset - word.length, to: this.#offset }, (key) =>
-            isRaw ? key : writeString(key).slice(1, -1),
+            isRaw
+                ? // Nothing can be escaped in it, but the path can have escapes.
+                  key.replaceAll("'", "\\u0027")
+                : writeString(key).slice(1, -1),
         );
     }
 }

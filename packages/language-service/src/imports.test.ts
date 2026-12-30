@@ -91,7 +91,7 @@ describe("resolveImport", () => {
     );
 });
 
-describe("isRemote", () => {
+describe("isRemoteUrl", () => {
     test.each([
         ["http://example.com/a.bconf", true],
         ["https://example.com/a.bconf", true],

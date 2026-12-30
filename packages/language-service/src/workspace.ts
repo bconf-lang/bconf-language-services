@@ -372,7 +372,8 @@ export class Snapshot {
     #open: ReadonlyMap<string, string>;
     #results: Map<string, FileResult | Promise<FileResult>>;
     #workspace: Workspace;
-    #listed: ReadonlySet<string> = new Set();
+    /** Only asked for once, when something needs it. */
+    #listed: Promise<ReadonlySet<string>> | undefined;
 
     constructor(
         host: FileHost,
@@ -396,11 +397,7 @@ export class Snapshot {
 
     /** @returns The files of the project and the ones that are open, with their text */
     async readFiles(): Promise<[file: string, source: string][]> {
-        let listed: readonly string[] = [];
-        try {
-            listed = (await this.#host.list?.()) ?? [];
-        } catch {}
-        const files = [...new Set([...this.#open.keys(), ...listed])];
+        const files = [...new Set([...this.#open.keys(), ...(await this.#list())])];
         const sources = await Promise.all(
             files.map(async (file): Promise<string | undefined> => {
                 const source = this.#open.get(file);
@@ -411,27 +408,36 @@ export class Snapshot {
                 return text.status === "loaded" ? text.source : undefined;
             }),
         );
-        this.#listed = new Set(listed);
         return files.flatMap((file, index) => {
             const source = sources[index];
             return source === undefined ? [] : [[file, source]];
         });
     }
 
-    /**
-     * Whether it belongs to the project. If the host has no `isInProject()`, only the files that
-     * are open and the ones that `readFiles()` found do.
-     */
-    isEditable(file: string): boolean {
-        return (
-            !isRemoteUrl(file) &&
-            (this.#host.isInProject?.(file) ?? (this.#listed.has(file) || this.#open.has(file)))
-        );
+    /** Whether it belongs to the project, and can be changed. */
+    async isEditable(file: string): Promise<boolean> {
+        if (isRemoteUrl(file)) {
+            return false;
+        }
+        const isInProject = this.#host.isInProject?.(file);
+        return isInProject ?? (this.#open.has(file) || (await this.#list()).has(file));
     }
 
     /** @returns The same files, but with another text for some of them */
     withSources(sources: ReadonlyMap<string, string>): Snapshot {
         return new Snapshot(this.#host, new Map([...this.#open, ...sources]), this.#results);
+    }
+
+    #list(): Promise<ReadonlySet<string>> {
+        const list = async (): Promise<ReadonlySet<string>> => {
+            try {
+                return new Set(await this.#host.list?.());
+            } catch {
+                return new Set();
+            }
+        };
+        this.#listed ??= list();
+        return this.#listed;
     }
 
     /** Reads each file only once, so that it cannot change on the way. */

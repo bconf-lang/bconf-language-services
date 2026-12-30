@@ -90,7 +90,7 @@ export type FileHost = {
     read(file: string): FileResult | Promise<FileResult>;
     /**
      * Every file of the project, which is what `Workspace.snapshot()` has. Without it, that only
-     * has the files that are open and what those import.
+     * has the files that are open, and a search only finds those and what they import.
      */
     list?(): readonly string[] | Promise<readonly string[]>;
     /**

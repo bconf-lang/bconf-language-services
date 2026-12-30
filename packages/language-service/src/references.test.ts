@@ -412,3 +412,18 @@ describe("rename", () => {
         expect(await rename("‸a = 1", "a")).toBe("a = 1");
     });
 });
+
+test("a snapshot knows which files can be changed", async () => {
+    const files = [`${ROOT}listed.bconf`, "https://example.com/a.bconf"];
+    const workspace = new Workspace({
+        read: (): FileResult => ({ status: "loaded", source: "a = 1" }),
+        list: (): string[] => files,
+    });
+    workspace.open(`${ROOT}open.bconf`, "a = 1");
+    const snapshot = workspace.snapshot();
+    expect(await snapshot.isEditable(files[0]!)).toBe(true);
+    expect(await snapshot.isEditable(files[1]!)).toBe(false);
+    expect(await snapshot.isEditable(`${ROOT}open.bconf`)).toBe(true);
+    expect(await snapshot.isEditable(`${ROOT}other.bconf`)).toBe(false);
+    expect(await snapshot.withSources(new Map()).isEditable(files[0]!)).toBe(true);
+});

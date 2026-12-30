@@ -203,12 +203,13 @@ describe("the path of `ref()`", () => {
         expect(items.map(({ name }) => name)).toEqual(expected);
     });
 
-    test("can go on after a key that was completed", async () => {
+    test.each(['"', "'"])("can go on after a key that was completed in %s", async (quote) => {
         const keys = `${KEYS}"f\\\${" = { g = 1 }\n`;
-        const items = await complete(`${keys}x = ref("‸")`);
+        const path = (text: string): string => `${keys}x = ref(${quote}${text}‸${quote})`;
+        const items = await complete(path(""));
         for (const { insert } of items.slice(0, 4)) {
             // oxlint-disable-next-line no-await-in-loop
-            expect(await complete(`${keys}x = ref("${insert}.‸")`), insert).toHaveLength(1);
+            expect(await complete(path(`${insert}.`)), insert).toHaveLength(1);
         }
     });
 });
