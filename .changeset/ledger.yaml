@@ -1,0 +1,16 @@
+"@bconf/language-service@0.1.0":
+  dir: packages/language-service
+  intents:
+    - first-release
+"@bconf/linter@0.1.0":
+  dir: packages/linter
+  intents:
+    - first-release
+"@bconf/lsp@0.1.0":
+  dir: packages/lsp
+  intents:
+    - first-release
+bconf-vscode@0.1.0:
+  dir: editors/vscode
+  intents:
+    - first-release

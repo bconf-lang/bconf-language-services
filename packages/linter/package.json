@@ -1,6 +1,6 @@
 {
     "name": "@bconf/linter",
-    "version": "0.0.0",
+    "version": "0.1.0",
     "description": "Finds what is valid in a bconf document, but probably not what somebody meant",
     "keywords": [
         "bconf",
