@@ -11,8 +11,11 @@ name: Publish packages
 # npm trusts this file name and the `npm` environment (OIDC), so there is no token to store.
 # Renaming either one breaks publishing.
 
+# GitHub starts this when CI is done.
 on:
-    push:
+    workflow_run:
+        workflows: [CI]
+        types: [completed]
         branches: [main]
 
 permissions:
@@ -26,14 +29,16 @@ concurrency:
 jobs:
     plan:
         name: Check versions
+        # CI also runs for PRs, and the ones of forks can have a branch named main, so only a push counts. If
+        # main has a newer commit, that one publishes instead.
+        if: >-
+            github.event.workflow_run.conclusion == 'success' &&
+            github.event.workflow_run.event == 'push' &&
+            github.event.workflow_run.head_sha == github.sha
         runs-on: ubuntu-latest
-        timeout-minutes: 20
-        permissions:
-            actions: read
-            contents: read
+        timeout-minutes: 5
         outputs:
             packages: ${{ steps.plan.outputs.packages }}
-            run: ${{ steps.ci.outputs.run }}
         steps:
             - name: Checkout
               uses: actions/checkout@v7
@@ -69,23 +74,6 @@ jobs:
                       echo "Nothing to publish" >> "$GITHUB_STEP_SUMMARY"
                   fi
 
-            - name: Wait for CI
-              if: steps.plan.outputs.packages
-              id: ci
-              env:
-                  GH_TOKEN: ${{ github.token }}
-              run: |
-                  status=
-                  while [ "$status" != completed ]; do
-                      sleep 5
-                      read -r id status conclusion < <(gh run list --workflow ci.yml --event push \
-                          --commit "$GITHUB_SHA" --limit 1 --json databaseId,status,conclusion \
-                          --jq '.[] | "\(.databaseId) \(.status) \(.conclusion)"') || true
-                  done
-                  echo "run=$id" >> "$GITHUB_OUTPUT"
-                  echo "CI: $conclusion"
-                  [ "$conclusion" = success ]
-
     # Nothing is installed or built here, so no dependency runs in the job that can publish.
     npm:
         name: Publish to npm
@@ -108,7 +96,7 @@ jobs:
               with:
                   name: packages
                   path: packed
-                  run-id: ${{ needs.plan.outputs.run }}
+                  run-id: ${{ github.event.workflow_run.id }}
                   github-token: ${{ github.token }}
 
             # The list has every package after the ones that it depends on.
