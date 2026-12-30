@@ -18,7 +18,6 @@ import { sortNames } from "./builtins.ts";
 import type { Evaluation } from "./evaluate.ts";
 import { locateValue, rangeOfSpot, relatedTo } from "./locate.ts";
 import { OccurrenceRecord } from "./present.ts";
-import { expected, writeFound, writeNode } from "./problems.ts";
 import { checkKinds, describeInvalid, describeWrongKind } from "./schema.ts";
 import type { Frame } from "./state.ts";
 import { findIntendedName, suggest } from "./suggest.ts";
@@ -51,6 +50,7 @@ import {
     type StoredValue,
     kindsOf,
 } from "./values.ts";
+import { expected, writeFound, writeNode } from "./write.ts";
 
 const UNKNOWN_BLOCK = createShared(["block"]);
 

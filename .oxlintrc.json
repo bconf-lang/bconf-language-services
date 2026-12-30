@@ -29,6 +29,7 @@
         "no-promise-executor-return": "error",
         "no-param-reassign": "error",
         "no-prototype-builtins": "error",
+        "import/no-cycle": ["error", { "ignoreTypes": true }],
         "no-duplicate-imports": ["error", { "allowSeparateTypeImports": true }],
         "no-empty": ["error", { "allowEmptyCatch": true }],
         "radix": "error",

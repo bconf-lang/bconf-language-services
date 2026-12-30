@@ -9,15 +9,6 @@ import { addDeclarations, readDeclaration } from "./declarations.ts";
 import type { Evaluation } from "./evaluate.ts";
 import { checkImport, isRemote, resolveImport } from "./imports.ts";
 import { locateValue, rangeOfSpot } from "./locate.ts";
-import {
-    expected,
-    quoteWritten,
-    writeFound,
-    writeKinds,
-    writeNode,
-    writeOptions,
-    wrongCount,
-} from "./problems.ts";
 import type { Frame, ImportRecord } from "./state.ts";
 import { findIntendedName, suggest } from "./suggest.ts";
 import { quoteForMessage, rangeOf, shorten } from "./syntax.ts";
@@ -41,6 +32,15 @@ import {
     type StoredValue,
 } from "./values.ts";
 import type { LoadedImport } from "./workspace.ts";
+import {
+    expected,
+    quoteWritten,
+    writeFound,
+    writeKinds,
+    writeNode,
+    writeOptions,
+    wrongCount,
+} from "./write.ts";
 
 type DirectiveFn = (
     evaluation: Evaluation,

@@ -6,16 +6,6 @@ import { BlockValue, FloatValue, typeOf, type Value as BconfValue } from "bconfj
 import { findMismatches, type Mismatch } from "bconfjs/tooling";
 import { insertStatements, createRemovalFix, writePlaceholder } from "./fixes.ts";
 import {
-    expected,
-    listNames,
-    quoteWritten,
-    writeCounts,
-    writeExpected,
-    writeFoundData,
-    writeKinds,
-    writeOptions,
-} from "./problems.ts";
-import {
     locateValue,
     rangeOfSpot,
     relatedTo,
@@ -45,6 +35,16 @@ import {
     type ReadValue,
     type Type,
 } from "./values.ts";
+import {
+    expected,
+    listNames,
+    quoteWritten,
+    writeCounts,
+    writeExpected,
+    writeFoundData,
+    writeKinds,
+    writeOptions,
+} from "./write.ts";
 
 // --- Comparing a value with a type
 

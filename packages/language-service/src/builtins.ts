@@ -7,7 +7,6 @@ import type { Expression, ModifierNode, SpreadNode } from "bconfjs/tooling";
 import { ALWAYS, NEVER, all, createCondition, not, some, type Condition } from "./conditions.ts";
 import type { Evaluation } from "./evaluate.ts";
 import { partAt } from "./locate.ts";
-import { expected, quoteWritten, writeFound, writeKinds, wrongCount } from "./problems.ts";
 import type { Frame } from "./state.ts";
 import { quoteForMessage } from "./syntax.ts";
 import { KINDS, writeData } from "./type-info.ts";
@@ -41,6 +40,7 @@ import {
     type StatementRef,
     type Result,
 } from "./values.ts";
+import { expected, quoteWritten, writeFound, writeKinds, wrongCount } from "./write.ts";
 
 const NUMBER: readonly Kind[] = ["int", "float"];
 

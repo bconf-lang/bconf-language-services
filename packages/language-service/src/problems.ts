@@ -1,16 +1,12 @@
 // Reports the problems of a file: the ones that are found while it is evaluated, and the ones that are
-// only clear afterwards. It also has how they are worded, so that all of them read the same way.
-// What is valid but probably a mistake is up to the linter.
-//
-// A message is short and says one thing. It starts with a capital, has no full stop, and has names,
-// types and values in backticks.
+// only clear afterwards. How they are worded is in `write.ts`. What is valid but probably a mistake is
+// up to the linter.
 
-import { BlockValue, type Value as BconfValue } from "bconfjs";
 import type { Expression, KeyComponent, Severity, WordNode } from "bconfjs/tooling";
 import { checkCalls } from "./declarations.ts";
 import { checkSchemas } from "./schema.ts";
 import type { Frame, ImportRecord, Module, UndefinedName } from "./state.ts";
-import { writeKeyPath, quoteForMessage, rangeOf, shorten } from "./syntax.ts";
+import { quoteForMessage, rangeOf, shorten } from "./syntax.ts";
 import type {
     Existence,
     Kind,
@@ -20,14 +16,10 @@ import type {
     Range,
     RelatedPlace,
     Segment,
-    TypeInfo,
 } from "./types.ts";
-import { KINDS, TypeData, alternatives, writeData } from "./type-info.ts";
-import { summarizeType } from "./write.ts";
+import { expected, writeKinds, writeFound, countOf } from "./write.ts";
 import {
-    Unknown,
     isDeclared,
-    isPrimitive,
     kindsOf,
     partsOutside,
     shouldBe,
@@ -220,149 +212,6 @@ export class Reporter {
         const reason = expected(quoteForMessage(writeKinds(kinds)), writeFound(actual));
         this.report(frame, "eval.type-mismatch", reason, node, "error", isDeclared(actual));
     }
-}
-
-// --- Wording
-
-/** How many of the allowed values or of the types in a union a message names. */
-const MAX_NAMES = 10;
-/** How long a block type in a union can be to be written with its keys. */
-const MAX_BRANCH = 60;
-/** The details of a type that say nothing about the kind of value that it expects. */
-const LIMITS = ["min", "max", "unique", "strict", "default", "examples"];
-
-/** @param what What it has to be, and `found` what it is, as they are written */
-export function expected(what: string, found: string): string {
-    return `Expected ${what}, found ${found}`;
-}
-
-/** Quotes what is already written as bconf, whose escapes `quoteForMessage()` would write twice. */
-export function quoteWritten(text: string): string {
-    return quoteForMessage(text).replaceAll("\\\\", "\\");
-}
-
-/** @returns Kinds as a type, such as `number | string` */
-export function writeKinds(kinds: readonly Kind[]): string {
-    if (kinds.length === KINDS.length) {
-        return "any";
-    }
-    const isNumber = kinds.includes("int") && kinds.includes("float");
-    return kinds
-        .filter((kind) => !(isNumber && kind === "float"))
-        .map((kind) => (isNumber && kind === "int" ? "number" : kind))
-        .join(" | ");
-}
-
-/** @returns A value in backticks, as bconf writes it, or its kinds if it is not known */
-export function writeFound(value: StoredValue): string {
-    if (value instanceof Unknown) {
-        return quoteForMessage(writeKinds(value.kinds));
-    }
-    return isPrimitive(value) ? quoteWritten(writeData(value)) : quoteForMessage(value.kind);
-}
-
-/** @returns The same for a value as data */
-export function writeFoundData(data: BconfValue): string {
-    if (Array.isArray(data)) {
-        return quoteForMessage("array");
-    }
-    return data instanceof Map ? quoteForMessage("block") : quoteWritten(writeData(data));
-}
-
-/** @returns Values such as `"dev" | "prod"` */
-export function writeOptions(values: readonly BconfValue[]): string {
-    return limitNames([...new Set(values.map((value) => writeData(value)))]);
-}
-
-/**
- * @returns A type in the short notation, such as `int | "auto"`, without the limits that its values
- *   also have to keep. A union always names its types.
- */
-export function writeExpected(type: TypeInfo): string {
-    const data = new Map(type.data);
-    LIMITS.forEach((name) => data.delete(name));
-    const plain =
-        data.size === type.data.size ? type : new TypeData(new BlockValue(data), type.isComplete);
-    const text = summarizeType(plain);
-    return text === "union" ? limitNames([...new Set(alternatives(type).map(writeBranch))]) : text;
-}
-
-function writeBranch(type: TypeInfo): string {
-    const text = summarizeType(type);
-    if (type.kind !== "block" || text !== "block" || type.keys.length === 0) {
-        return text;
-    }
-    const keys = type.keys.map(
-        ({ name, isOptional, type: inner }) =>
-            `${writeKeyPath([{ type: "key", name }])} ${isOptional ? "?=" : "="} ${summarizeType(inner)}`,
-    );
-    const written = `{ ${keys.join("; ")} }`;
-    return written.length > MAX_BRANCH ? text : written;
-}
-
-function limitNames(names: readonly string[]): string {
-    const written = names.slice(0, MAX_NAMES).join(" | ");
-    return names.length > MAX_NAMES ? `${written} | ...` : written;
-}
-
-/** @returns Such as `1 item` or `2 items` */
-export function countOf(count: unknown, noun: string): string {
-    return `${String(count)} ${noun}${Number(count) === 1 ? "" : "s"}`;
-}
-
-/** @returns Such as `at least 1 item` or `1 to 3 items`, without a limit that is missing */
-export function writeCounts(min: unknown, max: unknown, noun: string): string {
-    if (max === undefined || max === null) {
-        return `at least ${countOf(min, noun)}`;
-    }
-    if (min === undefined || min === null) {
-        return `at most ${countOf(max, noun)}`;
-    }
-    return Number(min) === Number(max)
-        ? countOf(min, noun)
-        : `${Number(min)} to ${countOf(max, noun)}`;
-}
-
-/** The message for a call that has too few or too many arguments. */
-export function wrongCount(count: number, min: number, max: number): string {
-    let range: string;
-    if (max === Infinity) {
-        range = `at least ${countOf(min, "argument")}`;
-    } else if (max === min + 1) {
-        range = `${min} or ${countOf(max, "argument")}`;
-    } else {
-        range = writeCounts(min, max, "argument");
-    }
-    return expected(range, String(count));
-}
-
-/** @returns Names such as `` `a`, `b`, and `c` `` */
-export function listNames(names: readonly string[]): string {
-    const written = names.slice(0, 5).map(quoteForMessage);
-    if (names.length > written.length) {
-        written.push(`${names.length - written.length} more`);
-    }
-    const last = written.pop() ?? "";
-    if (written.length < 2) {
-        return written.length === 0 ? last : `${written[0]} and ${last}`;
-    }
-    return `${written.join(", ")}, and ${last}`;
-}
-
-/** @returns An argument as it is written, in backticks, or only its kind if that is long */
-export function writeNode(node: Expression | WordNode | undefined, source: string): string {
-    if (node === undefined) {
-        return "nothing";
-    }
-    if (node.type === "word") {
-        return quoteForMessage(node.text);
-    }
-    const { from, to } = rangeOf(node);
-    const text = source.slice(from, to);
-    const isShort = text.length <= 40 && !text.includes("\n");
-    return isShort && node.type !== "block" && node.type !== "array"
-        ? quoteWritten(text)
-        : quoteForMessage(node.type);
 }
 
 // --- After it was evaluated

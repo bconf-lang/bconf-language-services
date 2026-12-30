@@ -12,14 +12,6 @@ import type {
 import type { Arguments } from "./builtins.ts";
 import type { Evaluation } from "./evaluate.ts";
 import { locateValue, partAt, rangeOfSpot } from "./locate.ts";
-import {
-    expected,
-    quoteWritten,
-    writeExpected,
-    writeFound,
-    writeNode,
-    wrongCount,
-} from "./problems.ts";
 import { check, isUnknownKey, reportFindings } from "./schema.ts";
 import type { Frame, Module } from "./state.ts";
 import { MAX_SUGGESTIONS, findIntendedName, suggest } from "./suggest.ts";
@@ -48,6 +40,14 @@ import {
     type StatementRef,
     type Type,
 } from "./values.ts";
+import {
+    expected,
+    quoteWritten,
+    writeExpected,
+    writeFound,
+    writeNode,
+    wrongCount,
+} from "./write.ts";
 
 /** What a name can be, for a modifier or for a directive without its `@`. */
 const NAME = /^[\p{L}\p{N}_-]+$/u;

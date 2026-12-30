@@ -4,6 +4,6 @@
 export { BUILTIN_MODIFIERS } from "./builtins.ts";
 export { BUILTIN_DIRECTIVES } from "./directives.ts";
 export { createRemovalFix } from "./fixes.ts";
-export { writeKinds } from "./problems.ts";
 export { findIntendedName } from "./suggest.ts";
 export { quoteForMessage, rangeOf, writeKeyPath } from "./syntax.ts";
+export { writeKinds } from "./write.ts";
