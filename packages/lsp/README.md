@@ -57,10 +57,10 @@ Set it in the initialization options of your editor, or in its settings under `b
 the formatter in `@bconf/language-service`, and is set in the same places as `lint`:
 
 ```json
-{ "format": { "splitStatements": "multiline", "alignComments": true } }
+{ "format": { "splitStatements": "multiline", "alignComments": "always" } }
 ```
 
-The indentation is what your editor asks for, so `indent` does nothing here. A document with a syntax error is
+The indentation is what your editor asks for, so `useTabs` and `indentWidth` do nothing here. A document with a syntax error is
 not formatted.
 
 ## Renaming

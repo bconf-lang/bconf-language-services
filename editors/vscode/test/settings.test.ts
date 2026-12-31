@@ -1,22 +1,23 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
-import { FORMAT_OPTIONS } from "../../../packages/language-service/src/formatter.ts";
+import {
+    FORMAT_OPTIONS,
+    type FormatOption,
+} from "../../../packages/language-service/src/formatter.ts";
 import { LINT_LEVELS, LINT_RULES } from "../../../packages/linter/src/index.ts";
 
-type Option = {
-    default: unknown;
-    values?: readonly unknown[];
-    range?: { min: number; max: number };
-};
-
 /** What an option can be, as a JSON schema. */
-function writeSchema({ default: standard, values, range }: Option): object {
-    if (typeof standard === "boolean") {
-        return { type: "boolean" };
+function writeSchema(option: FormatOption): object {
+    if (option.type === "choice") {
+        return {
+            type: "string",
+            enum: option.choices.map(({ value }) => value),
+            markdownEnumDescriptions: option.choices.map(({ description }) => description),
+        };
     }
-    const number = range && { type: "integer", minimum: range.min, maximum: range.max };
-    const text = values && { type: "string", enum: values };
-    return number && text ? { anyOf: [number, text] } : { ...number, ...text };
+    return option.type === "boolean"
+        ? { type: "boolean" }
+        : { type: "integer", minimum: option.min, maximum: option.max };
 }
 
 /** `vitest run -u` writes them, so that a rule or an option only has to be described in one place. */
@@ -56,7 +57,7 @@ test("the settings have every lint rule and format option, with its default", as
             "What to report the problems of each lint rule as, or `off` to not look for them. A rule that is not listed has its default, or the level of `all`.",
     };
     // VS Code tells the server how to indent, from its own settings.
-    const { indent: _, ...options } = FORMAT_OPTIONS;
+    const { useTabs: _, indentWidth: _width, ...options } = FORMAT_OPTIONS;
     properties["bconf.format"] = {
         type: "object",
         scope: "window",

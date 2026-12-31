@@ -187,47 +187,45 @@ the statements of a trace that set the value.
 wraps long lines.
 
 ```js
-import { findFormatEdits, format } from "@bconf/language-service/formatter";
+import { format } from "@bconf/language-service/formatter";
 
-format("server={\nhost='a';port=80\n}");
+const result = format("server={\nhost='a';port=80\n}", { indentWidth: 2 });
+result.status; // "formatted", or "invalid" with the `problems` if there is a syntax error
+result.text;
 // server = {
-//     host = 'a'; port = 80
+//   host = 'a'; port = 80
 // }
 
-format("server = { host = 'a'; port = 80 }", { splitStatements: "always", indent: 2 });
-// server = {
-//   host = 'a'
-//   port = 80
-// }
-
-format("port = "); // undefined, because it has a syntax error
-
-// Only what changes, such as for an editor. Offsets are UTF-16 offsets.
-findFormatEdits("port =80\n"); // [{ range: { from: 6, to: 6 }, text: " " }]
+// Only what changes, such as for an editor. A range formats only the lines in it.
+format("a=1\nport =80\n", {}, { from: 4, to: 4 }).edits; // [{ range: { from: 10, to: 10 }, text: " " }]
 ```
 
 Each edit leaves the document valid and with the same meaning, also if it is the only one that is applied.
 
+It reads no files or settings, so it can be used in a plugin for another formatter. `FORMAT_OPTIONS` describes
+every option as data: its `type` is `boolean`, `integer` with a `min` and `max`, or `choice` with a description of
+each of the `choices`.
+
 #### Format options
 
-| Option                     | Default       | Other values              | What it does                                                                                                                                                                                                               |
-| -------------------------- | ------------- | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `indent`                   | `4`           | 1 to 16, `"tab"`          | How many spaces each level is indented by, or `"tab"`. Editors use their own setting for this.                                                                                                                             |
-| `maxConsecutiveBlankLines` | `1`           | 0 to 100                  | How many blank lines in a row are kept. More than that are removed.                                                                                                                                                        |
-| `splitStatements`          | `"never"`     | `"multiline"`, `"always"` | `"never"` keeps statements such as `host = "a"; port = 80` on one line. `"multiline"` puts each of them on its own line, unless the whole block is on one line. `"always"` also splits a block such as `{ a = 1; b = 2 }`. |
-| `splitArrayItems`          | `"never"`     | `"multiline"`, `"always"` | The same as `splitStatements`, for the items of an array.                                                                                                                                                                  |
-| `splitArguments`           | `"never"`     | `"multiline"`, `"always"` | The same as `splitStatements`, for the arguments of a modifier.                                                                                                                                                            |
-| `splitBranches`            | `"never"`     | `"multiline"`, `"always"` | The same as `splitStatements`, for the branches of a resolver.                                                                                                                                                             |
-| `semicolons`               | `"never"`     | `"always"`, `"preserve"`  | Whether the last statement of a line ends with a semicolon. `"preserve"` keeps what is written. The ones between two statements on a line always stay.                                                                     |
-| `trailingCommas`           | `"multiline"` | `"never"`, `"preserve"`   | Whether there is a comma after the last item or argument. `"multiline"` writes one if the closing bracket is on another line, and `"preserve"` keeps what is written.                                                      |
-| `leadingPipes`             | `"preserve"`  | `"never"`, `"multiline"`  | Whether there is a `\|` before the first branch of a resolver. `"multiline"` writes one if there are several branches and the first one starts on its own line, and `"preserve"` keeps what is written.                    |
-| `blockSpacing`             | `true`        | `false`                   | Whether there are spaces inside the brackets of a block, as in `{ a = 1 }`.                                                                                                                                                |
-| `arraySpacing`             | `false`       | `true`                    | Whether there are spaces inside the brackets of an array, as in `[ 1, 2 ]`.                                                                                                                                                |
-| `commentSpacing`           | `"preserve"`  | 1 to 100                  | How many spaces are before a comment that follows something on its line. `"preserve"` keeps what is written.                                                                                                               |
-| `alignComments`            | `false`       | `true`                    | Whether the comments at the end of lines that follow each other start in the same column. The longest line has the `commentSpacing`, or one space if that is preserved.                                                    |
+| Option                     | Default       | What it does                                                                                                                                                                                                                                                                                   |
+| -------------------------- | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `useTabs`                  | `false`       | Whether lines are indented by tabs instead of spaces.                                                                                                                                                                                                                                          |
+| `indentWidth`              | `4`           | How many spaces each level is indented by, if it is not by tabs. From 1 to 16.                                                                                                                                                                                                                 |
+| `maxConsecutiveBlankLines` | `1`           | How many blank lines in a row are kept. More than that are removed. From 0 to 100.                                                                                                                                                                                                             |
+| `splitStatements`          | `"never"`     | Whether each statement goes on its own line.<br>`"never"`: Statements such as `host = "a"; port = 80` stay on one line.<br>`"multiline"`: They do, except in a block that is all on one line.<br>`"always"`: They do, also in a block such as `{ a = 1; b = 2 }`.                              |
+| `splitArrayItems`          | `"never"`     | Whether each item of an array goes on its own line.<br>`"never"`: Items stay on the lines that they are on.<br>`"multiline"`: They do, except in an array that is all on one line.<br>`"always"`: They do in every array with several items.                                                   |
+| `splitArguments`           | `"never"`     | Whether each argument of a modifier goes on its own line.<br>`"never"`: Arguments stay on the lines that they are on.<br>`"multiline"`: They do, except in a call that is all on one line.<br>`"always"`: They do in every call with several arguments.                                        |
+| `splitBranches`            | `"never"`     | Whether each branch of a resolver goes on its own line.<br>`"never"`: Branches stay on the lines that they are on.<br>`"multiline"`: They do, except in a resolver that is all on one line.<br>`"always"`: They do in every resolver with several branches.                                    |
+| `semicolons`               | `"never"`     | Whether the last statement of a line ends with a semicolon. The ones between two statements on a line always stay.<br>`"never"`: It does not.<br>`"always"`: It does.<br>`"preserve"`: Every semicolon stays as it is written.                                                                 |
+| `trailingCommas`           | `"multiline"` | Whether there is a comma after the last item of an array or the last argument.<br>`"never"`: There is none.<br>`"multiline"`: There is one if the closing bracket is on another line.<br>`"preserve"`: It stays as it is written.                                                              |
+| `leadingPipes`             | `"preserve"`  | Whether there is a `\|` before the first branch of a resolver.<br>`"never"`: There is none.<br>`"multiline"`: There is one if there are several branches and the first one starts on its own line.<br>`"preserve"`: It stays as it is written.                                                 |
+| `blockSpacing`             | `true`        | Whether there are spaces inside the brackets of a block, as in `{ a = 1 }`.                                                                                                                                                                                                                    |
+| `arraySpacing`             | `false`       | Whether there are spaces inside the brackets of an array, as in `[ 1, 2 ]`.                                                                                                                                                                                                                    |
+| `alignComments`            | `"preserve"`  | Whether the comments at the end of lines that follow each other start in the same column.<br>`"never"`: Each of them has the `commentSpacing` before it.<br>`"always"`: They do, and the longest line has the `commentSpacing`.<br>`"preserve"`: The space before them stays as it is written. |
+| `commentSpacing`           | `1`           | How many spaces are before a comment that follows something on its line, unless `alignComments` is `"preserve"`. From 1 to 100.                                                                                                                                                                |
 
 `readFormatOptions()` reads such options from the settings of a user, and leaves out what is not valid.
-`FORMAT_OPTIONS` has the description, the default and the values of every option.
 
 These always apply:
 

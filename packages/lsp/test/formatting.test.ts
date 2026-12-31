@@ -8,7 +8,7 @@ import {
 } from "vscode-languageserver/node";
 import { connection, initialized, open, startServer, stopServer } from "./client.ts";
 
-beforeAll(() => startServer({ format: { splitStatements: "always", indent: 8, nope: 1 } }));
+beforeAll(() => startServer({ format: { splitStatements: "always", indentWidth: 8, nope: 1 } }));
 
 afterAll(stopServer);
 

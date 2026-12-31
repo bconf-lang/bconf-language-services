@@ -1,17 +1,16 @@
 import { describe, expect, test } from "vitest";
-import {
-    FORMAT_OPTIONS,
-    findFormatEdits,
-    format,
-    readFormatOptions,
-    type FormatOptions,
-} from "./formatter.ts";
+import { FORMAT_OPTIONS, format, readFormatOptions, type FormatOptions } from "./formatter.ts";
 
 type Row = [name: string, source: string, expected: string];
 
-/** Formats documents that don't end with a line break, which only one test has to look at. */
+function write(source: string, options?: FormatOptions): string | undefined {
+    const result = format(source, options);
+    return result.status === "formatted" ? result.text : undefined;
+}
+
+/** Without the line break at the end, which only one test has to look at. */
 function run(source: string, options?: FormatOptions): string | undefined {
-    return format(source, options)?.replace(/\r?\n$/, "");
+    return write(source, options)?.replace(/\r?\n$/, "");
 }
 
 describe("by default", () => {
@@ -70,33 +69,63 @@ describe("by default", () => {
     });
 
     test("ends a document with one line break, unless it is empty", () => {
-        expect(format("a = 1")).toBe("a = 1\n");
-        expect(format("a = 1\n\n\n")).toBe("a = 1\n");
-        expect(format("// a")).toBe("// a\n");
-        expect(format("")).toBe("");
-        expect(format(" \n\n ;")).toBe("");
+        expect(write("a = 1")).toBe("a = 1\n");
+        expect(write("a = 1\n\n\n")).toBe("a = 1\n");
+        expect(write("// a")).toBe("// a\n");
+        expect(write("")).toBe("");
+        expect(write(" \n\n ;")).toBe("");
     });
 
     test("keeps the line breaks and the byte order mark of the file", () => {
-        expect(format("a=1\r\nb=2")).toBe("a = 1\r\nb = 2\r\n");
-        expect(format("\ufeff\n a=1")).toBe("\ufeffa = 1\n");
+        expect(write("a=1\r\nb=2")).toBe("a = 1\r\nb = 2\r\n");
+        expect(write("\ufeff\n a=1")).toBe("\ufeffa = 1\n");
     });
 });
 
 test.each(["a = ", "a = [1", "a = 'b", "a = {{}", "= 1", `a = ${"[".repeat(1000)}`])(
-    "does not format %j, which is not valid",
+    "does not format %j, and says what is wrong",
     (source) => {
-        expect(format(source)).toBeUndefined();
-        expect(findFormatEdits(source)).toBeUndefined();
+        const result = format(source);
+        expect(result.status === "invalid" && result.problems[0]).toMatchObject({
+            severity: "error",
+            reason: expect.any(String) as string,
+            range: { from: expect.any(Number) as number },
+        });
     },
 );
 
 test("only has edits for what changes", () => {
-    expect(findFormatEdits("a = 1\nb=2\n")).toEqual([
-        { range: { from: 7, to: 7 }, text: " " },
-        { range: { from: 8, to: 8 }, text: " " },
-    ]);
-    expect(findFormatEdits("a = 1\nb = 2\n")).toEqual([]);
+    expect(format("a = 1\nb=2\n")).toEqual({
+        status: "formatted",
+        text: "a = 1\nb = 2\n",
+        edits: [
+            { range: { from: 7, to: 7 }, text: " " },
+            { range: { from: 8, to: 8 }, text: " " },
+        ],
+    });
+    expect(format("a = 1\n")).toEqual({ status: "formatted", text: "a = 1\n", edits: [] });
+});
+
+test.each([
+    ["the lines that are in it", { from: 6, to: 15 }, "a = {\n    b = 1\n    c = 2\n  d=3\n}"],
+    ["a line that is in it in part", { from: 13, to: 13 }, "a = {\n  b=1\n    c = 2\n  d=3\n}"],
+    ["not a line that it ends before", { from: 6, to: 12 }, "a = {\n    b = 1\n  c=2\n  d=3\n}"],
+])("a range formats %s", (_name, range, expected) => {
+    expect(format("a = {\n  b=1\n  c=2\n  d=3\n}", {}, range)).toMatchObject({ text: expected });
+});
+
+test("everything is plain data, which any tool can read", () => {
+    const data = [FORMAT_OPTIONS, format("a=1"), format("a = [")];
+    expect(JSON.parse(JSON.stringify(data))).toEqual(data);
+});
+
+test("an option that is undefined has its default", () => {
+    // Not every project checks its types like this one does.
+    const options = {
+        indentWidth: undefined,
+        trailingCommas: undefined,
+    } as unknown as FormatOptions;
+    expect(run("a = [\n1\n]", options)).toBe("a = [\n    1,\n]");
 });
 
 const STATEMENTS = "a = 1; b = { c = 1; d = 2 }\ne = {\nf = 1; g = 2 }";
@@ -106,8 +135,8 @@ const BRANCHES = "a = ($p => 1 | 2)\nb = ($p => 1 | 2\n| 3)";
 
 describe("options", () => {
     test.each<[options: FormatOptions, source: string, expected: string]>([
-        [{ indent: 2 }, "a = {\nb = 1\n}", "a = {\n  b = 1\n}"],
-        [{ indent: "tab" }, "a = {\nb = 1\n}", "a = {\n\tb = 1\n}"],
+        [{ indentWidth: 2 }, "a = {\nb = 1\n}", "a = {\n  b = 1\n}"],
+        [{ useTabs: true }, "a = {\nb = 1\n}", "a = {\n\tb = 1\n}"],
         [{ maxConsecutiveBlankLines: 0 }, "a = 1\n\n\n\nb = 2", "a = 1\nb = 2"],
         [{ maxConsecutiveBlankLines: 2 }, "a = 1\n\n\n\nb = 2", "a = 1\n\n\nb = 2"],
 
@@ -186,7 +215,11 @@ describe("options", () => {
 
         [{ blockSpacing: false }, "a = { b = 1 }", "a = {b = 1}"],
         [{ arraySpacing: true }, "a = [1, $b[0], []]", "a = [ 1, $b[0], [] ]"],
-        [{ commentSpacing: 2 }, "a = 1 // b\nc = 1;// d", "a = 1  // b\nc = 1  // d"],
+        [
+            { alignComments: "never", commentSpacing: 2 },
+            "a = 1 // b\nc = 1;// d",
+            "a = 1  // b\nc = 1  // d",
+        ],
     ])("%j formats %j", (options, source, expected) => {
         expect(run(source, options)).toBe(expected);
     });
@@ -220,12 +253,12 @@ describe("aligned comments", () => {
             'a = "e\u0301\u{1F468}\u200D\u{1F4BB}"  // b\nc = "def" // f',
         ],
     ])("%s", (_name, source, expected) => {
-        expect(run(source, { alignComments: true })).toBe(expected);
+        expect(run(source, { alignComments: "always" })).toBe(expected);
     });
 
     test("have the space of the longest line, after what is added to it", () => {
         const options: FormatOptions = {
-            alignComments: true,
+            alignComments: "always",
             commentSpacing: 2,
             leadingPipes: "multiline",
             semicolons: "always",
@@ -238,7 +271,8 @@ describe("aligned comments", () => {
 
 test("reads options that are valid", () => {
     const options = {
-        indent: "tab",
+        useTabs: true,
+        indentWidth: 2,
         maxConsecutiveBlankLines: 0,
         splitStatements: "always",
         blockSpacing: false,
@@ -255,13 +289,13 @@ test.each<unknown>([
     undefined,
     null,
     1,
-    "indent",
+    "indentWidth",
     [],
-    { nope: 1, toString: "tab" },
-    { indent: 0 },
-    { indent: 1.5 },
-    { indent: "4" },
-    { indent: 1e9 },
+    { nope: 1, toString: 1 },
+    { indentWidth: 0 },
+    { indentWidth: 1.5 },
+    { indentWidth: "4" },
+    { indentWidth: 1e9 },
     { maxConsecutiveBlankLines: -1 },
     { splitStatements: true },
     { semicolons: "multiline" },

@@ -187,6 +187,9 @@ decides about both.
   edits is not made, such as moving a comma to before a comment.
 - **Formatting twice is the same as once**, for every combination of options. What an option looks at can't
   be something that the same option changes, unless the result says the same.
+- **It returns data**, like the rest of the service: the new text, what changed, or what is wrong. It reads no
+  files or settings, so that a plugin for another formatter only has to translate. For the same reason every
+  option has one type and is described in `FORMAT_OPTIONS`, without words that only fit one tool.
 - **Preferences are options.** Something that people would want in different ways gets an option in
   `format-options.ts`, and lines are never wrapped. `pnpm test -u` adds an option to the README and to the
   `bconf.format` setting of the extension.

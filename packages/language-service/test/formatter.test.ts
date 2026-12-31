@@ -6,9 +6,10 @@ import { Lexer, Parser } from "bconfjs/tooling";
 import { describe, expect, test } from "vitest";
 import {
     FORMAT_OPTIONS,
-    findFormatEdits,
     format,
+    type FormatOption,
     type FormatOptions,
+    type FormatResult,
 } from "@bconf/language-service/formatter";
 
 /** What a document is, without where it is. Fails if it is not valid. */
@@ -35,11 +36,21 @@ function isValid(source: string): boolean {
     }
 }
 
+function formatValid(
+    source: string,
+    options?: FormatOptions,
+): FormatResult & { status: "formatted" } {
+    const result = format(source, options);
+    if (result.status === "invalid") {
+        throw new Error(`${result.problems[0]?.reason} in ${JSON.stringify(source)}`);
+    }
+    return result;
+}
+
 /** Checks everything that is true for each valid document, whatever the options are. */
 function checkFormat(source: string, options: FormatOptions): void {
     const about = `${JSON.stringify(source)} with ${JSON.stringify(options)}`;
-    const edits = findFormatEdits(source, options)!;
-    const result = format(source, options)!;
+    const { text: result, edits } = formatValid(source, options);
     const expected = parse(source);
     const read = (text: string): string => {
         try {
@@ -50,7 +61,7 @@ function checkFormat(source: string, options: FormatOptions): void {
     };
     expect(read(result), about).toBe(expected);
     expect(comments(result), about).toEqual(comments(source));
-    expect(format(result, options), about).toBe(result);
+    expect(formatValid(result, options).text, about).toBe(result);
 
     let end = 0;
     for (const { range, text } of edits) {
@@ -68,9 +79,9 @@ function checkFormat(source: string, options: FormatOptions): void {
 const EVERY_OPTION: readonly FormatOptions[] = [
     {},
     { splitStatements: "multiline", splitArrayItems: "multiline", leadingPipes: "multiline" },
-    { splitArguments: "multiline", splitBranches: "multiline", alignComments: true },
+    { splitArguments: "multiline", splitBranches: "multiline", alignComments: "always" },
     {
-        indent: "tab",
+        useTabs: true,
         splitStatements: "always",
         splitArrayItems: "always",
         splitArguments: "always",
@@ -79,7 +90,7 @@ const EVERY_OPTION: readonly FormatOptions[] = [
         leadingPipes: "multiline",
     },
     {
-        indent: 2,
+        indentWidth: 2,
         maxConsecutiveBlankLines: 0,
         splitStatements: "always",
         splitArrayItems: "always",
@@ -88,7 +99,7 @@ const EVERY_OPTION: readonly FormatOptions[] = [
         semicolons: "preserve",
         trailingCommas: "preserve",
         commentSpacing: 2,
-        alignComments: true,
+        alignComments: "always",
     },
     {
         semicolons: "always",
@@ -96,7 +107,7 @@ const EVERY_OPTION: readonly FormatOptions[] = [
         leadingPipes: "never",
         blockSpacing: false,
         arraySpacing: true,
-        commentSpacing: 1,
+        alignComments: "never",
     },
     { semicolons: "preserve", trailingCommas: "preserve", maxConsecutiveBlankLines: 3 },
 ];
@@ -124,7 +135,7 @@ const documents = [
 test("only leaves out documents that are not valid", () => {
     expect(documents.filter(isValid).length).toBeGreaterThan(350);
     for (const document of documents) {
-        expect(format(document) !== undefined, document).toBe(isValid(document));
+        expect(format(document).status === "formatted", document).toBe(isValid(document));
     }
 });
 
@@ -137,7 +148,7 @@ describe.each(EVERY_OPTION)("%j", (options) => {
 });
 
 test("the meta-schema is written the way that it is by default", () => {
-    expect(format(META_SCHEMA)).toBe(META_SCHEMA);
+    expect(formatValid(META_SCHEMA).text).toBe(META_SCHEMA);
 });
 
 const COUNT = 1500;
@@ -165,12 +176,11 @@ class Writer {
         return Object.fromEntries(
             Object.entries(FORMAT_OPTIONS).map(([name, option]) => [
                 name,
-                typeof option.default === "boolean"
+                option.type === "boolean"
                     ? this.pick([true, false])
-                    : this.pick([
-                          ...(option.values ?? []),
-                          ...(option.range === undefined ? [] : [option.range.min, 2, 3]),
-                      ]),
+                    : option.type === "integer"
+                      ? this.pick([option.min, 2, 3])
+                      : this.pick(option.choices.map(({ value }: { value: string }) => value)),
             ]),
         );
     }
@@ -353,33 +363,36 @@ describe("is fast for", () => {
         ["many spaces before comments", repeat(1000, `a = 1${repeat(1000, " ")}// b\n`)],
         ["deep brackets", repeat(200, `a = ${repeat(100, "[")}${repeat(100, "]")}\n`)],
     ])("%s", { timeout: 5000 }, (_name, source) => {
-        expect(format(source, { alignComments: true, splitArrayItems: "always" })).toBeDefined();
+        expect(format(source, { alignComments: "always", splitArrayItems: "always" }).status).toBe(
+            "formatted",
+        );
     });
 });
 
-const HEAD = ["Option", "Default", "Other values", "What it does"];
+const HEAD = ["Option", "Default", "What it does"];
 
 function code(value: unknown): string {
     return `\`${JSON.stringify(value)}\``;
+}
+
+function describeOption(option: FormatOption): string {
+    const range = option.type === "integer" ? ` From ${option.min} to ${option.max}.` : "";
+    const choices = option.type === "choice" ? option.choices : [];
+    return [
+        option.description + range,
+        ...choices.map(({ value, description }) => `${code(value)}: ${description}`),
+    ].join("<br>");
 }
 
 /** `vitest run -u` writes it, so that an option only has to be described in one place. */
 test("the README has every option", async () => {
     const file = "../README.md";
     const text = readFileSync(new URL(file, import.meta.url), "utf8");
-    const rows = Object.entries(FORMAT_OPTIONS).map(([name, option]) => {
-        const { default: standard, values = [], range, description } = option;
-        const others = typeof standard === "boolean" ? [!standard] : values;
-        return [
-            `\`${name}\``,
-            code(standard),
-            [
-                ...(range === undefined ? [] : [`${range.min} to ${range.max}`]),
-                ...others.filter((value) => value !== standard).map(code),
-            ].join(", "),
-            description.replaceAll("|", "\\|"),
-        ];
-    });
+    const rows = Object.entries(FORMAT_OPTIONS).map(([name, option]) => [
+        `\`${name}\``,
+        code(option.default),
+        describeOption(option).replaceAll("|", "\\|"),
+    ]);
     const widths = HEAD.map((_, column) =>
         Math.max(...[HEAD, ...rows].map((row) => row[column]!.length)),
     );

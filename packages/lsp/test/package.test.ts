@@ -85,8 +85,9 @@ test.each([
         const code: LintCode = "lint.already-set";
         export const found: LintProblem[] = lint(analysis!, { [code]: "off", all: "error" });
         export const text: string = quoteForMessage(LINT_RULES[code].description);
-        const options: FormatOptions = { indent: "tab", splitStatements: "always" };
-        export const formatted: string | undefined = format("a = 1", options);
+        const options: FormatOptions = { useTabs: true, splitStatements: "always" };
+        const formatted = format("a = 1", options);
+        export const newText: string = formatted.status === "formatted" ? formatted.text : "";
         // @ts-expect-error -- there is no such option
         format("a = 1", { nope: true });
         // @ts-expect-error -- the types are not \`any\`
@@ -129,7 +130,7 @@ test("browsers can run the service, the linter and the formatter", async () => {
             workspace.open("file:///app.bconf", '...@import "./base.bconf"\\nhost = $missing\\n$a = 1');
             export const result = workspace.analyze("file:///app.bconf").then((analysis) =>
                 JSON.stringify({
-                    text: format("a=1"),
+                    text: format("a=1").text,
                     port: String(analysis.get([{ type: "key", name: "port" }]).value.value),
                     problems: [...analysis.problems, ...lint(analysis)].map(({ code }) => code),
                 }),

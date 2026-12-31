@@ -89,7 +89,7 @@ The indentation comes from `editor.tabSize` and `editor.insertSpaces`. The `bcon
 whether every statement goes on its own line:
 
 ```json
-"bconf.format": { "splitStatements": "multiline", "alignComments": true }
+"bconf.format": { "splitStatements": "multiline", "alignComments": "always" }
 ```
 
 A document with a syntax error is not formatted.

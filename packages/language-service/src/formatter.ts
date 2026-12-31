@@ -1,45 +1,65 @@
 // Formats documents. It only needs their syntax, and nothing that says what they mean.
 
-import { Lexer, parseTokens, type Token } from "bconfjs/tooling";
+import type { Token } from "bconfjs/tooling";
 import { withDefaults, type FormatOptions, type Split } from "./format-options.ts";
-import type { TextEdit } from "./types.ts";
+import { Syntax } from "./syntax.ts";
+import type { Problem, Range, TextEdit } from "./types.ts";
 
-export { FORMAT_OPTIONS, readFormatOptions, type FormatOptions } from "./format-options.ts";
+export {
+    FORMAT_OPTIONS,
+    readFormatOptions,
+    type FormatOption,
+    type FormatOptions,
+} from "./format-options.ts";
 
-/** @returns The formatted document, or `undefined` if it has a syntax error */
-export function format(source: string, options: FormatOptions = {}): string | undefined {
-    const edits = findFormatEdits(source, options);
-    if (edits === undefined) {
-        return undefined;
+export type FormatResult =
+    | {
+          status: "formatted";
+          text: string;
+          /**
+           * What is different in `text`, in source order. Each edit is for what is between two
+           * parts of the document, and leaves it valid and with the same meaning if it is the only
+           * one that is applied.
+           */
+          edits: TextEdit[];
+      }
+    /** The document has syntax errors, so it stays as it is. */
+    | { status: "invalid"; problems: readonly Problem[] };
+
+/** @param range Only formats the lines that are in it, at least in part */
+export function format(source: string, options: FormatOptions = {}, range?: Range): FormatResult {
+    const { tokens, problems } = new Syntax(source);
+    if (problems.length > 0) {
+        return { status: "invalid", problems };
     }
+    const all = findEdits(source, tokens, withDefaults(options));
+    const lines = range && toLines(range, source);
+    // The indentation of a line is in the edit that ends where its text starts.
+    const edits =
+        lines === undefined
+            ? all
+            : all.filter(({ range: { to } }) => lines.from <= to && to <= lines.to);
     let text = "";
     let end = 0;
     for (const edit of edits) {
         text += source.slice(end, edit.range.from) + edit.text;
         end = edit.range.to;
     }
-    return text + source.slice(end);
+    return { status: "formatted", text: text + source.slice(end), edits };
 }
 
-/**
- * Finds what has to change to format a document, in source order. Each edit is for what is between
- * two parts of the document, and leaves it valid and with the same meaning if it is the only one
- * that is applied. So a tool can also format only some lines.
- *
- * @returns `undefined` if the document has a syntax error
- */
-export function findFormatEdits(
-    source: string,
-    options: FormatOptions = {},
-): TextEdit[] | undefined {
-    const { tokens, diagnostics } = new Lexer(source, { recover: true }).tokenize();
-    if (
-        diagnostics.length > 0 ||
-        parseTokens(tokens, source, { recover: true }).diagnostics.length > 0
-    ) {
-        return undefined;
-    }
-    const settings = withDefaults(options);
+/** All of the lines that are in a range, at least in part. */
+function toLines({ from, to }: Range, source: string): Range {
+    // A range that ends at the start of a line does not have that line in it.
+    const last = to > from && source[to - 1] === "\n" ? to - 1 : to;
+    const end = source.indexOf("\n", last);
+    return {
+        from: from === 0 ? 0 : source.lastIndexOf("\n", from - 1) + 1,
+        to: end === -1 ? source.length : end,
+    };
+}
+
+function findEdits(source: string, tokens: readonly Token[], settings: Settings): TextEdit[] {
     const { pieces, brackets } = readPieces(tokens);
     for (const bracket of brackets) {
         plan(bracket, settings);
@@ -47,7 +67,7 @@ export function findFormatEdits(
 
     const newline = tokens.find(({ type }) => type === "Newline")?.literal ?? "\n";
     const gaps = writeGaps(pieces, source, settings);
-    if (settings.alignComments) {
+    if (settings.alignComments === "always") {
         alignComments(gaps, source, settings);
     }
     return gaps.flatMap(({ from, next, before, breaks, space, pipe }) => {
@@ -367,7 +387,7 @@ type Gap = {
 };
 
 function writeGaps(pieces: readonly Piece[], source: string, settings: Settings): Gap[] {
-    const unit = settings.indent === "tab" ? "\t" : " ".repeat(settings.indent);
+    const unit = settings.useTabs ? "\t" : " ".repeat(settings.indentWidth);
     const gaps: Gap[] = [];
     let previous: Piece | undefined;
     /** The last piece that is not a comment. */
@@ -494,7 +514,7 @@ function needsSpace(
 }
 
 function writeCommentSpace({ from }: Piece, source: string, settings: Settings): string {
-    if (settings.commentSpacing !== "preserve") {
+    if (settings.alignComments !== "preserve") {
         return " ".repeat(settings.commentSpacing);
     }
     let start = from;
@@ -506,13 +526,12 @@ function writeCommentSpace({ from }: Piece, source: string, settings: Settings):
 
 /** Moves the comments at the end of lines that follow each other to the same column. */
 function alignComments(gaps: readonly Gap[], source: string, { commentSpacing }: Settings): void {
-    const spacing = commentSpacing === "preserve" ? 1 : commentSpacing;
     /** The comments that belong together, with the width of what is before them. */
     let group: { gap: Gap; level: number; width: number }[] = [];
     const finish = (): void => {
         const widest = group.reduce((most, { width }) => Math.max(most, width), 0);
         for (const { gap, width } of group) {
-            gap.space = " ".repeat(widest - width + spacing);
+            gap.space = " ".repeat(widest - width + commentSpacing);
         }
         group = [];
     };
