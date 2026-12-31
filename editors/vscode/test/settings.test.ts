@@ -58,7 +58,7 @@ test("the settings have every lint rule and format option, with its default", as
     };
     // VS Code tells the server how to indent, from its own settings.
     const { useTabs: _, indentWidth: _width, ...options } = FORMAT_OPTIONS;
-    properties["bconf.format"] = {
+    properties["bconf.format.options"] = {
         type: "object",
         scope: "window",
         additionalProperties: false,

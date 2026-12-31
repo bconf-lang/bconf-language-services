@@ -52,15 +52,15 @@ Set it in the initialization options of your editor, or in its settings under `b
 
 ## Formatting
 
-`format` has the
+`format.options` has the
 [options](https://github.com/bconf-lang/bconf-language-services/tree/main/packages/language-service#format-options) of
 the formatter in `@bconf/language-service`, and is set in the same places as `lint`:
 
 ```json
-{ "format": { "splitStatements": "multiline", "alignComments": "always" } }
+{ "format": { "options": { "splitStatements": "multiline", "alignComments": "always" } } }
 ```
 
-`{ "formatter": { "enabled": false } }` turns formatting off, so that your editor can use another formatter.
+`{ "format": { "enabled": false } }` turns formatting off, so that your editor can use another formatter.
 
 The indentation is what your editor asks for, so `useTabs` and `indentWidth` do nothing here. A document with a syntax error is
 not formatted.

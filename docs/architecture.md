@@ -194,7 +194,7 @@ decides about both.
   translate. For the same reason every option has only one type.
 - **Preferences are options.** Something that people would want in different ways gets an option in
   `format-options.ts`, and lines are never wrapped. `pnpm test -u` adds an option to the README and to the
-  `bconf.format` setting of the extension.
+  `bconf.format.options` setting of the extension.
 
 `test/formatter.test.ts` checks this with documents that have white space, comments and separators everywhere. After a
 change, run it once with a much higher `COUNT`.

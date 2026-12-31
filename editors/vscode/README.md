@@ -84,21 +84,21 @@ you save, turn on `editor.formatOnSave`:
 "[bconf]": { "editor.formatOnSave": true }
 ```
 
-The indentation comes from `editor.tabSize` and `editor.insertSpaces`. The `bconf.format` setting has the other
+The indentation comes from `editor.tabSize` and `editor.insertSpaces`. The `bconf.format.options` setting has the other
 [options](https://github.com/bconf-lang/bconf-language-services/tree/main/packages/language-service#format-options), such as
 whether every statement goes on its own line:
 
 ```json
-"bconf.format": { "splitStatements": "multiline", "alignComments": "always" }
+"bconf.format.options": { "splitStatements": "multiline", "alignComments": "always" }
 ```
 
 A document with a syntax error is not formatted.
 
-To turn the formatter off, uncheck `bconf.formatter.enabled` in your settings, or only in the ones of a workspace.
+To turn the formatter off, uncheck `bconf.format.enabled` in your settings, or only in the ones of a workspace.
 `editor.formatOnSave` can stay on for other languages, and another extension can format bconf instead:
 
 ```json
-"bconf.formatter.enabled": false
+"bconf.format.enabled": false
 ```
 
 ## Remote imports
@@ -125,14 +125,14 @@ so there is nothing else to install. It needs VS Code 1.101 or newer.
 
 ## Settings
 
-| Setting                   | What it does                                                                                                                                              |
-| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `bconf.allowedImports`    | The URLs that may be downloaded, see [Remote imports](#remote-imports).                                                                                   |
-| `bconf.lint`              | What to report the problems of each lint rule as, see [Lint rules](#lint-rules).                                                                          |
-| `bconf.formatter.enabled` | Whether documents are formatted, see [Formatting](#formatting).                                                                                           |
-| `bconf.format`            | How to format documents, see [Formatting](#formatting).                                                                                                   |
-| `bconf.server.path`       | Another language server to use: an absolute path, or the name of a command on the `PATH`. A `.js` file runs with the Node.js of VS Code.                  |
-| `bconf.trace.server`      | How much of the communication with the server to log. It is written to the `bconf` output while its log level is `Trace` (`Developer: Set Log Level...`). |
+| Setting                | What it does                                                                                                                                              |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bconf.allowedImports` | The URLs that may be downloaded, see [Remote imports](#remote-imports).                                                                                   |
+| `bconf.lint`           | What to report the problems of each lint rule as, see [Lint rules](#lint-rules).                                                                          |
+| `bconf.format.enabled` | Whether documents are formatted, see [Formatting](#formatting).                                                                                           |
+| `bconf.format.options` | How to format documents, see [Formatting](#formatting).                                                                                                   |
+| `bconf.server.path`    | Another language server to use: an absolute path, or the name of a command on the `PATH`. A `.js` file runs with the Node.js of VS Code.                  |
+| `bconf.trace.server`   | How much of the communication with the server to log. It is written to the `bconf` output while its log level is `Trace` (`Developer: Set Log Level...`). |
 
 On Windows, give the path to the `.js` file of a server, not to its `.cmd` file.
 

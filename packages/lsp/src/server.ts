@@ -85,8 +85,8 @@ export function startServer(connection: Connection, { version }: { version: stri
         const options = params.initializationOptions as InitializationOptions | undefined;
         remote.allow(toStrings(options?.allowedImports));
         lintOptions = readLintOptions(options?.lint);
-        formatOptions = readFormatOptions(options?.format);
-        isFormatterEnabled = options?.formatter?.enabled !== false;
+        formatOptions = readFormatOptions(options?.format?.options);
+        isFormatterEnabled = options?.format?.enabled !== false;
         canChangeFormatting =
             capabilities.textDocument?.formatting?.dynamicRegistration === true &&
             capabilities.textDocument.rangeFormatting?.dynamicRegistration === true;
@@ -237,8 +237,8 @@ export function startServer(connection: Connection, { version }: { version: stri
         if (bconf !== undefined) {
             remote.allow(toStrings(bconf.allowedImports));
             lintOptions = readLintOptions(bconf.lint);
-            formatOptions = readFormatOptions(bconf.format);
-            isFormatterEnabled = bconf.formatter?.enabled !== false;
+            formatOptions = readFormatOptions(bconf.format?.options);
+            isFormatterEnabled = bconf.format?.enabled !== false;
             await offerFormatting();
             await refresh();
         }
@@ -427,10 +427,12 @@ type InitializationOptions = {
      * `all` is for the rules that are not listed.
      */
     lint?: unknown;
-    /** How to format documents, other than the indentation, which each request has. */
-    format?: unknown;
-    /** Whether to format documents at all, which is so unless `enabled` is `false`. */
-    formatter?: { enabled?: unknown } | null;
+    format?: {
+        /** Whether to format documents at all, which is so unless this is `false`. */
+        enabled?: unknown;
+        /** How to format them, other than the indentation, which each request has. */
+        options?: unknown;
+    } | null;
     /** Whether the editor runs `bconf.allowImport`, which only its own extension does. */
     canAllowImports?: unknown;
     /** Whether the editor runs `bconf.showPlaces`, which only its own extension does. */

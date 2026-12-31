@@ -239,13 +239,13 @@
                     "default": {},
                     "markdownDescription": "What to report the problems of each lint rule as, or `off` to not look for them. A rule that is not listed has its default, or the level of `all`."
                 },
-                "bconf.formatter.enabled": {
+                "bconf.format.enabled": {
                     "type": "boolean",
                     "scope": "window",
                     "default": true,
-                    "markdownDescription": "Whether this extension formats bconf documents. While it is off, **Format Document** and `#editor.formatOnSave#` leave them alone, unless another extension formats them. `#bconf.format#` says how to format them."
+                    "markdownDescription": "Whether this extension formats bconf documents. While it is off, **Format Document** and `#editor.formatOnSave#` leave them alone, unless another extension formats them. `#bconf.format.options#` says how to format them."
                 },
-                "bconf.format": {
+                "bconf.format.options": {
                     "type": "object",
                     "scope": "window",
                     "additionalProperties": false,

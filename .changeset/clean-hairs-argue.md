@@ -3,4 +3,4 @@
 "bconf-vscode": patch
 ---
 
-Format documents and selections. The `format` option (`bconf.format` in VS Code) changes how, and `formatter.enabled` (`bconf.formatter.enabled`) turns it off.
+Format documents and selections. `format.options` (`bconf.format.options` in VS Code) changes how, and `format.enabled` (`bconf.format.enabled`) turns it off.

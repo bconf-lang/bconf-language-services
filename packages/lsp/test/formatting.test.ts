@@ -10,7 +10,9 @@ import {
 } from "vscode-languageserver/node";
 import { connection, initialized, open, startServer, stopServer } from "./client.ts";
 
-beforeAll(() => startServer({ format: { splitStatements: "always", indentWidth: 8, nope: 1 } }));
+beforeAll(() =>
+    startServer({ format: { options: { splitStatements: "always", indentWidth: 8, nope: 1 } } }),
+);
 
 afterAll(stopServer);
 
@@ -51,16 +53,16 @@ function change(settings: object): Promise<void> {
 }
 
 test("uses the settings when they change", async () => {
-    await change({ format: { blockSpacing: false } });
+    await change({ format: { options: { blockSpacing: false } } });
     expect(await format("a = { b = 1; c = 2 }\n")).toBe("a = {b = 1; c = 2}\n");
 });
 
 test("does not format while it is turned off", async () => {
-    await change({ formatter: { enabled: false } });
+    await change({ format: { enabled: false } });
     expect(await format("a=1\n")).toBeNull();
-    await change({ formatter: { enabled: true } });
+    await change({ format: { enabled: true } });
     expect(await format("a=1\n")).toBe("a = 1\n");
-    await change({ formatter: { enabled: false } });
+    await change({ format: { enabled: false } });
     // It is on unless somebody turns it off.
     await change({});
     expect(await format("a=1\n")).toBe("a = 1\n");
@@ -70,7 +72,7 @@ test("only offers to format while it is turned on, so that another formatter can
     const dynamic = { dynamicRegistration: true };
     await stopServer();
     await startServer(
-        { formatter: { enabled: false } },
+        { format: { enabled: false } },
         { formatting: dynamic, rangeFormatting: dynamic },
     );
     expect(initialized.capabilities).toMatchObject({
@@ -86,11 +88,11 @@ test("only offers to format while it is turned on, so that another formatter can
         unregisterations.forEach(({ id }) => offered.delete(id));
     });
     const both = ["textDocument/formatting", "textDocument/rangeFormatting"];
-    await change({ formatter: { enabled: true } });
+    await change({ format: { enabled: true } });
     await expect.poll(() => [...offered.values()]).toEqual(both);
-    await change({ formatter: { enabled: false } });
+    await change({ format: { enabled: false } });
     await expect.poll(() => [...offered.values()]).toEqual([]);
     // Somebody can also change it faster than the editor answers.
-    await Promise.all([true, false, true].map((enabled) => change({ formatter: { enabled } })));
+    await Promise.all([true, false, true].map((enabled) => change({ format: { enabled } })));
     await expect.poll(() => [...offered.values()]).toEqual(both);
 });
