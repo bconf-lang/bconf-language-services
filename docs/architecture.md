@@ -188,7 +188,8 @@ decides about both.
 - **Formatting twice is the same as once**, for every combination of options. What an option looks at can't
   be something that the same option changes, unless the result says the same.
 - **It has two levels.** `format()` returns the text or the problems, for whoever needs nothing else. A
-  `Formatter` also has the edits, and only makes what is read, like an `Analysis`.
+  `Formatter` keeps the options like the `Evaluator` of `bconfjs`, and its results also have the edits. Their text
+  is only made when it is read.
 - **It returns data**, and reads no files or settings, so that a plugin for another formatter only has to
   translate. For the same reason every option has one type and is described in `FORMAT_OPTIONS`, without words
   that only fit one tool.

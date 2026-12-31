@@ -14,21 +14,23 @@ export function formatDocument(
     options: FormatOptions,
     selection?: Range,
 ): TextEdit[] | null {
-    const formatter = new Formatter(document.getText(), {
+    const formatter = new Formatter({
         ...options,
         // The editor also indents what somebody writes, and both have to do the same.
         useTabs: !insertSpaces,
         indentWidth: tabSize,
     });
-    const edits =
-        selection === undefined
-            ? formatter.edits
-            : formatter.editsIn({
-                  from: document.offsetAt(selection.start),
-                  to: document.offsetAt(selection.end),
-              });
-    return (
-        edits?.map(({ range, text }) => ({ range: toRange(range, document), newText: text })) ??
-        null
+    const result = formatter.format(
+        document.getText(),
+        selection && {
+            from: document.offsetAt(selection.start),
+            to: document.offsetAt(selection.end),
+        },
     );
+    return result.status === "error"
+        ? null
+        : result.edits.map(({ range, text }) => ({
+              range: toRange(range, document),
+              newText: text,
+          }));
 }

@@ -202,17 +202,23 @@ if (result.status === "success") {
 
 Only a syntax error keeps a document from being formatted. Whether its values and names are right does not matter.
 
-A `Formatter` is for editors, plugins and other tools that need more than the text. Its edits and its text are
-only made when you read them, and are `undefined` if there are `problems`.
+A `Formatter` is for editors, plugins and other tools that need more than the text. It keeps the options, formats
+any number of documents, and also says what changes.
 
 ```js
 import { Formatter } from "@bconf/language-service/formatter";
 
-const formatter = new Formatter("a=1\nport =80\n");
-formatter.problems; // []
-formatter.edits; // What changes, which is nothing if it is formatted already
-formatter.editsIn({ from: 4, to: 4 }); // [{ kind: "spacing", range: { from: 10, to: 10 }, text: " " }]
-formatter.text; // The same as from `format()`
+const formatter = new Formatter({ indentWidth: 2 });
+
+const result = formatter.format("a=1\nport =80\n");
+if (result.status === "success") {
+    result.edits; // What changes, which is nothing if it is formatted already
+    result.text; // The whole document, which is only made when you read it
+}
+
+// Only the lines that are in a range
+formatter.format("a=1\nport =80\n", { from: 4, to: 4 }).edits;
+// [{ kind: "spacing", range: { from: 10, to: 10 }, text: " " }]
 ```
 
 The document stays valid and means the same if you leave some of the edits out, and `applyEdits()` in

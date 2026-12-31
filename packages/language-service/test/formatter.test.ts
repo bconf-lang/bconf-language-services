@@ -43,8 +43,11 @@ const KINDS: readonly FormatEditKind[] = ["punctuation", "line-breaks", "indenta
 /** Checks everything that is true for each valid document, whatever the options are. */
 function checkFormat(source: string, options: FormatOptions): void {
     const about = `${JSON.stringify(source)} with ${JSON.stringify(options)}`;
-    const { text: result = "", edits = [], problems } = new Formatter(source, options);
-    expect(problems, about).toEqual([]);
+    const formatted = new Formatter(options).format(source);
+    if (formatted.status === "error") {
+        throw new Error(`${formatted.problems[0]?.reason} in ${about}`);
+    }
+    const { text: result, edits } = formatted;
     const expected = parse(source);
     const read = (text: string): string => {
         try {
@@ -147,7 +150,7 @@ describe.each(EVERY_OPTION)("%j", (options) => {
 });
 
 test("the meta-schema is written the way that it is by default", () => {
-    expect(new Formatter(META_SCHEMA).text).toBe(META_SCHEMA);
+    expect(format(META_SCHEMA)).toEqual({ status: "success", text: META_SCHEMA });
 });
 
 const COUNT = 1500;
@@ -362,11 +365,12 @@ describe("is fast for", () => {
         ["many spaces before comments", repeat(1000, `a = 1${repeat(1000, " ")}// b\n`)],
         ["deep brackets", repeat(200, `a = ${repeat(100, "[")}${repeat(100, "]")}\n`)],
     ])("%s", { timeout: 5000 }, (_name, source) => {
-        const { edits } = new Formatter(source, {
-            alignComments: "always",
-            splitArrayItems: "always",
-        });
-        expect(edits).toBeInstanceOf(Array);
+        expect(
+            format(source, {
+                alignComments: "always",
+                splitArrayItems: "always",
+            }).status,
+        ).toBe("success");
     });
 });
 

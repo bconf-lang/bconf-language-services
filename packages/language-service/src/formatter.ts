@@ -12,15 +12,15 @@ export {
     type FormatOptions,
 } from "./format-options.ts";
 
-export type FormatResult =
-    | { status: "success"; text: string }
-    /** The document has syntax errors, which are all of its `problems`. */
-    | { status: "error"; problems: readonly Problem[] };
+/** A document with syntax errors, which cannot be formatted. Nothing else is in its `problems`. */
+type FormatFailure = { status: "error"; problems: readonly Problem[] };
 
-/** Formats a whole document. */
+export type FormatResult = { status: "success"; text: string } | FormatFailure;
+
+/** Formats a whole document. A `Formatter` also says what changes, and can format some lines. */
 export function format(source: string, options?: FormatOptions): FormatResult {
-    const { problems, text } = new Formatter(source, options);
-    return text === undefined ? { status: "error", problems } : { status: "success", text };
+    const result = new Formatter(options).format(source);
+    return result.status === "success" ? { status: "success", text: result.text } : result;
 }
 
 /**
@@ -35,51 +35,52 @@ export type FormatEditKind = "punctuation" | "line-breaks" | "indentation" | "sp
 
 export type FormatEdit = TextEdit & { kind: FormatEditKind };
 
-/**
- * Formats one version of a document. Its edits and its text are only made when they are read, and
- * are `undefined` if the document has `problems`, because then it cannot be formatted.
- */
-export class Formatter {
-    readonly source: string;
-    /** The syntax errors. What a linter or the rest of the service would report is not in here. */
-    readonly problems: readonly Problem[];
-    #tokens: readonly Token[];
-    #settings: Settings;
-    #edits: readonly FormatEdit[] | undefined;
-    #text: string | undefined;
+export type DetailedFormatResult =
+    | {
+          status: "success";
+          /**
+           * What changes, in source order, which is nothing if the document is formatted already.
+           * The document stays valid and means the same if only some of them are applied.
+           */
+          edits: readonly FormatEdit[];
+          /** The whole document after all of the edits. It is only made when it is read. */
+          readonly text: string;
+      }
+    | FormatFailure;
 
-    constructor(source: string, options: FormatOptions = {}) {
-        const { tokens, problems } = new Syntax(source);
-        this.source = source;
-        // The parser only has errors now. Anything less would be no reason not to format.
-        this.problems = problems.filter(({ severity }) => severity === "error");
-        this.#tokens = tokens;
+/** Formats any number of documents with the same options. */
+export class Formatter {
+    #settings: Settings;
+
+    constructor(options: FormatOptions = {}) {
         this.#settings = withDefaults(options);
     }
 
-    /**
-     * What changes, in source order, which is nothing if the document is formatted already. The
-     * document stays valid and means the same if only some of them are applied.
-     */
-    get edits(): readonly FormatEdit[] | undefined {
-        if (this.problems.length === 0) {
-            this.#edits ??= findEdits(this.source, this.#tokens, this.#settings);
+    /** @param range Only the lines that are in it are formatted, also if only a part of them is */
+    format(source: string, range?: Range): DetailedFormatResult {
+        const syntax = new Syntax(source);
+        // The parser only has errors now. Anything less would be no reason not to format.
+        const problems = syntax.problems.filter(({ severity }) => severity === "error");
+        if (problems.length > 0) {
+            return { status: "error", problems };
         }
-        return this.#edits;
+        const all = findEdits(source, syntax.tokens, this.#settings);
+        const edits = range === undefined ? all : editsIn(all, toLines(range, source));
+        let text: string | undefined;
+        return {
+            status: "success",
+            edits,
+            get text(): string {
+                text ??= applyEdits(source, edits);
+                return text;
+            },
+        };
     }
+}
 
-    /** The edits for all of the lines that are in a range, at least in part. */
-    editsIn(range: Range): FormatEdit[] | undefined {
-        const { from, to } = toLines(range, this.source);
-        // The indentation of a line is in the edit that ends where its text starts.
-        return this.edits?.filter((edit) => from <= edit.range.to && edit.range.to <= to);
-    }
-
-    /** The whole document after all of the edits. */
-    get text(): string | undefined {
-        this.#text ??= this.edits && applyEdits(this.source, this.edits);
-        return this.#text;
-    }
+/** The indentation of a line is in the edit that ends where its text starts. */
+function editsIn(edits: readonly FormatEdit[], lines: Range): FormatEdit[] {
+    return edits.filter(({ range: { to } }) => lines.from <= to && to <= lines.to);
 }
 
 /** All of the lines that are in a range, at least in part. */

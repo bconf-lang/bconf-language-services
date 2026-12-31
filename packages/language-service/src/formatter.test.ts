@@ -4,14 +4,22 @@ import {
     Formatter,
     format,
     readFormatOptions,
+    type FormatEdit,
     type FormatOptions,
 } from "./formatter.ts";
 import { applyEdits } from "./syntax.ts";
+import type { Range } from "./types.ts";
 
 type Row = [name: string, source: string, expected: string];
 
 function write(source: string, options?: FormatOptions): string | undefined {
-    return new Formatter(source, options).text;
+    const result = format(source, options);
+    return result.status === "success" ? result.text : undefined;
+}
+
+function findEdits(source: string, options?: FormatOptions, range?: Range): readonly FormatEdit[] {
+    const result = new Formatter(options).format(source, range);
+    return result.status === "success" ? result.edits : [];
 }
 
 /** Without the line break at the end, which only one test has to look at. */
@@ -91,16 +99,14 @@ describe("by default", () => {
 test.each(["a = ", "a = [1", "a = 'b", "a = {{}", "= 1", `a = ${"[".repeat(1000)}`])(
     "does not format %j, and says what is wrong",
     (source) => {
-        const formatter = new Formatter(source);
-        const { problems } = formatter;
-        expect(problems[0]).toMatchObject({
-            severity: "error",
-            range: expect.anything() as object,
+        const result = format(source);
+        expect(result).toEqual({
+            status: "error",
+            problems: expect.arrayContaining([
+                expect.objectContaining({ severity: "error" }),
+            ]) as unknown,
         });
-        expect(formatter.edits).toBeUndefined();
-        expect(formatter.editsIn({ from: 0, to: 1 })).toBeUndefined();
-        expect(formatter.text).toBeUndefined();
-        expect(format(source)).toEqual({ status: "error", problems });
+        expect(new Formatter().format(source)).toEqual(result);
     },
 );
 
@@ -112,11 +118,11 @@ test("formats a document that only means something wrong", () => {
 });
 
 test("only has edits for what changes", () => {
-    expect(new Formatter("a = 1\nb=2\n").edits).toEqual([
+    expect(findEdits("a = 1\nb=2\n")).toEqual([
         { kind: "spacing", range: { from: 7, to: 7 }, text: " " },
         { kind: "spacing", range: { from: 8, to: 8 }, text: " " },
     ]);
-    expect(new Formatter("a = 1\n").edits).toEqual([]);
+    expect(findEdits("a = 1\n")).toEqual([]);
 });
 
 test.each<[string, string, FormatOptions, string[]]>([
@@ -135,20 +141,30 @@ test.each<[string, string, FormatOptions, string[]]>([
     ],
     ["a pipe", "a = (\n    | 1 | 2\n)\n", { leadingPipes: "never" }, ["punctuation"]],
 ])("an edit says that it changes %s", (_name, source, options, kinds) => {
-    expect(new Formatter(source, options).edits?.map(({ kind }) => kind)).toEqual(kinds);
+    expect(findEdits(source, options).map(({ kind }) => kind)).toEqual(kinds);
 });
 
 test.each([
     ["the lines that are in it", { from: 6, to: 15 }, "a = {\n    b = 1\n    c = 2\n  d=3\n}"],
     ["a line that is in it in part", { from: 13, to: 13 }, "a = {\n  b=1\n    c = 2\n  d=3\n}"],
     ["not a line that it ends before", { from: 6, to: 12 }, "a = {\n    b = 1\n  c=2\n  d=3\n}"],
-])("the edits in a range are for %s", (_name, range, expected) => {
+])("a range formats %s", (_name, range, expected) => {
     const source = "a = {\n  b=1\n  c=2\n  d=3\n}";
-    expect(applyEdits(source, new Formatter(source).editsIn(range) ?? [])).toBe(expected);
+    expect(applyEdits(source, findEdits(source, {}, range))).toBe(expected);
+    expect(new Formatter().format(source, range)).toMatchObject({ text: expected });
+});
+
+test("a formatter can format several documents", () => {
+    const formatter = new Formatter({ semicolons: "always" });
+    const texts = ["a=1\n", "a = [", "b=2\n"].map((source) => {
+        const result = formatter.format(source);
+        return result.status === "success" ? result.text : result.status;
+    });
+    expect(texts).toEqual(["a = 1;\n", "error", "b = 2;\n"]);
 });
 
 test("everything is plain data, which any tool can read", () => {
-    const data = [FORMAT_OPTIONS, new Formatter("a=1").edits, format("a=1"), format("a = [")];
+    const data = [FORMAT_OPTIONS, new Formatter().format("a=1"), format("a=1"), format("a = [")];
     expect(JSON.parse(JSON.stringify(data))).toEqual(data);
 });
 
