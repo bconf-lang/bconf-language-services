@@ -4,7 +4,6 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { Lexer, Parser } from "bconfjs/tooling";
 import { describe, expect, test } from "vitest";
-import { applyEdits } from "@bconf/language-service/editor";
 import {
     FORMAT_OPTIONS,
     Formatter,
@@ -43,11 +42,13 @@ const KINDS: readonly FormatEditKind[] = ["punctuation", "line-breaks", "indenta
 /** Checks everything that is true for each valid document, whatever the options are. */
 function checkFormat(source: string, options: FormatOptions): void {
     const about = `${JSON.stringify(source)} with ${JSON.stringify(options)}`;
-    const formatted = new Formatter(options).format(source);
+    const formatter = new Formatter(options);
+    const formatted = formatter.findEdits(source);
     if (formatted.status === "error") {
         throw new Error(`${formatted.problems[0]?.reason} in ${about}`);
     }
-    const { text: result, edits } = formatted;
+    const { edits } = formatted;
+    const result = formatter.applyEdits(source, edits);
     const expected = parse(source);
     const read = (text: string): string => {
         try {
@@ -58,7 +59,7 @@ function checkFormat(source: string, options: FormatOptions): void {
     };
     expect(read(result), about).toBe(expected);
     expect(comments(result), about).toEqual(comments(source));
-    expect(format(result, options).text, about).toBe(result);
+    expect(format(result, options), about).toEqual({ status: "success", text: result });
 
     let end = 0;
     for (const { range, text } of edits) {
@@ -74,7 +75,7 @@ function checkFormat(source: string, options: FormatOptions): void {
     // A tool can also leave some of them out, such as a kind that it does by itself.
     for (const skipped of source.length < 2000 ? KINDS : []) {
         const others = edits.filter(({ kind }) => kind !== skipped);
-        expect(read(applyEdits(source, others)), about).toBe(expected);
+        expect(read(formatter.applyEdits(source, others)), about).toBe(expected);
     }
 }
 
@@ -150,7 +151,7 @@ describe.each(EVERY_OPTION)("%j", (options) => {
 });
 
 test("the meta-schema is written the way that it is by default", () => {
-    expect(format(META_SCHEMA).text).toBe(META_SCHEMA);
+    expect(format(META_SCHEMA)).toEqual({ status: "success", text: META_SCHEMA });
 });
 
 const COUNT = 1500;

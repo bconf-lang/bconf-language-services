@@ -190,12 +190,14 @@ wraps long lines.
 import { format } from "@bconf/language-service/formatter";
 
 const result = format("server={\nhost='a';port=80\n}", { indentWidth: 2 });
-result.status; // "success", or "error" if there is a syntax error
-result.problems; // The syntax errors, or an empty array
-result.text; // The formatted document, or `null` if there is a syntax error
-// server = {
-//   host = 'a'; port = 80
-// }
+if (result.status === "success") {
+    result.text;
+    // server = {
+    //   host = 'a'; port = 80
+    // }
+} else {
+    result.problems; // The syntax errors
+}
 ```
 
 Only a syntax error keeps a document from being formatted. Whether its values and names are right does not matter.
@@ -208,17 +210,17 @@ import { Formatter } from "@bconf/language-service/formatter";
 
 const formatter = new Formatter({ indentWidth: 2 });
 
-const result = formatter.format("a=1\nport =80\n");
-result.edits; // What changes, which is nothing if it is formatted already or has a syntax error
-result.text; // The whole document, which is only made when you read it
-
-// Only the lines that are in a range
-formatter.format("a=1\nport =80\n", { from: 4, to: 4 }).edits;
-// [{ kind: "spacing", range: { from: 10, to: 10 }, text: " " }]
+const source = "a=1\nport =80\n";
+// The second argument is optional. With it, only the lines that are in the range are formatted.
+const result = formatter.findEdits(source, { from: 4, to: 4 });
+if (result.status === "success") {
+    result.edits; // [{ kind: "spacing", range: { from: 10, to: 10 }, text: " " }]
+    formatter.applyEdits(source, result.edits); // "a=1\nport = 80\n"
+}
 ```
 
-The document stays valid and means the same if you leave some of the edits out, and `applyEdits()` in
-`@bconf/language-service/editor` applies the others. The `kind` of an edit is the first of these that it changes:
+There are no edits if the document is formatted already. If you only apply some of them, the document stays valid
+and means the same. The `kind` of an edit is the first of these that it changes:
 
 - `punctuation`: a comma, a semicolon or a pipe
 - `line-breaks`: how many line breaks there are

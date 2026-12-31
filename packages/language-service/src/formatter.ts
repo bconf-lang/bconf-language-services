@@ -12,15 +12,18 @@ export {
     type FormatOptions,
 } from "./format-options.ts";
 
-/** The `problems` are the syntax errors. A document that has one cannot be formatted. */
-export type FormatResult =
-    | { status: "success"; problems: readonly Problem[]; text: string }
-    | { status: "error"; problems: readonly Problem[]; text: null };
+/** A document with syntax errors, which are its `problems`. It cannot be formatted. */
+type FormatFailure = { status: "error"; problems: readonly Problem[] };
+
+export type FormatResult = { status: "success"; text: string } | FormatFailure;
 
 /** Formats a whole document. A `Formatter` also says what changes, and can format some lines. */
 export function format(source: string, options?: FormatOptions): FormatResult {
-    const { edits: _, ...result } = new Formatter(options).format(source);
-    return result;
+    const formatter = new Formatter(options);
+    const result = formatter.findEdits(source);
+    return result.status === "success"
+        ? { status: "success", text: formatter.applyEdits(source, result.edits) }
+        : result;
 }
 
 /**
@@ -35,16 +38,18 @@ export type FormatEditKind = "punctuation" | "line-breaks" | "indentation" | "sp
 
 export type FormatEdit = TextEdit & { kind: FormatEditKind };
 
-/** The text is only made when it is read. */
-export type DetailedFormatResult = FormatResult & {
-    /**
-     * What changes, in source order, which is nothing if the document is formatted already or has a
-     * syntax error. The document stays valid and means the same if only some of them are applied.
-     */
-    edits: readonly FormatEdit[];
-};
+export type FormatEditsResult =
+    | {
+          status: "success";
+          /**
+           * What changes, in source order, which is nothing if the document is formatted already.
+           * The document stays valid and means the same if only some of them are applied.
+           */
+          edits: readonly FormatEdit[];
+      }
+    | FormatFailure;
 
-/** Formats any number of documents with the same options. */
+/** Formats any number of documents with the same options. It keeps nothing of a document. */
 export class Formatter {
     #settings: Settings;
 
@@ -53,25 +58,28 @@ export class Formatter {
     }
 
     /** @param range Only the lines that are in it are formatted, also if only a part of them is */
-    format(source: string, range?: Range): DetailedFormatResult {
+    findEdits(source: string, range?: Range): FormatEditsResult {
         const syntax = new Syntax(source);
         // The parser only has errors now. Anything less would be no reason not to format.
         const problems = syntax.problems.filter(({ severity }) => severity === "error");
         if (problems.length > 0) {
-            return { status: "error", problems, edits: [], text: null };
+            return { status: "error", problems };
         }
-        const all = findEdits(source, syntax.tokens, this.#settings);
-        const edits = range === undefined ? all : editsIn(all, toLines(range, source));
-        let text: string | undefined;
+        const edits = findEdits(source, syntax.tokens, this.#settings);
         return {
             status: "success",
-            problems,
-            edits,
-            get text(): string {
-                text ??= applyEdits(source, edits);
-                return text;
-            },
+            edits: range === undefined ? edits : editsIn(edits, toLines(range, source)),
         };
+    }
+
+    /**
+     * Makes the text of a document with all or some of its edits.
+     *
+     * @param source The document that the edits were found in
+     * @param edits In source order
+     */
+    applyEdits(source: string, edits: readonly FormatEdit[]): string {
+        return applyEdits(source, edits);
     }
 }
 

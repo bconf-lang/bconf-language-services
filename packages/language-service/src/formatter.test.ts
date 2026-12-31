@@ -7,18 +7,18 @@ import {
     type FormatEdit,
     type FormatOptions,
 } from "./formatter.ts";
-import { applyEdits } from "./syntax.ts";
 import type { Range } from "./types.ts";
 
 type Row = [name: string, source: string, expected: string];
 
 function write(source: string, options?: FormatOptions): string | undefined {
     const result = format(source, options);
-    return result.text ?? undefined;
+    return result.status === "success" ? result.text : undefined;
 }
 
 function findEdits(source: string, options?: FormatOptions, range?: Range): readonly FormatEdit[] {
-    return new Formatter(options).format(source, range).edits;
+    const result = new Formatter(options).findEdits(source, range);
+    return result.status === "success" ? result.edits : [];
 }
 
 /** Without the line break at the end, which only one test has to look at. */
@@ -104,16 +104,14 @@ test.each(["a = ", "a = [1", "a = 'b", "a = {{}", "= 1", `a = ${"[".repeat(1000)
             problems: expect.arrayContaining([
                 expect.objectContaining({ severity: "error" }),
             ]) as unknown,
-            text: null,
         });
-        expect(new Formatter().format(source)).toEqual({ ...result, edits: [] });
+        expect(new Formatter().findEdits(source)).toEqual(result);
     },
 );
 
 test("formats a document that only means something wrong", () => {
     expect(format("a=$nope\na=nope()\n")).toEqual({
         status: "success",
-        problems: [],
         text: "a = $nope\na = nope()\n",
     });
 });
@@ -151,21 +149,22 @@ test.each([
     ["not a line that it ends before", { from: 6, to: 12 }, "a = {\n    b = 1\n  c=2\n  d=3\n}"],
 ])("a range formats %s", (_name, range, expected) => {
     const source = "a = {\n  b=1\n  c=2\n  d=3\n}";
-    expect(applyEdits(source, findEdits(source, {}, range))).toBe(expected);
-    expect(new Formatter().format(source, range)).toMatchObject({ text: expected });
+    expect(new Formatter().applyEdits(source, findEdits(source, {}, range))).toBe(expected);
 });
 
 test("a formatter can format several documents", () => {
     const formatter = new Formatter({ semicolons: "always" });
     const texts = ["a=1\n", "a = [", "b=2\n"].map((source) => {
-        const result = formatter.format(source);
-        return result.text;
+        const result = formatter.findEdits(source);
+        return result.status === "success"
+            ? formatter.applyEdits(source, result.edits)
+            : result.status;
     });
-    expect(texts).toEqual(["a = 1;\n", null, "b = 2;\n"]);
+    expect(texts).toEqual(["a = 1;\n", "error", "b = 2;\n"]);
 });
 
 test("everything is plain data, which any tool can read", () => {
-    const data = [FORMAT_OPTIONS, new Formatter().format("a=1"), format("a=1"), format("a = [")];
+    const data = [FORMAT_OPTIONS, new Formatter().findEdits("a=1"), format("a=1"), format("a = [")];
     expect(JSON.parse(JSON.stringify(data))).toEqual(data);
 });
 

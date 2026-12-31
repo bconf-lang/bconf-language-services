@@ -20,7 +20,7 @@ export function formatDocument(
         useTabs: !insertSpaces,
         indentWidth: tabSize,
     });
-    const result = formatter.format(
+    const result = formatter.findEdits(
         document.getText(),
         selection && {
             from: document.offsetAt(selection.start),
