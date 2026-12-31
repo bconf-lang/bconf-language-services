@@ -2,6 +2,10 @@
   dir: packages/language-service
   intents:
     - first-release
+"@bconf/language-service@0.1.1":
+  dir: packages/language-service
+  intents:
+    - happy-tools-beg
 "@bconf/linter@0.1.0":
   dir: packages/linter
   intents:
@@ -10,7 +14,17 @@
   dir: packages/lsp
   intents:
     - first-release
+"@bconf/lsp@0.1.1":
+  dir: packages/lsp
+  intents:
+    - clean-hairs-argue
+    - quiet-rules-rest
 bconf-vscode@0.1.0:
   dir: editors/vscode
   intents:
     - first-release
+bconf-vscode@0.1.1:
+  dir: editors/vscode
+  intents:
+    - clean-hairs-argue
+    - quiet-rules-rest
