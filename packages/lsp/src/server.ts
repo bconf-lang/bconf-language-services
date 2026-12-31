@@ -29,7 +29,7 @@ import {
 import { findReferences, findRenameEdits } from "@bconf/language-service/editor";
 import { readFormatOptions } from "@bconf/language-service/formatter";
 import { RemoteFiles } from "@bconf/language-service/remote";
-import { lint, readLintOptions, type LintProblem } from "@bconf/linter";
+import { lint, readLintOptions, type LintOptions, type LintProblem } from "@bconf/linter";
 import { RELOAD_COMMAND, codeActions, codeLenses, explainProblem } from "./allow.ts";
 import { complete } from "./completion.ts";
 import { DISK, Folders, toFile } from "./files.ts";
@@ -65,6 +65,7 @@ export function startServer(connection: Connection, { version }: { version: stri
             folders.isEmpty ? findOpen(file) !== undefined : folders.has(file),
     });
     let lintOptions = readLintOptions({});
+    let isLinterEnabled = true;
     let formatOptions = readFormatOptions({});
     let isFormatterEnabled = true;
     /** Whether the server can say later that it formats documents, or that it stopped to. */
@@ -84,7 +85,8 @@ export function startServer(connection: Connection, { version }: { version: stri
         const { capabilities } = params;
         const options = params.initializationOptions as InitializationOptions | undefined;
         remote.allow(toStrings(options?.allowedImports));
-        lintOptions = readLintOptions(options?.lint);
+        lintOptions = readLintLevels(options?.lint);
+        isLinterEnabled = options?.lint?.enabled !== false;
         formatOptions = readFormatOptions(options?.format?.options);
         isFormatterEnabled = options?.format?.enabled !== false;
         canChangeFormatting =
@@ -175,9 +177,10 @@ export function startServer(connection: Connection, { version }: { version: stri
         formatting = await connection.client.register(requests);
     }
 
-    /** @returns What is wrong in a document, and what the linter finds in it */
+    /** @returns What is wrong in a document, and what the linter finds in it unless it is off */
     function findProblems(analysis: Analysis): (Problem | LintProblem)[] {
-        return [...analysis.problems, ...lint(analysis, lintOptions)].toSorted(
+        const found = isLinterEnabled ? lint(analysis, lintOptions) : [];
+        return [...analysis.problems, ...found].toSorted(
             (left, right) => left.range.from - right.range.from,
         );
     }
@@ -236,7 +239,8 @@ export function startServer(connection: Connection, { version }: { version: stri
         // Some editors send this about other things, or without the settings.
         if (bconf !== undefined) {
             remote.allow(toStrings(bconf.allowedImports));
-            lintOptions = readLintOptions(bconf.lint);
+            lintOptions = readLintLevels(bconf.lint);
+            isLinterEnabled = bconf.lint?.enabled !== false;
             formatOptions = readFormatOptions(bconf.format?.options);
             isFormatterEnabled = bconf.format?.enabled !== false;
             await offerFormatting();
@@ -422,11 +426,15 @@ export function startServer(connection: Connection, { version }: { version: stri
 type InitializationOptions = {
     /** The URLs that may be downloaded. Each one is complete, such as `https://example.com/a.bconf`. */
     allowedImports?: unknown;
-    /**
-     * What to report the problems of each lint rule as, such as `{ "lint.already-set": "off" }`.
-     * `all` is for the rules that are not listed.
-     */
-    lint?: unknown;
+    lint?: {
+        /** Whether to look for lint problems at all, which is so unless this is `false`. */
+        enabled?: unknown;
+        /**
+         * What to report the problems of each rule as, such as `{ "lint.already-set": "off" }`.
+         * `all` is for the rules that are not listed.
+         */
+        rules?: unknown;
+    } | null;
     format?: {
         /** Whether to format documents at all, which is so unless this is `false`. */
         enabled?: unknown;
@@ -438,6 +446,11 @@ type InitializationOptions = {
     /** Whether the editor runs `bconf.showPlaces`, which only its own extension does. */
     canShowPlaces?: unknown;
 };
+
+function readLintLevels(settings: InitializationOptions["lint"]): LintOptions {
+    // Version 0.1.0 had the rules directly in `lint`.
+    return { ...readLintOptions(settings), ...readLintOptions(settings?.rules) };
+}
 
 function toStrings(value: unknown): string[] {
     return Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];

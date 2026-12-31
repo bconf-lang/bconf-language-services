@@ -28,7 +28,7 @@ test("the settings have every lint rule and format option, with its default", as
     };
     const { properties } = manifest.contributes.configuration;
     const rules = Object.entries(LINT_RULES).toSorted(([a], [b]) => (a < b ? -1 : 1));
-    properties["bconf.lint"] = {
+    properties["bconf.lint.rules"] = {
         type: "object",
         scope: "window",
         additionalProperties: false,

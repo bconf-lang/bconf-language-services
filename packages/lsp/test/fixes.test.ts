@@ -2,6 +2,7 @@ import { afterAll, beforeAll, expect, test } from "vitest";
 import { TextDocument } from "vscode-languageserver-textdocument";
 import {
     CodeActionRequest,
+    DidChangeConfigurationNotification,
     PublishDiagnosticsNotification,
     type CodeAction,
     type Diagnostic,
@@ -10,12 +11,14 @@ import { connection, initialized, open, startServer, stopServer, type Opened } f
 
 const problems = new Map<string, Diagnostic[]>();
 
-beforeAll(async () => {
-    await startServer();
+async function start(initializationOptions?: object): Promise<void> {
+    await startServer(initializationOptions);
     connection.onNotification(PublishDiagnosticsNotification.type, ({ uri, diagnostics }) => {
         problems.set(uri, diagnostics);
     });
-});
+}
+
+beforeAll(() => start());
 
 afterAll(stopServer);
 
@@ -65,4 +68,35 @@ test("offers nothing for other problems, or if something else is asked for", asy
     expect(await actions(opened, [{ ...name!, code: "eval.undefined-key" }])).toEqual([]);
     expect(await actions(opened, [name!], ["refactor"])).toEqual([]);
     expect(await actions(opened, [name!], ["quickfix"])).toHaveLength(1);
+});
+
+test("only looks for lint problems while the linter is turned on", async () => {
+    await stopServer();
+    const rules = { "lint.unknown-function": "info" };
+    await start({ lint: { rules, enabled: false } });
+    const opened = await open("$port = 1\na = $prot\nb = lowr('x')\nc = [1");
+    const { uri } = opened.textDocument;
+    const codes = (): unknown => problems.get(uri)?.map(({ code }) => code);
+    const change = (lint: object): Promise<void> =>
+        connection.sendNotification(DidChangeConfigurationNotification.type, {
+            settings: { bconf: { lint: { rules, ...lint } } },
+        });
+
+    const others = ["eval.undefined-variable", "syntax.unclosed"];
+    const all = ["eval.undefined-variable", "lint.unknown-function", "syntax.unclosed"];
+    await expect.poll(codes).toEqual(others);
+    await change({ enabled: true });
+    await expect.poll(codes).toEqual(all);
+    const reported = problems.get(uri)!;
+    // The levels of the rules are still the ones from before.
+    expect(reported[1]).toMatchObject({ severity: 3 });
+    expect(await actions(opened, reported)).toHaveLength(4);
+
+    await change({ enabled: false });
+    await expect.poll(codes).toEqual(others);
+    // An editor can still ask about the problems from before.
+    expect(await actions(opened, reported)).toMatchObject([{ title: "Change to $port" }]);
+    // It is on unless somebody turns it off.
+    await change({});
+    await expect.poll(codes).toEqual(all);
 });

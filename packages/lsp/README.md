@@ -38,13 +38,16 @@ in only one of the branches is an error too, because it fails as soon as that br
 
 What is valid but probably a mistake is reported by the
 [lint rules](https://github.com/bconf-lang/bconf-language-services/tree/main/packages/linter#rules) of
-`@bconf/linter`. `lint` changes what the problems of a rule are reported as: `error`, `warning`, `info`,
-`hint` or `off`. `all` is for the rules that are not listed, so `{ "lint": { "all": "off" } }` turns off
+`@bconf/linter`. `lint.rules` changes what the problems of a rule are reported as: `error`, `warning`, `info`,
+`hint` or `off`. `all` is for the rules that are not listed, so `{ "lint": { "rules": { "all": "off" } } }` turns off
 all of them.
 
 ```json
-{ "lint": { "lint.already-set": "error", "lint.no-fallback": "off" } }
+{ "lint": { "rules": { "lint.already-set": "error", "lint.no-fallback": "off" } } }
 ```
+
+`{ "lint": { "enabled": false } }` turns the linter off, whatever `rules` says. Everything else that is wrong is still
+reported.
 
 Set it in the initialization options of your editor, or in its settings under `bconf`, like the option for
 [remote imports](#remote-imports). A `// bconf-ignore` comment turns rules

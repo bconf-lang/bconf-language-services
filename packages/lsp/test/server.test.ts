@@ -161,7 +161,7 @@ describe("the server", () => {
             "2 lint.unreachable-branch 1",
             "2 lint.unused-variable 1",
         ]);
-        const lint = {
+        const rules = {
             "lint.already-set": "error",
             "lint.unreachable-branch": "off",
             // These are ignored.
@@ -169,14 +169,22 @@ describe("the server", () => {
             "lint.nope": "off",
             constructor: "off",
         };
-        expect(await change({ bconf: { lint } })).toEqual([
+        expect(await change({ bconf: { lint: { rules } } })).toEqual([
             "1 lint.already-set ",
             "1 lint.already-set 1",
             "2 lint.unused-variable 1",
         ]);
         expect(
-            await change({ bconf: { lint: { all: "off", "lint.already-set": "info" } } }),
+            await change({
+                bconf: { lint: { rules: { all: "off", "lint.already-set": "info" } } },
+            }),
         ).toEqual(["3 lint.already-set ", "3 lint.already-set 1"]);
+        // Without `rules`, which is how version 0.1.0 had it.
+        const old = { all: "off", "lint.already-set": "info" };
+        expect(await change({ bconf: { lint: old } })).toHaveLength(2);
+        expect(
+            await change({ bconf: { lint: { ...old, rules: { "lint.already-set": "off" } } } }),
+        ).toEqual([]);
         expect(await change({ bconf: { lint: "off" } })).toHaveLength(4);
     });
 

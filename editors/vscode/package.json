@@ -99,7 +99,13 @@
                     "scope": "application",
                     "markdownDescription": "The remote files that may be downloaded for `@import`: URLs such as `https://example.com/app.bconf`. Nothing is downloaded in a workspace that is not trusted."
                 },
-                "bconf.lint": {
+                "bconf.lint.enabled": {
+                    "type": "boolean",
+                    "scope": "window",
+                    "default": true,
+                    "markdownDescription": "Whether this extension reports what is valid but probably a mistake in bconf documents. While it is off, syntax errors and everything else that is wrong are still reported. `#bconf.lint.rules#` changes single rules."
+                },
+                "bconf.lint.rules": {
                     "type": "object",
                     "scope": "window",
                     "additionalProperties": false,
