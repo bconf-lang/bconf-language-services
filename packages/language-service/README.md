@@ -189,22 +189,37 @@ wraps long lines.
 ```js
 import { format } from "@bconf/language-service/formatter";
 
-const result = format("server={\nhost='a';port=80\n}", { indentWidth: 2 });
-result.status; // "formatted", or "invalid" with the `problems` if there is a syntax error
-result.text;
+format("server={\nhost='a';port=80\n}", { indentWidth: 2 });
 // server = {
 //   host = 'a'; port = 80
 // }
-
-// Only what changes, such as for an editor. A range formats only the lines in it.
-format("a=1\nport =80\n", {}, { from: 4, to: 4 }).edits; // [{ range: { from: 10, to: 10 }, text: " " }]
 ```
 
-Each edit leaves the document valid and with the same meaning, also if it is the only one that is applied.
+It throws a `FormatError` with the `problems` of a document that has a syntax error.
 
-It reads no files or settings, so it can be used in a plugin for another formatter. `FORMAT_OPTIONS` describes
-every option as data: its `type` is `boolean`, `integer` with a `min` and `max`, or `choice` with a description of
-each of the `choices`.
+A `Formatter` is for editors, plugins and other tools that need more than the text. Each part of it is only
+made when you read it.
+
+```js
+import { Formatter } from "@bconf/language-service/formatter";
+
+const formatter = new Formatter("a=1\nport =80\n");
+formatter.problems; // Its syntax errors. If there are any, nothing below changes the document.
+formatter.edits; // What changes, or nothing if it is formatted already
+formatter.editsIn({ from: 4, to: 4 }); // [{ range: { from: 10, to: 10 }, text: " " }]
+formatter.text; // The same as `format()`
+formatter.gaps[1]; // { range: { from: 1, to: 2 }, before: "", lineBreaks: 0, level: 0, space: " ", after: "" }
+```
+
+- **`edits`** each leave the document valid and with the same meaning, so you can leave some of them out.
+  `applyEdits()` in `@bconf/language-service/editor` applies the others.
+- **`gaps`** are what is between all parts of a document, such as a name and its `=`, before it is written with
+  spaces and line breaks. A tool that does its own indentation or line breaks can use `lineBreaks` and `level`, and
+  copies everything between two gaps from the source.
+
+It reads no files or settings. `FORMAT_OPTIONS` describes every option as data: its `type` is `boolean`,
+`integer` with a `min` and `max`, or `choice` with a description of each of the `choices`. A plugin for another
+formatter can make its own settings from it.
 
 #### Format options
 

@@ -12,7 +12,6 @@ export {
     type OpenCall,
 } from "./completions.ts";
 export {
-    applyEdits,
     findReferences,
     findRenameEdits,
     findRenameableNameAt,
@@ -26,6 +25,7 @@ export {
     listValueSources,
     type TracedStatement,
 } from "./trace.ts";
+export { applyEdits } from "./syntax.ts";
 export {
     summarizeType,
     summarizeValue,

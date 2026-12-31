@@ -7,7 +7,7 @@ import {
     type Token,
 } from "bconfjs/tooling";
 import { QUOTES } from "./brackets.ts";
-import type { Problem, Range, Segment } from "./types.ts";
+import type { Problem, Range, Segment, TextEdit } from "./types.ts";
 
 /** A name of a key or variable, wherever it is. */
 const NAME = /\$?[^\s"#$'(),./:;<=>?@[\\\]`{|}]+/g;
@@ -407,6 +407,17 @@ export function rangeOfFirstLine(node: { start: number; end?: number }, source: 
     }
     const [line = ""] = source.slice(from, to).split(/\r?\n/, 1);
     return { from, to: from + line.length };
+}
+
+/** @param edits In source order */
+export function applyEdits(source: string, edits: readonly TextEdit[]): string {
+    const parts: string[] = [];
+    let end = 0;
+    for (const { range, text } of edits) {
+        parts.push(source.slice(end, range.from), text);
+        end = range.to;
+    }
+    return parts.join("") + source.slice(end);
 }
 
 /** What `JSON.stringify()` leaves as it is, but a string cannot have or would hide. */

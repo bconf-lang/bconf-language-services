@@ -6,10 +6,10 @@ import { Lexer, Parser } from "bconfjs/tooling";
 import { describe, expect, test } from "vitest";
 import {
     FORMAT_OPTIONS,
+    Formatter,
     format,
     type FormatOption,
     type FormatOptions,
-    type FormatResult,
 } from "@bconf/language-service/formatter";
 
 /** What a document is, without where it is. Fails if it is not valid. */
@@ -36,21 +36,11 @@ function isValid(source: string): boolean {
     }
 }
 
-function formatValid(
-    source: string,
-    options?: FormatOptions,
-): FormatResult & { status: "formatted" } {
-    const result = format(source, options);
-    if (result.status === "invalid") {
-        throw new Error(`${result.problems[0]?.reason} in ${JSON.stringify(source)}`);
-    }
-    return result;
-}
-
 /** Checks everything that is true for each valid document, whatever the options are. */
 function checkFormat(source: string, options: FormatOptions): void {
     const about = `${JSON.stringify(source)} with ${JSON.stringify(options)}`;
-    const { text: result, edits } = formatValid(source, options);
+    const { text: result, edits, problems } = new Formatter(source, options);
+    expect(problems, about).toEqual([]);
     const expected = parse(source);
     const read = (text: string): string => {
         try {
@@ -61,7 +51,7 @@ function checkFormat(source: string, options: FormatOptions): void {
     };
     expect(read(result), about).toBe(expected);
     expect(comments(result), about).toEqual(comments(source));
-    expect(formatValid(result, options).text, about).toBe(result);
+    expect(format(result, options), about).toBe(result);
 
     let end = 0;
     for (const { range, text } of edits) {
@@ -135,7 +125,7 @@ const documents = [
 test("only leaves out documents that are not valid", () => {
     expect(documents.filter(isValid).length).toBeGreaterThan(350);
     for (const document of documents) {
-        expect(format(document).status === "formatted", document).toBe(isValid(document));
+        expect(new Formatter(document).problems.length === 0, document).toBe(isValid(document));
     }
 });
 
@@ -148,7 +138,7 @@ describe.each(EVERY_OPTION)("%j", (options) => {
 });
 
 test("the meta-schema is written the way that it is by default", () => {
-    expect(formatValid(META_SCHEMA).text).toBe(META_SCHEMA);
+    expect(format(META_SCHEMA)).toBe(META_SCHEMA);
 });
 
 const COUNT = 1500;
@@ -363,9 +353,11 @@ describe("is fast for", () => {
         ["many spaces before comments", repeat(1000, `a = 1${repeat(1000, " ")}// b\n`)],
         ["deep brackets", repeat(200, `a = ${repeat(100, "[")}${repeat(100, "]")}\n`)],
     ])("%s", { timeout: 5000 }, (_name, source) => {
-        expect(format(source, { alignComments: "always", splitArrayItems: "always" }).status).toBe(
-            "formatted",
-        );
+        const { edits } = new Formatter(source, {
+            alignComments: "always",
+            splitArrayItems: "always",
+        });
+        expect(edits).toBeInstanceOf(Array);
     });
 });
 

@@ -39,7 +39,7 @@ test("only formats the selected lines", async () => {
 });
 
 test("does not format a document with a syntax error", async () => {
-    expect(await format("a = [1")).toBeNull();
+    expect(await format("a=1\nb=[1")).toBe("a=1\nb=[1");
 });
 
 test("uses the settings when they change", async () => {

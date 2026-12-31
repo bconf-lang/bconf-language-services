@@ -11,6 +11,8 @@ test("each path only exports what it is for", () => {
     expect(Object.keys(root).toSorted()).toEqual(["Workspace", "isRemoteUrl", "resolveImport"]);
     expect(Object.keys(formatter).toSorted()).toEqual([
         "FORMAT_OPTIONS",
+        "FormatError",
+        "Formatter",
         "format",
         "readFormatOptions",
     ]);
