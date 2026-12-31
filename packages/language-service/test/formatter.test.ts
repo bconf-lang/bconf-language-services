@@ -4,10 +4,12 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { Lexer, Parser } from "bconfjs/tooling";
 import { describe, expect, test } from "vitest";
+import { applyEdits } from "@bconf/language-service/editor";
 import {
     FORMAT_OPTIONS,
     Formatter,
     format,
+    type FormatEditKind,
     type FormatOption,
     type FormatOptions,
 } from "@bconf/language-service/formatter";
@@ -36,10 +38,12 @@ function isValid(source: string): boolean {
     }
 }
 
+const KINDS: readonly FormatEditKind[] = ["punctuation", "line-breaks", "indentation", "spacing"];
+
 /** Checks everything that is true for each valid document, whatever the options are. */
 function checkFormat(source: string, options: FormatOptions): void {
     const about = `${JSON.stringify(source)} with ${JSON.stringify(options)}`;
-    const { text: result, edits, problems } = new Formatter(source, options);
+    const { text: result = "", edits = [], problems } = new Formatter(source, options);
     expect(problems, about).toEqual([]);
     const expected = parse(source);
     const read = (text: string): string => {
@@ -51,7 +55,7 @@ function checkFormat(source: string, options: FormatOptions): void {
     };
     expect(read(result), about).toBe(expected);
     expect(comments(result), about).toEqual(comments(source));
-    expect(format(result, options), about).toBe(result);
+    expect(format(result, options), about).toEqual({ status: "success", text: result });
 
     let end = 0;
     for (const { range, text } of edits) {
@@ -63,6 +67,11 @@ function checkFormat(source: string, options: FormatOptions): void {
             const single = source.slice(0, range.from) + text + source.slice(range.to);
             expect(read(single), about).toBe(expected);
         }
+    }
+    // A tool can also leave some of them out, such as a kind that it does by itself.
+    for (const skipped of source.length < 2000 ? KINDS : []) {
+        const others = edits.filter(({ kind }) => kind !== skipped);
+        expect(read(applyEdits(source, others)), about).toBe(expected);
     }
 }
 
@@ -125,7 +134,7 @@ const documents = [
 test("only leaves out documents that are not valid", () => {
     expect(documents.filter(isValid).length).toBeGreaterThan(350);
     for (const document of documents) {
-        expect(new Formatter(document).problems.length === 0, document).toBe(isValid(document));
+        expect(format(document).status === "success", document).toBe(isValid(document));
     }
 });
 
@@ -138,7 +147,7 @@ describe.each(EVERY_OPTION)("%j", (options) => {
 });
 
 test("the meta-schema is written the way that it is by default", () => {
-    expect(format(META_SCHEMA)).toBe(META_SCHEMA);
+    expect(new Formatter(META_SCHEMA).text).toBe(META_SCHEMA);
 });
 
 const COUNT = 1500;

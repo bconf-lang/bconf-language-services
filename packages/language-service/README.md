@@ -189,33 +189,39 @@ wraps long lines.
 ```js
 import { format } from "@bconf/language-service/formatter";
 
-format("server={\nhost='a';port=80\n}", { indentWidth: 2 });
-// server = {
-//   host = 'a'; port = 80
-// }
+const result = format("server={\nhost='a';port=80\n}", { indentWidth: 2 });
+if (result.status === "success") {
+    result.text;
+    // server = {
+    //   host = 'a'; port = 80
+    // }
+} else {
+    result.problems; // The syntax errors
+}
 ```
 
-It throws a `FormatError` with the `problems` of a document that has a syntax error.
+Only a syntax error keeps a document from being formatted. Whether its values and names are right does not matter.
 
-A `Formatter` is for editors, plugins and other tools that need more than the text. Each part of it is only
-made when you read it.
+A `Formatter` is for editors, plugins and other tools that need more than the text. Its edits and its text are
+only made when you read them, and are `undefined` if there are `problems`.
 
 ```js
 import { Formatter } from "@bconf/language-service/formatter";
 
 const formatter = new Formatter("a=1\nport =80\n");
-formatter.problems; // Its syntax errors. If there are any, nothing below changes the document.
-formatter.edits; // What changes, or nothing if it is formatted already
-formatter.editsIn({ from: 4, to: 4 }); // [{ range: { from: 10, to: 10 }, text: " " }]
-formatter.text; // The same as `format()`
-formatter.gaps[1]; // { range: { from: 1, to: 2 }, before: "", lineBreaks: 0, level: 0, space: " ", after: "" }
+formatter.problems; // []
+formatter.edits; // What changes, which is nothing if it is formatted already
+formatter.editsIn({ from: 4, to: 4 }); // [{ kind: "spacing", range: { from: 10, to: 10 }, text: " " }]
+formatter.text; // The same as from `format()`
 ```
 
-- **`edits`** each leave the document valid and with the same meaning, so you can leave some of them out.
-  `applyEdits()` in `@bconf/language-service/editor` applies the others.
-- **`gaps`** are what is between all parts of a document, such as a name and its `=`, before it is written with
-  spaces and line breaks. A tool that does its own indentation or line breaks can use `lineBreaks` and `level`, and
-  copies everything between two gaps from the source.
+The document stays valid and means the same if you leave some of the edits out, and `applyEdits()` in
+`@bconf/language-service/editor` applies the others. The `kind` of an edit is the first of these that it changes:
+
+- `punctuation`: a comma, a semicolon or a pipe
+- `line-breaks`: how many line breaks there are
+- `indentation`: what is before the first thing on a line
+- `spacing`: other spaces, also those at the end of a line
 
 It reads no files or settings. `FORMAT_OPTIONS` describes every option as data: its `type` is `boolean`,
 `integer` with a `min` and `max`, or `choice` with a description of each of the `choices`. A plugin for another

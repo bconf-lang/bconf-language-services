@@ -75,7 +75,7 @@ test.each([
         import { FloatValue } from "bconfjs";
         import { Workspace, type Analysis } from "@bconf/language-service";
         import { quoteForMessage } from "@bconf/language-service/utils";
-        import { Formatter, format, type FormatOptions, type Gap } from "@bconf/language-service/formatter";
+        import { Formatter, format, type FormatEdit, type FormatOptions } from "@bconf/language-service/formatter";
         import { LINT_RULES, lint, type LintCode, type LintProblem } from "@bconf/linter";
 
         const workspace = new Workspace({ read: () => ({ status: "not-found" }) });
@@ -86,8 +86,9 @@ test.each([
         export const found: LintProblem[] = lint(analysis!, { [code]: "off", all: "error" });
         export const text: string = quoteForMessage(LINT_RULES[code].description);
         const options: FormatOptions = { useTabs: true, splitStatements: "always" };
-        export const newText: string = format("a = 1", options);
-        export const gaps: readonly Gap[] = new Formatter("a = 1", options).gaps;
+        const result = format("a = 1", options);
+        export const newText: string = result.status === "success" ? result.text : "";
+        export const edits: readonly FormatEdit[] = new Formatter("a = 1", options).edits ?? [];
         // @ts-expect-error -- there is no such option
         format("a = 1", { nope: true });
         // @ts-expect-error -- the types are not \`any\`
@@ -130,7 +131,7 @@ test("browsers can run the service, the linter and the formatter", async () => {
             workspace.open("file:///app.bconf", '...@import "./base.bconf"\\nhost = $missing\\n$a = 1');
             export const result = workspace.analyze("file:///app.bconf").then((analysis) =>
                 JSON.stringify({
-                    text: format("a=1"),
+                    text: format("a=1").text,
                     port: String(analysis.get([{ type: "key", name: "port" }]).value.value),
                     problems: [...analysis.problems, ...lint(analysis)].map(({ code }) => code),
                 }),

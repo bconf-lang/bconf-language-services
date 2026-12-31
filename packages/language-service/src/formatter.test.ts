@@ -1,7 +1,6 @@
 import { describe, expect, test } from "vitest";
 import {
     FORMAT_OPTIONS,
-    FormatError,
     Formatter,
     format,
     readFormatOptions,
@@ -11,9 +10,13 @@ import { applyEdits } from "./syntax.ts";
 
 type Row = [name: string, source: string, expected: string];
 
+function write(source: string, options?: FormatOptions): string | undefined {
+    return new Formatter(source, options).text;
+}
+
 /** Without the line break at the end, which only one test has to look at. */
-function run(source: string, options?: FormatOptions): string {
-    return format(source, options).replace(/\r?\n$/, "");
+function run(source: string, options?: FormatOptions): string | undefined {
+    return write(source, options)?.replace(/\r?\n$/, "");
 }
 
 describe("by default", () => {
@@ -72,16 +75,16 @@ describe("by default", () => {
     });
 
     test("ends a document with one line break, unless it is empty", () => {
-        expect(format("a = 1")).toBe("a = 1\n");
-        expect(format("a = 1\n\n\n")).toBe("a = 1\n");
-        expect(format("// a")).toBe("// a\n");
-        expect(format("")).toBe("");
-        expect(format(" \n\n ;")).toBe("");
+        expect(write("a = 1")).toBe("a = 1\n");
+        expect(write("a = 1\n\n\n")).toBe("a = 1\n");
+        expect(write("// a")).toBe("// a\n");
+        expect(write("")).toBe("");
+        expect(write(" \n\n ;")).toBe("");
     });
 
     test("keeps the line breaks and the byte order mark of the file", () => {
-        expect(format("a=1\r\nb=2")).toBe("a = 1\r\nb = 2\r\n");
-        expect(format("\ufeff\n a=1")).toBe("\ufeffa = 1\n");
+        expect(write("a=1\r\nb=2")).toBe("a = 1\r\nb = 2\r\n");
+        expect(write("\ufeff\n a=1")).toBe("\ufeffa = 1\n");
     });
 });
 
@@ -94,32 +97,45 @@ test.each(["a = ", "a = [1", "a = 'b", "a = {{}", "= 1", `a = ${"[".repeat(1000)
             severity: "error",
             range: expect.anything() as object,
         });
-        expect(formatter).toMatchObject({ gaps: [], edits: [], text: source });
-        const error = new FormatError(problems);
-        expect(error.message).toBe(problems[0]?.reason);
-        expect(() => format(source)).toThrow(error);
+        expect(formatter.edits).toBeUndefined();
+        expect(formatter.editsIn({ from: 0, to: 1 })).toBeUndefined();
+        expect(formatter.text).toBeUndefined();
+        expect(format(source)).toEqual({ status: "error", problems });
     },
 );
 
+test("formats a document that only means something wrong", () => {
+    expect(format("a=$nope\na=nope()\n")).toEqual({
+        status: "success",
+        text: "a = $nope\na = nope()\n",
+    });
+});
+
 test("only has edits for what changes", () => {
     expect(new Formatter("a = 1\nb=2\n").edits).toEqual([
-        { range: { from: 7, to: 7 }, text: " " },
-        { range: { from: 8, to: 8 }, text: " " },
+        { kind: "spacing", range: { from: 7, to: 7 }, text: " " },
+        { kind: "spacing", range: { from: 8, to: 8 }, text: " " },
     ]);
     expect(new Formatter("a = 1\n").edits).toEqual([]);
 });
 
-test("says what is between all parts, also where nothing changes", () => {
-    const same = { before: "", lineBreaks: 0, level: 0, space: "", after: "" };
-    const { gaps } = new Formatter("a = [\n1 ]", { useTabs: true });
-    expect(gaps).toEqual([
-        { ...same, range: { from: 0, to: 0 } },
-        { ...same, range: { from: 1, to: 2 }, space: " " },
-        { ...same, range: { from: 3, to: 4 }, space: " " },
-        { ...same, range: { from: 5, to: 6 }, lineBreaks: 1, level: 1 },
-        { ...same, range: { from: 7, to: 8 }, level: 1 },
-        { ...same, range: { from: 9, to: 9 }, lineBreaks: 1 },
-    ]);
+test.each<[string, string, FormatOptions, string[]]>([
+    ["spaces in a line", "a =  1\n", {}, ["spacing"]],
+    ["spaces at the end of a line", "a = 1  \nb = 2\n", {}, ["spacing"]],
+    ["the start of a line", "a = {\n  b = 1 \n}\n", {}, ["indentation", "spacing"]],
+    ["blank lines", "a = 1\n\n\nb = 2\n", {}, ["line-breaks"]],
+    ["the end of the document", "a = 1", {}, ["line-breaks"]],
+    ["a comma", "a = [\n  1\n]\n", { indentWidth: 2 }, ["punctuation"]],
+    ["a semicolon", "a = 1;\n", {}, ["punctuation"]],
+    [
+        "a semicolon for a line break",
+        "a = 1; b = 2\n",
+        { splitStatements: "always" },
+        ["punctuation"],
+    ],
+    ["a pipe", "a = (\n    | 1 | 2\n)\n", { leadingPipes: "never" }, ["punctuation"]],
+])("an edit says that it changes %s", (_name, source, options, kinds) => {
+    expect(new Formatter(source, options).edits?.map(({ kind }) => kind)).toEqual(kinds);
 });
 
 test.each([
@@ -128,12 +144,11 @@ test.each([
     ["not a line that it ends before", { from: 6, to: 12 }, "a = {\n    b = 1\n  c=2\n  d=3\n}"],
 ])("the edits in a range are for %s", (_name, range, expected) => {
     const source = "a = {\n  b=1\n  c=2\n  d=3\n}";
-    expect(applyEdits(source, new Formatter(source).editsIn(range))).toBe(expected);
+    expect(applyEdits(source, new Formatter(source).editsIn(range) ?? [])).toBe(expected);
 });
 
 test("everything is plain data, which any tool can read", () => {
-    const { gaps, edits } = new Formatter("a=1");
-    const data = [FORMAT_OPTIONS, gaps, edits, new Formatter("a = [").problems];
+    const data = [FORMAT_OPTIONS, new Formatter("a=1").edits, format("a=1"), format("a = [")];
     expect(JSON.parse(JSON.stringify(data))).toEqual(data);
 });
 

@@ -12,111 +12,74 @@ export {
     type FormatOptions,
 } from "./format-options.ts";
 
+export type FormatResult =
+    | { status: "success"; text: string }
+    /** The document has syntax errors, which are all of its `problems`. */
+    | { status: "error"; problems: readonly Problem[] };
+
+/** Formats a whole document. */
+export function format(source: string, options?: FormatOptions): FormatResult {
+    const { problems, text } = new Formatter(source, options);
+    return text === undefined ? { status: "error", problems } : { status: "success", text };
+}
+
 /**
- * Formats a whole document.
+ * What an edit changes. One that changes several things has the first of these.
  *
- * @throws {FormatError} If the document has a syntax error
+ * - `punctuation`: adds or removes a comma, a semicolon or a pipe.
+ * - `line-breaks`: adds or removes line breaks.
+ * - `indentation`: changes what is before the first thing on a line.
+ * - `spacing`: changes other spaces, also those at the end of a line.
  */
-export function format(source: string, options?: FormatOptions): string {
-    const formatter = new Formatter(source, options);
-    if (formatter.problems.length > 0) {
-        throw new FormatError(formatter.problems);
-    }
-    return formatter.text;
-}
+export type FormatEditKind = "punctuation" | "line-breaks" | "indentation" | "spacing";
 
-/** A document that cannot be formatted. The message is about its first problem. */
-export class FormatError extends Error {
-    override name = "FormatError";
-    problems: readonly Problem[];
-
-    constructor(problems: readonly Problem[]) {
-        super(problems[0]?.reason);
-        this.problems = problems;
-    }
-}
+export type FormatEdit = TextEdit & { kind: FormatEditKind };
 
 /**
- * What is written between two parts of a document, such as a name and its `=`. Only this is
- * formatted. The parts themselves, such as a whole string or comment, stay as they are.
- */
-export type Gap = {
-    /** Where it is in the source. */
-    range: Range;
-    /** What is added directly after the part before it: a comma, a semicolon or nothing. */
-    before: string;
-    lineBreaks: number;
-    /** How many levels the line at its end is indented by. */
-    level: number;
-    /** What is between the two parts if they are on one line. */
-    space: string;
-    /** What is added directly before the part after it: a pipe and a space, or nothing. */
-    after: string;
-};
-
-/**
- * Formats one version of a document. Each part of the result is only made when it is read. A
- * document that has `problems` stays as it is, so it has no gaps and no edits.
+ * Formats one version of a document. Its edits and its text are only made when they are read, and
+ * are `undefined` if the document has `problems`, because then it cannot be formatted.
  */
 export class Formatter {
     readonly source: string;
-    /** Its syntax errors. */
+    /** The syntax errors. What a linter or the rest of the service would report is not in here. */
     readonly problems: readonly Problem[];
     #tokens: readonly Token[];
     #settings: Settings;
-    #gaps: readonly Gap[] | undefined;
-    #edits: readonly TextEdit[] | undefined;
+    #edits: readonly FormatEdit[] | undefined;
+    #text: string | undefined;
 
     constructor(source: string, options: FormatOptions = {}) {
         const { tokens, problems } = new Syntax(source);
         this.source = source;
-        this.problems = problems;
+        // The parser only has errors now. Anything less would be no reason not to format.
+        this.problems = problems.filter(({ severity }) => severity === "error");
         this.#tokens = tokens;
         this.#settings = withDefaults(options);
     }
 
-    /** Everything between two parts of the document, in source order, also if it stays the same. */
-    get gaps(): readonly Gap[] {
-        this.#gaps ??=
-            this.problems.length > 0 ? [] : findGaps(this.source, this.#tokens, this.#settings);
-        return this.#gaps;
-    }
-
     /**
-     * What changes, in source order. Each edit leaves the document valid and with the same meaning,
-     * also if it is the only one that is applied.
+     * What changes, in source order, which is nothing if the document is formatted already. The
+     * document stays valid and means the same if only some of them are applied.
      */
-    get edits(): readonly TextEdit[] {
-        this.#edits ??= this.#findEdits();
+    get edits(): readonly FormatEdit[] | undefined {
+        if (this.problems.length === 0) {
+            this.#edits ??= findEdits(this.source, this.#tokens, this.#settings);
+        }
         return this.#edits;
     }
 
     /** The edits for all of the lines that are in a range, at least in part. */
-    editsIn(range: Range): TextEdit[] {
+    editsIn(range: Range): FormatEdit[] | undefined {
         const { from, to } = toLines(range, this.source);
         // The indentation of a line is in the edit that ends where its text starts.
-        return this.edits.filter((edit) => from <= edit.range.to && edit.range.to <= to);
+        return this.edits?.filter((edit) => from <= edit.range.to && edit.range.to <= to);
     }
 
     /** The whole document after all of the edits. */
-    get text(): string {
-        return applyEdits(this.source, this.edits);
+    get text(): string | undefined {
+        this.#text ??= this.edits && applyEdits(this.source, this.edits);
+        return this.#text;
     }
-
-    #findEdits(): TextEdit[] {
-        const newline = this.#tokens.find(({ type }) => type === "Newline")?.literal ?? "\n";
-        const unit = indentationOf(this.#settings);
-        return this.gaps.flatMap(({ range, before, lineBreaks, level, space, after }) => {
-            const between =
-                lineBreaks > 0 ? newline.repeat(lineBreaks) + unit.repeat(level) : space;
-            const text = before + between + after;
-            return text === this.source.slice(range.from, range.to) ? [] : { range, text };
-        });
-    }
-}
-
-function indentationOf({ useTabs, indentWidth }: Settings): string {
-    return useTabs ? "\t" : " ".repeat(indentWidth);
 }
 
 /** All of the lines that are in a range, at least in part. */
@@ -130,7 +93,7 @@ function toLines({ from, to }: Range, source: string): Range {
     };
 }
 
-function findGaps(source: string, tokens: readonly Token[], settings: Settings): Gap[] {
+function findEdits(source: string, tokens: readonly Token[], settings: Settings): FormatEdit[] {
     const { pieces, brackets } = readPieces(tokens);
     for (const bracket of brackets) {
         plan(bracket, settings);
@@ -139,7 +102,35 @@ function findGaps(source: string, tokens: readonly Token[], settings: Settings):
     if (settings.alignComments === "always") {
         alignComments(gaps, source, settings);
     }
-    return gaps.map(({ gap }) => gap);
+
+    const newline = tokens.find(({ type }) => type === "Newline")?.literal ?? "\n";
+    const unit = settings.useTabs ? "\t" : " ".repeat(settings.indentWidth);
+    return gaps.flatMap(({ from, next, before, breaks, level, space, pipe }) => {
+        const between = breaks > 0 ? newline.repeat(breaks) + unit.repeat(level) : space;
+        const text = before + between + pipe;
+        const range = { from, to: next.from };
+        const written = source.slice(range.from, range.to);
+        return text === written ? [] : { kind: kindOfEdit(written, text), range, text };
+    });
+}
+
+/** @param before What is between two parts of a document, which can also have punctuation */
+function kindOfEdit(before: string, after: string): FormatEditKind {
+    // Most edits are like this, and what follows is slower.
+    if (/^ *$/.test(before) && /^ *$/.test(after)) {
+        return "spacing";
+    }
+    if (before.replaceAll(/\s/g, "") !== after.replaceAll(/\s/g, "")) {
+        return "punctuation";
+    }
+    const linesBefore = before.split("\n");
+    const linesAfter = after.split("\n");
+    if (linesBefore.length !== linesAfter.length) {
+        return "line-breaks";
+    }
+    return linesAfter.length > 1 && linesBefore.at(-1) !== linesAfter.at(-1)
+        ? "indentation"
+        : "spacing";
 }
 
 type BracketKind = "root" | "block" | "array" | "index" | "arguments" | "resolver";
@@ -437,11 +428,23 @@ function split({ parts, close }: Bracket, starts: readonly Piece[]): void {
     }
 }
 
-/** A gap, and the piece after it. */
-type PlannedGap = { gap: Gap; next: Piece };
+/** What is written between two pieces. */
+type Gap = {
+    from: number;
+    next: Piece;
+    /** What is directly after the piece before it. */
+    before: string;
+    breaks: number;
+    /** The level of the line that the next piece is on. */
+    level: number;
+    /** What is before the next piece if there are no breaks. */
+    space: string;
+    /** A pipe that is written before the next piece. */
+    pipe: string;
+};
 
-function planGaps(pieces: readonly Piece[], source: string, settings: Settings): PlannedGap[] {
-    const gaps: PlannedGap[] = [];
+function planGaps(pieces: readonly Piece[], source: string, settings: Settings): Gap[] {
+    const gaps: Gap[] = [];
     let previous: Piece | undefined;
     /** The last piece that is not a comment. */
     let code: Piece | undefined;
@@ -490,11 +493,16 @@ function planGaps(pieces: readonly Piece[], source: string, settings: Settings):
                       ? " "
                       : "";
         }
-        // The lexer skips a byte order mark, which stays where it is.
-        const from = previous?.to ?? (source.startsWith("\ufeff") ? 1 : 0);
-        const range = { from, to: next.from };
-        const after = next.hasPipe ? "| " : "";
-        gaps.push({ gap: { range, before, lineBreaks: breaks, level, space, after }, next });
+        gaps.push({
+            // The lexer skips a byte order mark, which stays where it is.
+            from: previous?.to ?? (source.startsWith("\ufeff") ? 1 : 0),
+            next,
+            before,
+            breaks,
+            level,
+            space,
+            pipe: next.hasPipe ? "| " : "",
+        });
 
         if (next.opens !== undefined) {
             next.opens.level = level;
@@ -572,11 +580,7 @@ function writeCommentSpace({ from }: Piece, source: string, settings: Settings):
 }
 
 /** Moves the comments at the end of lines that follow each other to the same column. */
-function alignComments(
-    gaps: readonly PlannedGap[],
-    source: string,
-    { commentSpacing }: Settings,
-): void {
+function alignComments(gaps: readonly Gap[], source: string, { commentSpacing }: Settings): void {
     /** The comments that belong together, with the width of what is before them. */
     let group: { gap: Gap; level: number; width: number }[] = [];
     const finish = (): void => {
@@ -592,15 +596,15 @@ function alignComments(
     let level: number | undefined = 0;
     /** How many line breaks there are since the last of these comments. */
     let breaks = 0;
-    for (const { gap, next } of gaps) {
-        const { before, lineBreaks, space, after } = gap;
+    for (const gap of gaps) {
+        const { next, before, space, pipe } = gap;
         width += countCharacters(before);
-        if (lineBreaks > 0) {
-            breaks += lineBreaks;
+        if (gap.breaks > 0) {
+            breaks += gap.breaks;
             level = gap.level;
             width = 0;
         }
-        if (next.type === "Comment" && lineBreaks === 0) {
+        if (next.type === "Comment" && gap.breaks === 0) {
             if (breaks !== 1 || level === undefined || level !== group.at(-1)?.level) {
                 finish();
             }
@@ -608,7 +612,7 @@ function alignComments(
             breaks = 0;
             continue;
         }
-        width += countCharacters(space) + countCharacters(after);
+        width += countCharacters(space) + countCharacters(pipe);
         const lines = source.slice(next.from, next.to).split("\n");
         if (lines.length > 1) {
             // The last line of a string has no indentation that others could have as well.
