@@ -60,6 +60,8 @@ the formatter in `@bconf/language-service`, and is set in the same places as `li
 { "format": { "splitStatements": "multiline", "alignComments": "always" } }
 ```
 
+`{ "formatter": { "enabled": false } }` turns formatting off, so that your editor can use another formatter.
+
 The indentation is what your editor asks for, so `useTabs` and `indentWidth` do nothing here. A document with a syntax error is
 not formatted.
 

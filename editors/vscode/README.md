@@ -94,6 +94,13 @@ whether every statement goes on its own line:
 
 A document with a syntax error is not formatted.
 
+To turn the formatter off, uncheck `bconf.formatter.enabled` in your settings, or only in the ones of a workspace.
+`editor.formatOnSave` can stay on for other languages, and another extension can format bconf instead:
+
+```json
+"bconf.formatter.enabled": false
+```
+
 ## Remote imports
 
 Nothing is downloaded until you allow it. An import of a URL that is not allowed has a code lens above
@@ -118,13 +125,14 @@ so there is nothing else to install. It needs VS Code 1.101 or newer.
 
 ## Settings
 
-| Setting                | What it does                                                                                                                                              |
-| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `bconf.allowedImports` | The URLs that may be downloaded, see [Remote imports](#remote-imports).                                                                                   |
-| `bconf.lint`           | What to report the problems of each lint rule as, see [Lint rules](#lint-rules).                                                                          |
-| `bconf.format`         | How to format documents, see [Formatting](#formatting).                                                                                                   |
-| `bconf.server.path`    | Another language server to use: an absolute path, or the name of a command on the `PATH`. A `.js` file runs with the Node.js of VS Code.                  |
-| `bconf.trace.server`   | How much of the communication with the server to log. It is written to the `bconf` output while its log level is `Trace` (`Developer: Set Log Level...`). |
+| Setting                   | What it does                                                                                                                                              |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bconf.allowedImports`    | The URLs that may be downloaded, see [Remote imports](#remote-imports).                                                                                   |
+| `bconf.lint`              | What to report the problems of each lint rule as, see [Lint rules](#lint-rules).                                                                          |
+| `bconf.formatter.enabled` | Whether documents are formatted, see [Formatting](#formatting).                                                                                           |
+| `bconf.format`            | How to format documents, see [Formatting](#formatting).                                                                                                   |
+| `bconf.server.path`       | Another language server to use: an absolute path, or the name of a command on the `PATH`. A `.js` file runs with the Node.js of VS Code.                  |
+| `bconf.trace.server`      | How much of the communication with the server to log. It is written to the `bconf` output while its log level is `Trace` (`Developer: Set Log Level...`). |
 
 On Windows, give the path to the `.js` file of a server, not to its `.cmd` file.
 

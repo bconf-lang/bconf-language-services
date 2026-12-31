@@ -51,7 +51,8 @@ export function activate(context: vscode.ExtensionContext): Promise<void> {
             }
             if (
                 event.affectsConfiguration("bconf.lint") ||
-                event.affectsConfiguration("bconf.format")
+                event.affectsConfiguration("bconf.format") ||
+                event.affectsConfiguration("bconf.formatter")
             ) {
                 await sendSettings();
             }
@@ -78,6 +79,7 @@ function serverSettings(): object {
         allowedImports: allowedImports(vscode),
         lint: settings.get("lint"),
         format: settings.get("format"),
+        formatter: settings.get("formatter"),
     };
 }
 
