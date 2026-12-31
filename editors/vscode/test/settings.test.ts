@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
-import { FORMAT_OPTIONS } from "../../../packages/formatter/src/index.ts";
+import { FORMAT_OPTIONS } from "../../../packages/language-service/src/formatter.ts";
 import { LINT_LEVELS, LINT_RULES } from "../../../packages/linter/src/index.ts";
 
 type Option = {

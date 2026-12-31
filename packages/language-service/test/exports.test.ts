@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import * as root from "@bconf/language-service";
 import * as editor from "@bconf/language-service/editor";
+import * as formatter from "@bconf/language-service/formatter";
 import * as remote from "@bconf/language-service/remote";
 import * as utils from "@bconf/language-service/utils";
 
@@ -8,6 +9,12 @@ import * as utils from "@bconf/language-service/utils";
 // one of the others.
 test("each path only exports what it is for", () => {
     expect(Object.keys(root).toSorted()).toEqual(["Workspace", "isRemoteUrl", "resolveImport"]);
+    expect(Object.keys(formatter).toSorted()).toEqual([
+        "FORMAT_OPTIONS",
+        "findFormatEdits",
+        "format",
+        "readFormatOptions",
+    ]);
     expect(Object.keys(remote).toSorted()).toEqual([
         "MAX_FILE_SIZE",
         "RemoteFiles",

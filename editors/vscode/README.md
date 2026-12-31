@@ -85,7 +85,7 @@ you save, turn on `editor.formatOnSave`:
 ```
 
 The indentation comes from `editor.tabSize` and `editor.insertSpaces`. The `bconf.format` setting has the other
-[options](https://github.com/bconf-lang/bconf-language-services/tree/main/packages/formatter#options), such as
+[options](https://github.com/bconf-lang/bconf-language-services/tree/main/packages/language-service#format-options), such as
 whether every statement goes on its own line:
 
 ```json

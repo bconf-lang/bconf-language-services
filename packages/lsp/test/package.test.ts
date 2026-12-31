@@ -36,7 +36,7 @@ let manifest: Manifest;
 beforeAll(() => {
     project = realpathSync(mkdtempSync(join(tmpdir(), "bconf-lsp-")));
     const modules = join(project, "node_modules");
-    for (const folder of ["language-service", "linter", "formatter", "lsp"]) {
+    for (const folder of ["language-service", "linter", "lsp"]) {
         const cwd = join(PACKAGES, folder);
         const tarball = join(project, `${folder}.tgz`);
         execFileSync("pnpm", ["pack", "--out", tarball], { cwd, stdio: "pipe" });
@@ -75,7 +75,7 @@ test.each([
         import { FloatValue } from "bconfjs";
         import { Workspace, type Analysis } from "@bconf/language-service";
         import { quoteForMessage } from "@bconf/language-service/utils";
-        import { format, type FormatOptions } from "@bconf/formatter";
+        import { format, type FormatOptions } from "@bconf/language-service/formatter";
         import { LINT_RULES, lint, type LintCode, type LintProblem } from "@bconf/linter";
 
         const workspace = new Workspace({ read: () => ({ status: "not-found" }) });
@@ -120,7 +120,7 @@ test("browsers can run the service, the linter and the formatter", async () => {
         `
             import { Workspace } from "@bconf/language-service";
             import { lint } from "@bconf/linter";
-            import { format } from "@bconf/formatter";
+            import { format } from "@bconf/language-service/formatter";
 
             const files = { "file:///base.bconf": "port = 80" };
             const workspace = new Workspace({

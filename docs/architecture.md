@@ -7,13 +7,12 @@ bconfjs           lexer, parser, built-in functions, types
             ├─ server  translates between the two and the Language Server Protocol
             │    └─ editors
             └─ other tools and web pages, which can also use only the service
-  └─ formatter    how a document is written, for the server and other tools
 ```
 
 ## The service
 
-The service is the package `@bconf/language-service`, the linter is `@bconf/linter`, the formatter is
-`@bconf/formatter`, and the server is `@bconf/lsp`. The first three have everything that is about bconf. The server only translates, so that every
+The service is the package `@bconf/language-service`, the linter is `@bconf/linter`, and the server is
+`@bconf/lsp`. The first two have everything that is about bconf. The server only translates, so that every
 other tool gets the same features.
 
 - **It runs in browsers.** It only imports `bconfjs`. Files are given to it, and it never reads them
@@ -70,12 +69,13 @@ fixes.ts      the changes to the text that quick fixes make
 
 Each path that can be imported is for one thing:
 
-| Path      | File        | What it is for                                                               |
-| --------- | ----------- | ---------------------------------------------------------------------------- |
-| the root  | `index.ts`  | What documents mean: `Workspace`, and the `Analysis` of each file            |
-| `/editor` | `editor.ts` | What an editor shows and does: completion, renaming, and writing for a hover |
-| `/remote` | `remote.ts` | Downloading the remote files that were allowed, for a tool that wants that   |
-| `/utils`  | `utils.ts`  | What tools such as the linter use to write messages and fixes                |
+| Path         | File           | What it is for                                                               |
+| ------------ | -------------- | ---------------------------------------------------------------------------- |
+| the root     | `index.ts`     | What documents mean: `Workspace`, and the `Analysis` of each file            |
+| `/editor`    | `editor.ts`    | What an editor shows and does: completion, renaming, and writing for a hover |
+| `/formatter` | `formatter.ts` | How a document is written, which only needs its syntax                       |
+| `/remote`    | `remote.ts`    | Downloading the remote files that were allowed, for a tool that wants that   |
+| `/utils`     | `utils.ts`     | What tools such as the linter use to write messages and fixes                |
 
 `completions.ts` (what can be written at a position, and which function and argument it is in) and
 `references.ts` (finding and renaming a name in the whole project) are only for editors. They use an
@@ -173,6 +173,27 @@ A rename evaluates the files again with the new name. It is refused if a renamed
 group as one that had the new name before. What only an evaluation could tell is left alone, because
 somebody who renames something has to check that anyway.
 
+### The formatter
+
+The formatter only needs the syntax of a document, so it uses `bconfjs` and nothing else in the service. It works on the
+tokens instead of writing the syntax tree again, because the tree has no comments or line breaks, and the writer
+decides about both.
+
+- **It decides about gaps.** `readPieces()` puts the tokens of a string together, because nothing in a string can
+  change, and finds out what each bracket is for. `plan()` then decides for each bracket which separators it
+  has and what in it goes on a new line. `writeGaps()` writes what is between every two pieces, and each gap
+  that is different is an edit.
+- **Each edit is valid by itself**, so that an editor can format only some lines. A change that would need two
+  edits is not made, such as moving a comma to before a comment.
+- **Formatting twice is the same as once**, for every combination of options. What an option looks at can't
+  be something that the same option changes, unless the result says the same.
+- **Preferences are options.** Something that people would want in different ways gets an option in
+  `format-options.ts`, and lines are never wrapped. `pnpm test -u` adds an option to the README and to the
+  `bconf.format` setting of the extension.
+
+`test/formatter.test.ts` checks this with documents that have white space, comments and separators everywhere. After a
+change, run it once with a much higher `COUNT`.
+
 ### What the service cannot know
 
 - The results of `env()` and of custom modifiers and directives, other than their declared types. A
@@ -238,27 +259,6 @@ To add a rule, write its file and add it to `LINT_RULES` in `rules/index.ts`. `L
 follow from that, and `pnpm test -u` adds it to the READMEs and to the `bconf.lint` setting of the extension.
 Every rule goes through all assignments or blocks each time that somebody types, so look at what is cheap
 first, and only read `occurrences` or `nodesAt()` for what is left. `pnpm bench` shows how long each one takes.
-
-## The formatter
-
-The formatter only needs the syntax of a document, so it uses `bconfjs` and not the service. It works on the
-tokens instead of writing the syntax tree again, because the tree has no comments or line breaks, and the writer
-decides about both.
-
-- **It decides about gaps.** `readPieces()` puts the tokens of a string together, because nothing in a string can
-  change, and finds out what each bracket is for. `plan()` then decides for each bracket which separators it
-  has and what in it goes on a new line. `writeGaps()` writes what is between every two pieces, and each gap
-  that is different is an edit.
-- **Each edit is valid by itself**, so that an editor can format only some lines. A change that would need two
-  edits is not made, such as moving a comma to before a comment.
-- **Formatting twice is the same as once**, for every combination of options. What an option looks at can't
-  be something that the same option changes, unless the result says the same.
-- **Preferences are options.** Something that people would want in different ways gets an option in
-  `options.ts`, and lines are never wrapped. `pnpm test -u` adds an option to the README and to the
-  `bconf.format` setting of the extension.
-
-`random.test.ts` checks this with documents that have white space, comments and separators everywhere. After a
-change, run it once with a much higher `COUNT`.
 
 ## The server
 

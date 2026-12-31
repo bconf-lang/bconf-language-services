@@ -53,8 +53,8 @@ Set it in the initialization options of your editor, or in its settings under `b
 ## Formatting
 
 `format` has the
-[options](https://github.com/bconf-lang/bconf-language-services/tree/main/packages/formatter#options) of
-`@bconf/formatter`, and is set in the same places as `lint`:
+[options](https://github.com/bconf-lang/bconf-language-services/tree/main/packages/language-service#format-options) of
+the formatter in `@bconf/language-service`, and is set in the same places as `lint`:
 
 ```json
 { "format": { "splitStatements": "multiline", "alignComments": true } }

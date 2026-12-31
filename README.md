@@ -7,8 +7,7 @@ complex configurations.
 | ------------------------------------------------------ | -------------------------------------------------------------- |
 | [`@bconf/language-service`](packages/language-service) | What a document means, for editors, other tools and web pages. |
 | [`@bconf/linter`](packages/linter)                     | Finds what is valid but probably a mistake.                    |
-| [`@bconf/formatter`](packages/formatter)               | Formats documents, with options for how.                       |
-| [`@bconf/lsp`](packages/lsp)                           | The language server, which is built on all of them.            |
+| [`@bconf/lsp`](packages/lsp)                           | The language server, which is built on both.                   |
 
 | Extension                 | What it is               |
 | ------------------------- | ------------------------ |

@@ -1,8 +1,10 @@
-import { Lexer, parseTokens, type Token } from "bconfjs/tooling";
-import { withDefaults, type FormatOptions, type Split } from "./options.ts";
+// Formats documents. It only needs their syntax, and nothing that says what they mean.
 
-/** A change to the text between two offsets, which are UTF-16 offsets. */
-export type FormatEdit = { range: { from: number; to: number }; text: string };
+import { Lexer, parseTokens, type Token } from "bconfjs/tooling";
+import { withDefaults, type FormatOptions, type Split } from "./format-options.ts";
+import type { TextEdit } from "./types.ts";
+
+export { FORMAT_OPTIONS, readFormatOptions, type FormatOptions } from "./format-options.ts";
 
 /** @returns The formatted document, or `undefined` if it has a syntax error */
 export function format(source: string, options: FormatOptions = {}): string | undefined {
@@ -29,7 +31,7 @@ export function format(source: string, options: FormatOptions = {}): string | un
 export function findFormatEdits(
     source: string,
     options: FormatOptions = {},
-): FormatEdit[] | undefined {
+): TextEdit[] | undefined {
     const { tokens, diagnostics } = new Lexer(source, { recover: true }).tokenize();
     if (
         diagnostics.length > 0 ||

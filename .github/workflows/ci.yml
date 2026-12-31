@@ -173,7 +173,7 @@ jobs:
                   ./node_modules/.bin/bconf-lsp --version
                   node --input-type=module --eval '
                       import { readFileSync } from "node:fs";
-                      for (const name of ["@bconf/language-service", "@bconf/linter", "@bconf/formatter"]) {
+                      for (const name of ["@bconf/language-service", "@bconf/linter"]) {
                           const file = `node_modules/${name}/package.json`;
                           const { exports } = JSON.parse(readFileSync(file, "utf8"));
                           for (const path of Object.keys(exports)) {

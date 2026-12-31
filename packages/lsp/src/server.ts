@@ -19,8 +19,8 @@ import {
     type FileResult,
     type Problem,
 } from "@bconf/language-service";
-import { readFormatOptions } from "@bconf/formatter";
 import { findReferences, findRenameEdits } from "@bconf/language-service/editor";
+import { readFormatOptions } from "@bconf/language-service/formatter";
 import { RemoteFiles } from "@bconf/language-service/remote";
 import { lint, readLintOptions, type LintProblem } from "@bconf/linter";
 import { RELOAD_COMMAND, codeActions, codeLenses, explainProblem } from "./allow.ts";

@@ -38,7 +38,6 @@
         "package": "rolldown -c && vsce package --no-dependencies --out bconf.vsix"
     },
     "dependencies": {
-        "@bconf/formatter": "workspace:*",
         "@bconf/language-service": "workspace:*",
         "@bconf/linter": "workspace:*",
         "@bconf/lsp": "workspace:*",

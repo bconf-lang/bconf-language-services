@@ -1,4 +1,4 @@
-import { findFormatEdits, type FormatOptions } from "@bconf/formatter";
+import { findFormatEdits, type FormatOptions } from "@bconf/language-service/formatter";
 import type { TextDocument } from "vscode-languageserver-textdocument";
 import type { FormattingOptions, Range, TextEdit } from "vscode-languageserver/node";
 import { toRange } from "./navigation.ts";

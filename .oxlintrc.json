@@ -114,7 +114,7 @@
             "files": ["packages/language-service/src/**"],
             "excludeFiles": [
                 "**/*.test.ts",
-                "**/src/{completions,editor,references,remote,utils}.ts"
+                "**/src/{completions,editor,formatter,references,remote,utils}.ts"
             ],
             "rules": {
                 "no-restricted-imports": [
@@ -124,24 +124,7 @@
                             "node:*",
                             "vscode-*",
                             "@bconf/**",
-                            "./{completions,editor,references,remote,utils}.ts"
-                        ]
-                    }
-                ]
-            }
-        },
-        {
-            // Browsers import the formatter too, and it only needs the syntax of a document.
-            "files": ["packages/formatter/src/**"],
-            "rules": {
-                "no-restricted-imports": [
-                    "error",
-                    {
-                        "patterns": [
-                            "node:*",
-                            "vscode-*",
-                            "@bconf/**",
-                            "**/language-service/src/**"
+                            "./{completions,editor,formatter,references,remote,utils}.ts"
                         ]
                     }
                 ]
