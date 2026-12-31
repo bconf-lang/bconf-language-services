@@ -190,14 +190,12 @@ wraps long lines.
 import { format } from "@bconf/language-service/formatter";
 
 const result = format("server={\nhost='a';port=80\n}", { indentWidth: 2 });
-if (result.status === "success") {
-    result.text;
-    // server = {
-    //   host = 'a'; port = 80
-    // }
-} else {
-    result.problems; // The syntax errors
-}
+result.status; // "success", or "error" if there is a syntax error
+result.problems; // The syntax errors, or an empty array
+result.text; // The formatted document, or `null` if there is a syntax error
+// server = {
+//   host = 'a'; port = 80
+// }
 ```
 
 Only a syntax error keeps a document from being formatted. Whether its values and names are right does not matter.
@@ -211,10 +209,8 @@ import { Formatter } from "@bconf/language-service/formatter";
 const formatter = new Formatter({ indentWidth: 2 });
 
 const result = formatter.format("a=1\nport =80\n");
-if (result.status === "success") {
-    result.edits; // What changes, which is nothing if it is formatted already
-    result.text; // The whole document, which is only made when you read it
-}
+result.edits; // What changes, which is nothing if it is formatted already or has a syntax error
+result.text; // The whole document, which is only made when you read it
 
 // Only the lines that are in a range
 formatter.format("a=1\nport =80\n", { from: 4, to: 4 }).edits;

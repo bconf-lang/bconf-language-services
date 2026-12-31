@@ -87,7 +87,8 @@ test.each([
         export const text: string = quoteForMessage(LINT_RULES[code].description);
         const options: FormatOptions = { useTabs: true, splitStatements: "always" };
         const result = format("a = 1", options);
-        export const newText: string = result.status === "success" ? result.text : "";
+        export const newText: string | null = result.text;
+        export const known: string = result.status === "success" ? result.text : "";
         export const detailed: DetailedFormatResult = new Formatter(options).format("a = 1");
         // @ts-expect-error -- there is no such option
         format("a = 1", { nope: true });

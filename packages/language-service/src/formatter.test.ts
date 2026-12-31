@@ -14,12 +14,11 @@ type Row = [name: string, source: string, expected: string];
 
 function write(source: string, options?: FormatOptions): string | undefined {
     const result = format(source, options);
-    return result.status === "success" ? result.text : undefined;
+    return result.text ?? undefined;
 }
 
 function findEdits(source: string, options?: FormatOptions, range?: Range): readonly FormatEdit[] {
-    const result = new Formatter(options).format(source, range);
-    return result.status === "success" ? result.edits : [];
+    return new Formatter(options).format(source, range).edits;
 }
 
 /** Without the line break at the end, which only one test has to look at. */
@@ -105,14 +104,16 @@ test.each(["a = ", "a = [1", "a = 'b", "a = {{}", "= 1", `a = ${"[".repeat(1000)
             problems: expect.arrayContaining([
                 expect.objectContaining({ severity: "error" }),
             ]) as unknown,
+            text: null,
         });
-        expect(new Formatter().format(source)).toEqual(result);
+        expect(new Formatter().format(source)).toEqual({ ...result, edits: [] });
     },
 );
 
 test("formats a document that only means something wrong", () => {
     expect(format("a=$nope\na=nope()\n")).toEqual({
         status: "success",
+        problems: [],
         text: "a = $nope\na = nope()\n",
     });
 });
@@ -158,9 +159,9 @@ test("a formatter can format several documents", () => {
     const formatter = new Formatter({ semicolons: "always" });
     const texts = ["a=1\n", "a = [", "b=2\n"].map((source) => {
         const result = formatter.format(source);
-        return result.status === "success" ? result.text : result.status;
+        return result.text;
     });
-    expect(texts).toEqual(["a = 1;\n", "error", "b = 2;\n"]);
+    expect(texts).toEqual(["a = 1;\n", null, "b = 2;\n"]);
 });
 
 test("everything is plain data, which any tool can read", () => {

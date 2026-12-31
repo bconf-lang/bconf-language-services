@@ -58,7 +58,7 @@ function checkFormat(source: string, options: FormatOptions): void {
     };
     expect(read(result), about).toBe(expected);
     expect(comments(result), about).toEqual(comments(source));
-    expect(format(result, options), about).toEqual({ status: "success", text: result });
+    expect(format(result, options).text, about).toBe(result);
 
     let end = 0;
     for (const { range, text } of edits) {
@@ -150,7 +150,7 @@ describe.each(EVERY_OPTION)("%j", (options) => {
 });
 
 test("the meta-schema is written the way that it is by default", () => {
-    expect(format(META_SCHEMA)).toEqual({ status: "success", text: META_SCHEMA });
+    expect(format(META_SCHEMA).text).toBe(META_SCHEMA);
 });
 
 const COUNT = 1500;

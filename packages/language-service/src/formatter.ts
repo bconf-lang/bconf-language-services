@@ -12,15 +12,15 @@ export {
     type FormatOptions,
 } from "./format-options.ts";
 
-/** A document with syntax errors, which cannot be formatted. Nothing else is in its `problems`. */
-type FormatFailure = { status: "error"; problems: readonly Problem[] };
-
-export type FormatResult = { status: "success"; text: string } | FormatFailure;
+/** The `problems` are the syntax errors. A document that has one cannot be formatted. */
+export type FormatResult =
+    | { status: "success"; problems: readonly Problem[]; text: string }
+    | { status: "error"; problems: readonly Problem[]; text: null };
 
 /** Formats a whole document. A `Formatter` also says what changes, and can format some lines. */
 export function format(source: string, options?: FormatOptions): FormatResult {
-    const result = new Formatter(options).format(source);
-    return result.status === "success" ? { status: "success", text: result.text } : result;
+    const { edits: _, ...result } = new Formatter(options).format(source);
+    return result;
 }
 
 /**
@@ -35,18 +35,14 @@ export type FormatEditKind = "punctuation" | "line-breaks" | "indentation" | "sp
 
 export type FormatEdit = TextEdit & { kind: FormatEditKind };
 
-export type DetailedFormatResult =
-    | {
-          status: "success";
-          /**
-           * What changes, in source order, which is nothing if the document is formatted already.
-           * The document stays valid and means the same if only some of them are applied.
-           */
-          edits: readonly FormatEdit[];
-          /** The whole document after all of the edits. It is only made when it is read. */
-          readonly text: string;
-      }
-    | FormatFailure;
+/** The text is only made when it is read. */
+export type DetailedFormatResult = FormatResult & {
+    /**
+     * What changes, in source order, which is nothing if the document is formatted already or has a
+     * syntax error. The document stays valid and means the same if only some of them are applied.
+     */
+    edits: readonly FormatEdit[];
+};
 
 /** Formats any number of documents with the same options. */
 export class Formatter {
@@ -62,13 +58,14 @@ export class Formatter {
         // The parser only has errors now. Anything less would be no reason not to format.
         const problems = syntax.problems.filter(({ severity }) => severity === "error");
         if (problems.length > 0) {
-            return { status: "error", problems };
+            return { status: "error", problems, edits: [], text: null };
         }
         const all = findEdits(source, syntax.tokens, this.#settings);
         const edits = range === undefined ? all : editsIn(all, toLines(range, source));
         let text: string | undefined;
         return {
             status: "success",
+            problems,
             edits,
             get text(): string {
                 text ??= applyEdits(source, edits);
