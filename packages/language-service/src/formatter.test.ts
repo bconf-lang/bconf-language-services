@@ -1,12 +1,12 @@
 import { describe, expect, test } from "vitest";
 import {
-    FORMAT_OPTIONS,
     Formatter,
     format,
     readFormatOptions,
     type FormatEdit,
     type FormatOptions,
 } from "./formatter.ts";
+import { FORMAT_OPTIONS } from "./format-options.ts";
 import type { Range } from "./types.ts";
 
 type Row = [name: string, source: string, expected: string];
@@ -164,7 +164,7 @@ test("a formatter can format several documents", () => {
 });
 
 test("everything is plain data, which any tool can read", () => {
-    const data = [FORMAT_OPTIONS, new Formatter().findEdits("a=1"), format("a=1"), format("a = [")];
+    const data = [new Formatter().findEdits("a=1"), format("a=1"), format("a = [")];
     expect(JSON.parse(JSON.stringify(data))).toEqual(data);
 });
 

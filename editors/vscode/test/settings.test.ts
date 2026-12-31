@@ -3,7 +3,7 @@ import { expect, test } from "vitest";
 import {
     FORMAT_OPTIONS,
     type FormatOption,
-} from "../../../packages/language-service/src/formatter.ts";
+} from "../../../packages/language-service/src/format-options.ts";
 import { LINT_LEVELS, LINT_RULES } from "../../../packages/linter/src/index.ts";
 
 /** What an option can be, as a JSON schema. */

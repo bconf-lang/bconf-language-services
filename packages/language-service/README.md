@@ -227,9 +227,8 @@ and means the same. The `kind` of an edit is the first of these that it changes:
 - `indentation`: what is before the first thing on a line
 - `spacing`: other spaces, also those at the end of a line
 
-It reads no files or settings. `FORMAT_OPTIONS` describes every option as data: its `type` is `boolean`,
-`integer` with a `min` and `max`, or `choice` with a description of each of the `choices`. A plugin for another
-formatter can make its own settings from it.
+It reads no files or settings. `readFormatOptions()` makes options from the settings of a user, and leaves out what is
+not an option or not a value that it can have.
 
 #### Format options
 

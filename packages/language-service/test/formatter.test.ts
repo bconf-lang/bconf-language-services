@@ -5,13 +5,12 @@ import { readFileSync, readdirSync } from "node:fs";
 import { Lexer, Parser } from "bconfjs/tooling";
 import { describe, expect, test } from "vitest";
 import {
-    FORMAT_OPTIONS,
     Formatter,
     format,
     type FormatEditKind,
-    type FormatOption,
     type FormatOptions,
 } from "@bconf/language-service/formatter";
+import { FORMAT_OPTIONS, type FormatOption } from "../src/format-options.ts";
 
 /** What a document is, without where it is. Fails if it is not valid. */
 function parse(source: string): string {
@@ -389,6 +388,26 @@ function describeOption(option: FormatOption): string {
         ...choices.map(({ value, description }) => `${code(value)}: ${description}`),
     ].join("<br>");
 }
+
+test("the comment of every option says the same as its description", () => {
+    const source = readFileSync(new URL("../src/format-options.ts", import.meta.url), "utf8");
+    const type = source.slice(source.indexOf("export type FormatOptions"));
+    const written = Array.from(
+        type.slice(0, type.indexOf("\n};")).matchAll(/\/\*\*(.*?)\*\/\s*(\w+)\?:/gs),
+        ([, comment = "", name = ""]) => [
+            name,
+            comment
+                .replaceAll(/^\s*\*/gm, "")
+                .replaceAll(/\s+/g, " ")
+                .trim(),
+        ],
+    );
+    const expected = Object.entries(FORMAT_OPTIONS).map(([name, option]) => [
+        name,
+        `${describeOption(option).replaceAll("<br>", " - ")} @default ${JSON.stringify(option.default)}`,
+    ]);
+    expect(Object.fromEntries(written)).toEqual(Object.fromEntries(expected));
+});
 
 /** `vitest run -u` writes it, so that an option only has to be described in one place. */
 test("the README has every option", async () => {

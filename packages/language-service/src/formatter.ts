@@ -5,12 +5,7 @@ import { withDefaults, type FormatOptions, type Split } from "./format-options.t
 import { applyEdits, Syntax } from "./syntax.ts";
 import type { Problem, Range, TextEdit } from "./types.ts";
 
-export {
-    FORMAT_OPTIONS,
-    readFormatOptions,
-    type FormatOption,
-    type FormatOptions,
-} from "./format-options.ts";
+export { readFormatOptions, type FormatOptions } from "./format-options.ts";
 
 /** A document with syntax errors, which are its `problems`. It cannot be formatted. */
 type FormatFailure = { status: "error"; problems: readonly Problem[] };

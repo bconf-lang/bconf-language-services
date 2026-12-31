@@ -191,8 +191,7 @@ decides about both.
   `Formatter` keeps the options like the `Evaluator` of `bconfjs`, and finds the edits and applies them in two
   steps, so that nobody pays for a text that they don't need.
 - **It returns data**, and reads no files or settings, so that a plugin for another formatter only has to
-  translate. For the same reason every option has one type and is described in `FORMAT_OPTIONS`, without words
-  that only fit one tool.
+  translate. For the same reason every option has only one type.
 - **Preferences are options.** Something that people would want in different ways gets an option in
   `format-options.ts`, and lines are never wrapped. `pnpm test -u` adds an option to the README and to the
   `bconf.format` setting of the extension.
