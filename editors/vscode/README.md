@@ -50,13 +50,20 @@ in only one of the branches is an error too, because it fails as soon as that br
 | `lint.unused-variable`      | `warning`   | A variable that is never read or exported. One in a block does not change the one with the same name outside of it, as in `$debug = false` and `server = { $debug = true }`.                       |
 | `lint.variable-in-text`     | `warning`   | A string that has the name of a variable, but not its value, such as `"Hello $name"` instead of `"Hello ${$name}"`, or `${$name}` in single quotes.                                                |
 
-The `bconf.lint` setting changes what the problems of a rule are reported as, or turns it `off`:
+The `bconf.lint.rules` setting changes what the problems of a rule are reported as, or turns it `off`:
 
 ```json
-"bconf.lint": { "lint.already-set": "error", "lint.no-fallback": "off" }
+"bconf.lint.rules": { "lint.already-set": "error", "lint.no-fallback": "off" }
 ```
 
-`all` is for the rules that are not listed, so `"bconf.lint": { "all": "off" }` turns off all of them.
+`all` is for the rules that are not listed, so `"bconf.lint.rules": { "all": "off" }` turns off all of them.
+
+To turn the linter off and keep the levels of the rules, uncheck `bconf.lint.enabled` in your settings, or only in the
+ones of a workspace. Syntax errors and everything else that is wrong are still reported:
+
+```json
+"bconf.lint.enabled": false
+```
 
 Comments turn rules off in a document:
 
@@ -128,7 +135,8 @@ so there is nothing else to install. It needs VS Code 1.101 or newer.
 | Setting                | What it does                                                                                                                                              |
 | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `bconf.allowedImports` | The URLs that may be downloaded, see [Remote imports](#remote-imports).                                                                                   |
-| `bconf.lint`           | What to report the problems of each lint rule as, see [Lint rules](#lint-rules).                                                                          |
+| `bconf.lint.enabled`   | Whether lint problems are reported, see [Lint rules](#lint-rules).                                                                                        |
+| `bconf.lint.rules`     | What to report the problems of each lint rule as, see [Lint rules](#lint-rules).                                                                          |
 | `bconf.format.enabled` | Whether documents are formatted, see [Formatting](#formatting).                                                                                           |
 | `bconf.format.options` | How to format documents, see [Formatting](#formatting).                                                                                                   |
 | `bconf.server.path`    | Another language server to use: an absolute path, or the name of a command on the `PATH`. A `.js` file runs with the Node.js of VS Code.                  |

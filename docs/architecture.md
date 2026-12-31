@@ -261,7 +261,7 @@ that wants both asks both.
   `@type`, `@schema` and `@declare`. A rule that looks at something else has to skip them itself.
 
 To add a rule, write its file and add it to `LINT_RULES` in `rules/index.ts`. `LintCode` and the options
-follow from that, and `pnpm test -u` adds it to the READMEs and to the `bconf.lint` setting of the extension.
+follow from that, and `pnpm test -u` adds it to the READMEs and to the `bconf.lint.rules` setting of the extension.
 Every rule goes through all assignments or blocks each time that somebody types, so look at what is cheap
 first, and only read `occurrences` or `nodesAt()` for what is left. `pnpm bench` shows how long each one takes.
 
