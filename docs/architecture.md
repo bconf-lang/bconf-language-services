@@ -69,12 +69,13 @@ fixes.ts      the changes to the text that quick fixes make
 
 Each path that can be imported is for one thing:
 
-| Path      | File        | What it is for                                                               |
-| --------- | ----------- | ---------------------------------------------------------------------------- |
-| the root  | `index.ts`  | What documents mean: `Workspace`, and the `Analysis` of each file            |
-| `/editor` | `editor.ts` | What an editor shows and does: completion, renaming, and writing for a hover |
-| `/remote` | `remote.ts` | Downloading the remote files that were allowed, for a tool that wants that   |
-| `/utils`  | `utils.ts`  | What tools such as the linter use to write messages and fixes                |
+| Path         | File           | What it is for                                                               |
+| ------------ | -------------- | ---------------------------------------------------------------------------- |
+| the root     | `index.ts`     | What documents mean: `Workspace`, and the `Analysis` of each file            |
+| `/editor`    | `editor.ts`    | What an editor shows and does: completion, renaming, and writing for a hover |
+| `/formatter` | `formatter.ts` | How a document is written, which only needs its syntax                       |
+| `/remote`    | `remote.ts`    | Downloading the remote files that were allowed, for a tool that wants that   |
+| `/utils`     | `utils.ts`     | What tools such as the linter use to write messages and fixes                |
 
 `completions.ts` (what can be written at a position, and which function and argument it is in) and
 `references.ts` (finding and renaming a name in the whole project) are only for editors. They use an
@@ -172,6 +173,32 @@ A rename evaluates the files again with the new name. It is refused if a renamed
 group as one that had the new name before. What only an evaluation could tell is left alone, because
 somebody who renames something has to check that anyway.
 
+### The formatter
+
+The formatter only needs the syntax of a document, so it uses `bconfjs` and nothing else in the service. It works on the
+tokens instead of writing the syntax tree again, because the tree has no comments or line breaks, and the writer
+decides about both.
+
+- **It decides about gaps.** `readPieces()` puts the tokens of a string together, because nothing in a string can
+  change, and finds out what each bracket is for. `plan()` then decides for each bracket which separators it
+  has and what in it goes on a new line. `planGaps()` decides what is between every two pieces, and each gap
+  that is different is an edit.
+- **Any of the edits can be left out**, so that an editor can format only some lines. A change that would need two
+  edits is not made, such as moving a comma to before a comment.
+- **Formatting twice is the same as once**, for every combination of options. What an option looks at can't
+  be something that the same option changes, unless the result says the same.
+- **It has two levels.** `format()` returns the text or the problems, for whoever needs nothing else. A
+  `Formatter` keeps the options like the `Evaluator` of `bconfjs`, and finds the edits and applies them in two
+  steps, so that nobody pays for a text that they don't need.
+- **It returns data**, and reads no files or settings, so that a plugin for another formatter only has to
+  translate. For the same reason every option has only one type.
+- **Preferences are options.** Something that people would want in different ways gets an option in
+  `format-options.ts`, and lines are never wrapped. `pnpm test -u` adds an option to the README and to the
+  `bconf.format.options` setting of the extension.
+
+`test/formatter.test.ts` checks this with documents that have white space, comments and separators everywhere. After a
+change, run it once with a much higher `COUNT`.
+
 ### What the service cannot know
 
 - The results of `env()` and of custom modifiers and directives, other than their declared types. A
@@ -245,7 +272,7 @@ them. A document that is open is used instead of the file on the disk. When a fi
 checked again. Editors that can watch files say when one changes on the disk, and saving a document
 also reads the others again. What was found out about them is only thrown away if they are different.
 
-For everything else, such as hover and completion, it asks the `Analysis` of the text that the
+Formatting only needs the text of the document. For everything else, such as hover and completion, it asks the `Analysis` of the text that the
 document has at that moment. If the text changes before the answer is ready, there is none, because the
 positions would not fit anymore. What the server shows of a document is in code or
 escaped, so that a viewer of Markdown does not load an image that a file names.

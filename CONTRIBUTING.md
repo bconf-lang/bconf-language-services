@@ -55,5 +55,6 @@ push to `main` updates. Merging it publishes these packages, and creates a tag a
   Values such as `FloatValue` are compared with `instanceof`.
 - Code in `packages/language-service/src` can only import `bconfjs`, and code in `packages/linter/src` only
   that and the service, because both also run in browsers. `pnpm lint` checks this.
-- `pnpm test -u` writes the lists of lint rules in the READMEs and in the setting of the extension.
+- `pnpm test -u` writes the lists of lint rules and format options in the READMEs and in the settings of the
+  extension.
 - Keep runtime dependencies to a minimum.

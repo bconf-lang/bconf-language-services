@@ -2,7 +2,7 @@
 // is left alone, such as a name that is read from an import with an unknown path.
 
 import { NameGroups, toLocationId, isNamed, type Name } from "./names.ts";
-import { parseKeyPath, quoteForMessage, toSegment, writeString } from "./syntax.ts";
+import { applyEdits, parseKeyPath, quoteForMessage, toSegment, writeString } from "./syntax.ts";
 import type { Analysis, Location, Occurrence, Range, TextEdit } from "./types.ts";
 import type { Snapshot, Workspace } from "./workspace.ts";
 
@@ -383,17 +383,6 @@ async function findConflict(
         ({ isNew, occurrence }) => !isNew && renamed.has(groups.of(occurrence) ?? ""),
     );
     return conflict && { file: conflict.file, range: conflict.range };
-}
-
-/** @param edits In source order */
-export function applyEdits(source: string, edits: readonly TextEdit[]): string {
-    const parts: string[] = [];
-    let end = 0;
-    for (const { range, text } of edits) {
-        parts.push(source.slice(end, range.from), text);
-        end = range.to;
-    }
-    return parts.join("") + source.slice(end);
 }
 
 /** @returns Where an offset that is not in the middle of an edit is afterwards */

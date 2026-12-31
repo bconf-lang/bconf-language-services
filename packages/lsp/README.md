@@ -25,6 +25,7 @@ It also has:
   allows, of types and their details, and of built-in and declared functions, with help for their
   arguments
 - highlighting of every use of a variable or key, an outline, and folding ranges
+- formatting of a document or a selection, see [Formatting](#formatting)
 
 It never reads environment variables or runs custom modifiers and directives. What depends on them is
 not known, and is never an error. If an `@declare` says what a function returns, it is an error to
@@ -48,6 +49,21 @@ all of them.
 Set it in the initialization options of your editor, or in its settings under `bconf`, like the option for
 [remote imports](#remote-imports). A `// bconf-ignore` comment turns rules
 [off in a document](https://github.com/bconf-lang/bconf-language-services/tree/main/packages/linter#comments).
+
+## Formatting
+
+`format.options` has the
+[options](https://github.com/bconf-lang/bconf-language-services/tree/main/packages/language-service#format-options) of
+the formatter in `@bconf/language-service`, and is set in the same places as `lint`:
+
+```json
+{ "format": { "options": { "splitStatements": "multiline", "alignComments": "always" } } }
+```
+
+`{ "format": { "enabled": false } }` turns formatting off, so that your editor can use another formatter.
+
+The indentation is what your editor asks for, so `useTabs` and `indentWidth` do nothing here. A document with a syntax error is
+not formatted.
 
 ## Renaming
 

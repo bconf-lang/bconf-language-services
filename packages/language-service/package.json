@@ -27,6 +27,7 @@
     "exports": {
         ".": "./src/index.ts",
         "./editor": "./src/editor.ts",
+        "./formatter": "./src/formatter.ts",
         "./remote": "./src/remote.ts",
         "./utils": "./src/utils.ts"
     },
@@ -39,6 +40,10 @@
             "./editor": {
                 "types": "./dist/editor.d.ts",
                 "default": "./dist/editor.js"
+            },
+            "./formatter": {
+                "types": "./dist/formatter.d.ts",
+                "default": "./dist/formatter.js"
             },
             "./remote": {
                 "types": "./dist/remote.d.ts",

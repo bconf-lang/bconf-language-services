@@ -75,6 +75,7 @@ test.each([
         import { FloatValue } from "bconfjs";
         import { Workspace, type Analysis } from "@bconf/language-service";
         import { quoteForMessage } from "@bconf/language-service/utils";
+        import { Formatter, format, type FormatEditsResult, type FormatOptions } from "@bconf/language-service/formatter";
         import { LINT_RULES, lint, type LintCode, type LintProblem } from "@bconf/linter";
 
         const workspace = new Workspace({ read: () => ({ status: "not-found" }) });
@@ -84,6 +85,12 @@ test.each([
         const code: LintCode = "lint.already-set";
         export const found: LintProblem[] = lint(analysis!, { [code]: "off", all: "error" });
         export const text: string = quoteForMessage(LINT_RULES[code].description);
+        const options: FormatOptions = { useTabs: true, splitStatements: "always" };
+        const result = format("a = 1", options);
+        export const newText: string = result.status === "success" ? result.text : "";
+        export const edits: FormatEditsResult = new Formatter(options).findEdits("a = 1");
+        // @ts-expect-error -- there is no such option
+        format("a = 1", { nope: true });
         // @ts-expect-error -- the types are not \`any\`
         workspace.open(1);
         // @ts-expect-error -- there is no such rule
@@ -109,12 +116,13 @@ test.each([
     60_000,
 );
 
-test("browsers can run the service and the linter", async () => {
+test("browsers can run the service, the linter and the formatter", async () => {
     writeFileSync(
         join(project, "browser.js"),
         `
             import { Workspace } from "@bconf/language-service";
             import { lint } from "@bconf/linter";
+            import { format } from "@bconf/language-service/formatter";
 
             const files = { "file:///base.bconf": "port = 80" };
             const workspace = new Workspace({
@@ -123,6 +131,7 @@ test("browsers can run the service and the linter", async () => {
             workspace.open("file:///app.bconf", '...@import "./base.bconf"\\nhost = $missing\\n$a = 1');
             export const result = workspace.analyze("file:///app.bconf").then((analysis) =>
                 JSON.stringify({
+                    text: format("a=1").text,
                     port: String(analysis.get([{ type: "key", name: "port" }]).value.value),
                     problems: [...analysis.problems, ...lint(analysis)].map(({ code }) => code),
                 }),
@@ -144,6 +153,6 @@ test("browsers can run the service and the linter", async () => {
     const context = { URL, TextDecoder };
     const result: unknown = await runInNewContext(`${output[0].code}; app.result`, context);
     expect(result).toBe(
-        '{"port":"80","problems":["eval.undefined-variable","lint.unused-variable"]}',
+        '{"text":"a = 1\\n","port":"80","problems":["eval.undefined-variable","lint.unused-variable"]}',
     );
 });

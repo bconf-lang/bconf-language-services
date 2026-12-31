@@ -12,12 +12,13 @@ newer and in browsers that have [`URL.parse()`](https://developer.mozilla.org/en
 
 ## Usage
 
-| Import                           | What it is for                                                        |
-| -------------------------------- | --------------------------------------------------------------------- |
-| `@bconf/language-service`        | What documents mean                                                   |
-| `@bconf/language-service/editor` | What an editor shows and does, such as completion and renaming        |
-| `@bconf/language-service/remote` | Downloading the files that somebody allowed                           |
-| `@bconf/language-service/utils`  | Helpers for tools that report problems of their own, such as a linter |
+| Import                              | What it is for                                                        |
+| ----------------------------------- | --------------------------------------------------------------------- |
+| `@bconf/language-service`           | What documents mean                                                   |
+| `@bconf/language-service/editor`    | What an editor shows and does, such as completion and renaming        |
+| `@bconf/language-service/formatter` | Formatting documents                                                  |
+| `@bconf/language-service/remote`    | Downloading the files that somebody allowed                           |
+| `@bconf/language-service/utils`     | Helpers for tools that report problems of their own, such as a linter |
 
 A workspace holds the files that are open, and asks its host for the ones that they import. Files are
 named by their URL.
@@ -179,6 +180,93 @@ before you show it as anything else.
 `writeType()`, `summarizeValue()` and `summarizeType()` write what the service finds as bconf, such as
 `port = 80`, or `host?: string` for a value that is not known and may not exist. `listValueSources()` has
 the statements of a trace that set the value.
+
+### Formatting
+
+`@bconf/language-service/formatter` only needs the text of a document. It keeps your line breaks and never
+wraps long lines.
+
+```js
+import { format } from "@bconf/language-service/formatter";
+
+const result = format("server={\nhost='a';port=80\n}", { indentWidth: 2 });
+if (result.status === "success") {
+    result.text;
+    // server = {
+    //   host = 'a'; port = 80
+    // }
+} else {
+    result.problems; // The syntax errors
+}
+```
+
+Only a syntax error keeps a document from being formatted. Whether its values and names are right does not matter.
+
+A `Formatter` is for editors, plugins and other tools that need more than the text. It keeps the options, formats
+any number of documents, and also says what changes.
+
+```js
+import { Formatter } from "@bconf/language-service/formatter";
+
+const formatter = new Formatter({ indentWidth: 2 });
+
+const source = "a=1\nport =80\n";
+// The second argument is optional. With it, only the lines that are in the range are formatted.
+const result = formatter.findEdits(source, { from: 4, to: 4 });
+if (result.status === "success") {
+    result.edits; // [{ kind: "spacing", range: { from: 10, to: 10 }, text: " " }]
+    formatter.applyEdits(source, result.edits); // "a=1\nport = 80\n"
+}
+```
+
+There are no edits if the document is formatted already. If you only apply some of them, the document stays valid
+and means the same. The `kind` of an edit is the first of these that it changes:
+
+- `punctuation`: a comma, a semicolon or a pipe
+- `line-breaks`: how many line breaks there are
+- `indentation`: what is before the first thing on a line
+- `spacing`: other spaces, also those at the end of a line
+
+It reads no files or settings. `readFormatOptions()` makes options from the settings of a user, and leaves out what is
+not an option or not a value that it can have.
+
+#### Format options
+
+| Option                     | Default       | What it does                                                                                                                                                                                                                                                                                   |
+| -------------------------- | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `useTabs`                  | `false`       | Whether lines are indented by tabs instead of spaces.                                                                                                                                                                                                                                          |
+| `indentWidth`              | `4`           | How many spaces each level is indented by, if it is not by tabs. From 1 to 16.                                                                                                                                                                                                                 |
+| `maxConsecutiveBlankLines` | `1`           | How many blank lines in a row are kept. More than that are removed. From 0 to 100.                                                                                                                                                                                                             |
+| `splitStatements`          | `"never"`     | Whether each statement goes on its own line.<br>`"never"`: Statements such as `host = "a"; port = 80` stay on one line.<br>`"multiline"`: They do, except in a block that is all on one line.<br>`"always"`: They do, also in a block such as `{ a = 1; b = 2 }`.                              |
+| `splitArrayItems`          | `"never"`     | Whether each item of an array goes on its own line.<br>`"never"`: Items stay on the lines that they are on.<br>`"multiline"`: They do, except in an array that is all on one line.<br>`"always"`: They do in every array with several items.                                                   |
+| `splitArguments`           | `"never"`     | Whether each argument of a modifier goes on its own line.<br>`"never"`: Arguments stay on the lines that they are on.<br>`"multiline"`: They do, except in a call that is all on one line.<br>`"always"`: They do in every call with several arguments.                                        |
+| `splitBranches`            | `"never"`     | Whether each branch of a resolver goes on its own line.<br>`"never"`: Branches stay on the lines that they are on.<br>`"multiline"`: They do, except in a resolver that is all on one line.<br>`"always"`: They do in every resolver with several branches.                                    |
+| `semicolons`               | `"never"`     | Whether the last statement of a line ends with a semicolon. The ones between two statements on a line always stay.<br>`"never"`: It does not.<br>`"always"`: It does.<br>`"preserve"`: Every semicolon stays as it is written.                                                                 |
+| `trailingCommas`           | `"multiline"` | Whether there is a comma after the last item of an array or the last argument.<br>`"never"`: There is none.<br>`"multiline"`: There is one if the closing bracket is on another line.<br>`"preserve"`: It stays as it is written.                                                              |
+| `leadingPipes`             | `"preserve"`  | Whether there is a `\|` before the first branch of a resolver.<br>`"never"`: There is none.<br>`"multiline"`: There is one if there are several branches and the first one starts on its own line.<br>`"preserve"`: It stays as it is written.                                                 |
+| `blockSpacing`             | `true`        | Whether there are spaces inside the brackets of a block, as in `{ a = 1 }`.                                                                                                                                                                                                                    |
+| `arraySpacing`             | `false`       | Whether there are spaces inside the brackets of an array, as in `[ 1, 2 ]`.                                                                                                                                                                                                                    |
+| `alignComments`            | `"preserve"`  | Whether the comments at the end of lines that follow each other start in the same column.<br>`"never"`: Each of them has the `commentSpacing` before it.<br>`"always"`: They do, and the longest line has the `commentSpacing`.<br>`"preserve"`: The space before them stays as it is written. |
+| `commentSpacing`           | `1`           | How many spaces are before a comment that follows something on its line, unless `alignComments` is `"preserve"`. From 1 to 100.                                                                                                                                                                |
+
+`readFormatOptions()` reads such options from the settings of a user, and leaves out what is not valid.
+
+These always apply:
+
+- Spaces around operators, after commas and semicolons, and between the arguments of a directive are one
+  space. This includes ones that align the values of several keys.
+- What is in brackets is indented by one level more than the line that they are opened on.
+- Spaces at the end of lines, and blank lines at the start and end of a file or of brackets, are removed. The
+  file ends with one line break.
+- A line break after `=>` stays, and what follows it is indented by one more level.
+
+These never change:
+
+- What a document means, and the text of its comments.
+- Everything in a string. The indentation of the lines in `"""` and `'''` is part of the text, so they stay
+  where they are, also if the block around them is indented differently.
+- Whether the file has LF or CRLF line endings.
+- A document with a syntax error.
 
 [`types.ts`](src/types.ts) describes what an analysis has. The `data` of a type is what `findMismatches()`
 from `bconfjs/tooling` compares values with.

@@ -16,6 +16,7 @@ import {
     type InitializeResult,
     type Position,
     type ProtocolConnection,
+    type TextDocumentClientCapabilities,
 } from "vscode-languageserver/node";
 
 const MAIN = fileURLToPath(new URL("../src/main.ts", import.meta.url));
@@ -34,7 +35,11 @@ export let folder: string;
 /** The open documents by their URI. */
 export const documents = new Map<string, TextDocument>();
 
-export async function startServer(initializationOptions?: object): Promise<void> {
+/** @param textDocument What else the editor can do with documents */
+export async function startServer(
+    initializationOptions?: object,
+    textDocument?: TextDocumentClientCapabilities,
+): Promise<void> {
     folder = await mkdtemp(join(tmpdir(), "bconf-lsp-"));
     await writeFile(join(folder, "base.bconf"), BASE);
     server = spawn(process.execPath, [MAIN], {
@@ -51,7 +56,10 @@ export async function startServer(initializationOptions?: object): Promise<void>
         initializationOptions,
         rootUri: null,
         capabilities: {
-            textDocument: { completion: { completionItem: { snippetSupport: true } } },
+            textDocument: {
+                completion: { completionItem: { snippetSupport: true } },
+                ...textDocument,
+            },
         },
     });
     await connection.sendNotification(InitializedNotification.type, {});

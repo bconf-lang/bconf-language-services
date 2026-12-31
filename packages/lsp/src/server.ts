@@ -1,16 +1,23 @@
 import { TextDocument } from "vscode-languageserver-textdocument";
 import {
+    BulkRegistration,
     CodeActionKind,
     CodeLensRefreshRequest,
     DiagnosticSeverity,
     DiagnosticTag,
     DidChangeWatchedFilesNotification,
+    DocumentFormattingRequest,
+    DocumentRangeFormattingRequest,
     TextDocumentSyncKind,
     TextDocuments,
     type Connection,
     type Diagnostic,
+    type Disposable,
+    type DocumentFormattingParams,
     type InitializeParams,
     type InitializeResult,
+    type Range,
+    type TextEdit,
 } from "vscode-languageserver/node";
 import {
     Workspace,
@@ -20,11 +27,13 @@ import {
     type Problem,
 } from "@bconf/language-service";
 import { findReferences, findRenameEdits } from "@bconf/language-service/editor";
+import { readFormatOptions } from "@bconf/language-service/formatter";
 import { RemoteFiles } from "@bconf/language-service/remote";
 import { lint, readLintOptions, type LintProblem } from "@bconf/linter";
 import { RELOAD_COMMAND, codeActions, codeLenses, explainProblem } from "./allow.ts";
 import { complete } from "./completion.ts";
 import { DISK, Folders, toFile } from "./files.ts";
+import { formatDocument } from "./formatting.ts";
 import { hover, type Load } from "./hover.ts";
 import { definition, documentLinks, highlights, toRange } from "./navigation.ts";
 import { fixActions, wantsFixes } from "./fixes.ts";
@@ -56,6 +65,12 @@ export function startServer(connection: Connection, { version }: { version: stri
             folders.isEmpty ? findOpen(file) !== undefined : folders.has(file),
     });
     let lintOptions = readLintOptions({});
+    let formatOptions = readFormatOptions({});
+    let isFormatterEnabled = true;
+    /** Whether the server can say later that it formats documents, or that it stopped to. */
+    let canChangeFormatting = false;
+    let formatting: Disposable | undefined;
+    let formattingChange = Promise.resolve();
     let canChangeFolders = false;
     let hasDocumentChanges = false;
     let canWatchFiles = false;
@@ -70,6 +85,11 @@ export function startServer(connection: Connection, { version }: { version: stri
         const options = params.initializationOptions as InitializationOptions | undefined;
         remote.allow(toStrings(options?.allowedImports));
         lintOptions = readLintOptions(options?.lint);
+        formatOptions = readFormatOptions(options?.format?.options);
+        isFormatterEnabled = options?.format?.enabled !== false;
+        canChangeFormatting =
+            capabilities.textDocument?.formatting?.dynamicRegistration === true &&
+            capabilities.textDocument.rangeFormatting?.dynamicRegistration === true;
         canAllowImports = options?.canAllowImports === true;
         canShowPlaces = options?.canShowPlaces === true;
         canRefreshLenses = capabilities.workspace?.codeLens?.refreshSupport ?? false;
@@ -100,6 +120,8 @@ export function startServer(connection: Connection, { version }: { version: stri
                         : true,
                 documentSymbolProvider: true,
                 foldingRangeProvider: true,
+                documentFormattingProvider: !canChangeFormatting,
+                documentRangeFormattingProvider: !canChangeFormatting,
                 documentLinkProvider: {},
                 completionProvider: { triggerCharacters: [".", "$", "@", '"', "'"] },
                 signatureHelpProvider: { triggerCharacters: ["(", ",", " "] },
@@ -124,7 +146,34 @@ export function startServer(connection: Connection, { version }: { version: stri
                 watchers: [{ globPattern: "**/*.bconf" }],
             });
         }
+        await offerFormatting();
     });
+
+    /**
+     * Tells the editor whether documents can be formatted here. While they can't, it can use
+     * another formatter without asking which one.
+     */
+    function offerFormatting(): Promise<void> {
+        // One at a time, because the setting can change again before the editor has answered.
+        formattingChange = changeFormatting(formattingChange);
+        return formattingChange;
+    }
+
+    async function changeFormatting(previous: Promise<void>): Promise<void> {
+        await previous;
+        if (!canChangeFormatting || isFormatterEnabled === (formatting !== undefined)) {
+            return;
+        }
+        if (formatting !== undefined) {
+            formatting.dispose();
+            formatting = undefined;
+            return;
+        }
+        const requests = BulkRegistration.create();
+        requests.add(DocumentFormattingRequest.type, { documentSelector: null });
+        requests.add(DocumentRangeFormattingRequest.type, { documentSelector: null });
+        formatting = await connection.client.register(requests);
+    }
 
     /** @returns What is wrong in a document, and what the linter finds in it */
     function findProblems(analysis: Analysis): (Problem | LintProblem)[] {
@@ -188,6 +237,9 @@ export function startServer(connection: Connection, { version }: { version: stri
         if (bconf !== undefined) {
             remote.allow(toStrings(bconf.allowedImports));
             lintOptions = readLintOptions(bconf.lint);
+            formatOptions = readFormatOptions(bconf.format?.options);
+            isFormatterEnabled = bconf.format?.enabled !== false;
+            await offerFormatting();
             await refresh();
         }
     });
@@ -290,6 +342,23 @@ export function startServer(connection: Connection, { version }: { version: stri
 
     connection.onFoldingRanges(({ textDocument }) => answer(textDocument.uri, foldingRanges));
 
+    // Formatting only needs the text, and what a document imports could take a while.
+    function answerFormatting({
+        textDocument,
+        options,
+        range,
+    }: DocumentFormattingParams & { range?: Range }): TextEdit[] | null {
+        const document = documents.get(textDocument.uri);
+        // Not every editor can be told that the server does not format anymore.
+        return document === undefined || !isFormatterEnabled
+            ? null
+            : formatDocument(document, options, formatOptions, range);
+    }
+
+    connection.onDocumentFormatting(answerFormatting);
+
+    connection.onDocumentRangeFormatting(answerFormatting);
+
     connection.onDocumentLinks(({ textDocument }) =>
         answer(textDocument.uri, (analysis, document) => documentLinks(analysis, document, toUri)),
     );
@@ -358,6 +427,12 @@ type InitializationOptions = {
      * `all` is for the rules that are not listed.
      */
     lint?: unknown;
+    format?: {
+        /** Whether to format documents at all, which is so unless this is `false`. */
+        enabled?: unknown;
+        /** How to format them, other than the indentation, which each request has. */
+        options?: unknown;
+    } | null;
     /** Whether the editor runs `bconf.allowImport`, which only its own extension does. */
     canAllowImports?: unknown;
     /** Whether the editor runs `bconf.showPlaces`, which only its own extension does. */

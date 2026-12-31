@@ -239,6 +239,165 @@
                     "default": {},
                     "markdownDescription": "What to report the problems of each lint rule as, or `off` to not look for them. A rule that is not listed has its default, or the level of `all`."
                 },
+                "bconf.format.enabled": {
+                    "type": "boolean",
+                    "scope": "window",
+                    "default": true,
+                    "markdownDescription": "Whether this extension formats bconf documents. While it is off, **Format Document** and `#editor.formatOnSave#` leave them alone, unless another extension formats them. `#bconf.format.options#` says how to format them."
+                },
+                "bconf.format.options": {
+                    "type": "object",
+                    "scope": "window",
+                    "additionalProperties": false,
+                    "properties": {
+                        "maxConsecutiveBlankLines": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 100,
+                            "default": 1,
+                            "markdownDescription": "How many blank lines in a row are kept. More than that are removed."
+                        },
+                        "splitStatements": {
+                            "type": "string",
+                            "enum": [
+                                "never",
+                                "multiline",
+                                "always"
+                            ],
+                            "markdownEnumDescriptions": [
+                                "Statements such as `host = \"a\"; port = 80` stay on one line.",
+                                "They do, except in a block that is all on one line.",
+                                "They do, also in a block such as `{ a = 1; b = 2 }`."
+                            ],
+                            "default": "never",
+                            "markdownDescription": "Whether each statement goes on its own line."
+                        },
+                        "splitArrayItems": {
+                            "type": "string",
+                            "enum": [
+                                "never",
+                                "multiline",
+                                "always"
+                            ],
+                            "markdownEnumDescriptions": [
+                                "Items stay on the lines that they are on.",
+                                "They do, except in an array that is all on one line.",
+                                "They do in every array with several items."
+                            ],
+                            "default": "never",
+                            "markdownDescription": "Whether each item of an array goes on its own line."
+                        },
+                        "splitArguments": {
+                            "type": "string",
+                            "enum": [
+                                "never",
+                                "multiline",
+                                "always"
+                            ],
+                            "markdownEnumDescriptions": [
+                                "Arguments stay on the lines that they are on.",
+                                "They do, except in a call that is all on one line.",
+                                "They do in every call with several arguments."
+                            ],
+                            "default": "never",
+                            "markdownDescription": "Whether each argument of a modifier goes on its own line."
+                        },
+                        "splitBranches": {
+                            "type": "string",
+                            "enum": [
+                                "never",
+                                "multiline",
+                                "always"
+                            ],
+                            "markdownEnumDescriptions": [
+                                "Branches stay on the lines that they are on.",
+                                "They do, except in a resolver that is all on one line.",
+                                "They do in every resolver with several branches."
+                            ],
+                            "default": "never",
+                            "markdownDescription": "Whether each branch of a resolver goes on its own line."
+                        },
+                        "semicolons": {
+                            "type": "string",
+                            "enum": [
+                                "never",
+                                "always",
+                                "preserve"
+                            ],
+                            "markdownEnumDescriptions": [
+                                "It does not.",
+                                "It does.",
+                                "Every semicolon stays as it is written."
+                            ],
+                            "default": "never",
+                            "markdownDescription": "Whether the last statement of a line ends with a semicolon. The ones between two statements on a line always stay."
+                        },
+                        "trailingCommas": {
+                            "type": "string",
+                            "enum": [
+                                "never",
+                                "multiline",
+                                "preserve"
+                            ],
+                            "markdownEnumDescriptions": [
+                                "There is none.",
+                                "There is one if the closing bracket is on another line.",
+                                "It stays as it is written."
+                            ],
+                            "default": "multiline",
+                            "markdownDescription": "Whether there is a comma after the last item of an array or the last argument."
+                        },
+                        "leadingPipes": {
+                            "type": "string",
+                            "enum": [
+                                "never",
+                                "multiline",
+                                "preserve"
+                            ],
+                            "markdownEnumDescriptions": [
+                                "There is none.",
+                                "There is one if there are several branches and the first one starts on its own line.",
+                                "It stays as it is written."
+                            ],
+                            "default": "preserve",
+                            "markdownDescription": "Whether there is a `|` before the first branch of a resolver."
+                        },
+                        "blockSpacing": {
+                            "type": "boolean",
+                            "default": true,
+                            "markdownDescription": "Whether there are spaces inside the brackets of a block, as in `{ a = 1 }`."
+                        },
+                        "arraySpacing": {
+                            "type": "boolean",
+                            "default": false,
+                            "markdownDescription": "Whether there are spaces inside the brackets of an array, as in `[ 1, 2 ]`."
+                        },
+                        "alignComments": {
+                            "type": "string",
+                            "enum": [
+                                "never",
+                                "always",
+                                "preserve"
+                            ],
+                            "markdownEnumDescriptions": [
+                                "Each of them has the `commentSpacing` before it.",
+                                "They do, and the longest line has the `commentSpacing`.",
+                                "The space before them stays as it is written."
+                            ],
+                            "default": "preserve",
+                            "markdownDescription": "Whether the comments at the end of lines that follow each other start in the same column."
+                        },
+                        "commentSpacing": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 100,
+                            "default": 1,
+                            "markdownDescription": "How many spaces are before a comment that follows something on its line, unless `alignComments` is `\"preserve\"`."
+                        }
+                    },
+                    "default": {},
+                    "markdownDescription": "How to format documents. An option that is not listed has its default. The indentation comes from `#editor.tabSize#` and `#editor.insertSpaces#`."
+                },
                 "bconf.server.path": {
                     "type": "string",
                     "default": "",

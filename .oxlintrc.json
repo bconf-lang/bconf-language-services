@@ -114,7 +114,7 @@
             "files": ["packages/language-service/src/**"],
             "excludeFiles": [
                 "**/*.test.ts",
-                "**/src/{completions,editor,references,remote,utils}.ts"
+                "**/src/{completions,editor,formatter,references,remote,utils}.ts"
             ],
             "rules": {
                 "no-restricted-imports": [
@@ -124,7 +124,7 @@
                             "node:*",
                             "vscode-*",
                             "@bconf/**",
-                            "./{completions,editor,references,remote,utils}.ts"
+                            "./{completions,editor,formatter,references,remote,utils}.ts"
                         ]
                     }
                 ]
